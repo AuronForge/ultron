@@ -76,10 +76,26 @@ export async function runInteractiveChat(options: InteractiveChatOptions): Promi
   const history: ChatTurn[] = [];
   const rl = readline.createInterface({ input, output });
 
+  let lastSigintAt = 0;
+  const handleSigint = (): void => {
+    const now = Date.now();
+    if (now - lastSigintAt <= 3000) {
+      console.log("\nEncerrando Ultron. Até logo!");
+      rl.close();
+      process.exit(0);
+    }
+    lastSigintAt = now;
+    console.log("\nSe quiser sair, clique novamente em Ctrl + C (ou digite /sair).");
+    rl.prompt(true);
+  };
+
+  rl.on("SIGINT", handleSigint);
+  process.on("SIGINT", handleSigint);
+
   console.log(
     `\nUltron Chat Interativo · Provedor: ${activeProvider.toUpperCase()}${activeModel ? ` (${activeModel})` : ""}`
   );
-  console.log(`Comandos: /trocar <claude|codex|gemini> | /modelo <id> | /sair\n`);
+  console.log(`Comandos: /trocar <claude|codex|gemini> | /modelo <id> | /sair | Ctrl+C (2x para sair)\n`);
 
   async function sendTurn(userText: string): Promise<void> {
     history.push({ role: "user", content: userText });
@@ -149,6 +165,7 @@ export async function runInteractiveChat(options: InteractiveChatOptions): Promi
       }
 
       const trimmed = line.trim();
+      lastSigintAt = 0;
       if (!trimmed) {
         continue;
       }
@@ -178,6 +195,7 @@ export async function runInteractiveChat(options: InteractiveChatOptions): Promi
       await sendTurn(trimmed);
     }
   } finally {
+    process.off("SIGINT", handleSigint);
     rl.close();
   }
 }
