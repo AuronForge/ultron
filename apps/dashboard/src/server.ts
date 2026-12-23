@@ -7,6 +7,7 @@ import { AutonomyMode, ProviderId } from "@ultron/shared";
 import {
   detectProviders,
   EvaluatorClient,
+  getProviderSetupGuides,
   GuardrailsEngine,
   LeadOrchestrator,
   listAvailableModels,
@@ -127,12 +128,18 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
             git,
           },
           providers,
+          providerGuides: getProviderSetupGuides({ detectedStatuses: providers }),
           models,
           memory: memoryContext,
           telemetry,
           calibration,
           guardrails: guardrails.getConfig(),
         });
+        return;
+      }
+
+      if (pathname === "/api/providers/setup" && req.method === "GET") {
+        sendJson(res, 200, { guides: getProviderSetupGuides() });
         return;
       }
 

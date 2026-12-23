@@ -4,6 +4,7 @@ import { GuardrailsEngine } from "./guardrails.js";
 import { parseJudgeJsonScore, selectCrossModelJudge } from "./judge.js";
 import { listAvailableModels, resolveModelForProvider } from "./models.js";
 import { resolveDagWaves } from "./orchestrator.js";
+import { getProviderSetupGuides } from "./provider-setup.js";
 import { TaskRouter } from "./router.js";
 
 test("listAvailableModels only returns configured/installed providers", () => {
@@ -138,4 +139,36 @@ test("resolveDagWaves rejects unknown dependency IDs and handles multi-wave fan-
   assert.deepEqual(waves[0].map((s) => s.id), ["w1a", "w1b"]);
   assert.deepEqual(waves[1].map((s) => s.id), ["w2"]);
   assert.deepEqual(waves[2].map((s) => s.id), ["w3"]);
+});
+
+test("getProviderSetupGuides masks env vars and reports required variables per provider", () => {
+  const guides = getProviderSetupGuides({
+    detectedStatuses: [
+      {
+        provider: "claude",
+        displayName: "Claude",
+        cliName: "claude",
+        installed: true,
+        installHint: "",
+        loginCommand: "claude",
+      },
+    ],
+    env: {
+      DEEPSEEK_API_KEY: "sk-deepseek-1234567890abcd",
+    },
+  });
+
+  const claude = guides.find((g) => g.provider === "claude");
+  const deepseek = guides.find((g) => g.provider === "deepseek");
+
+  assert.equal(claude?.configured, true);
+  assert.equal(claude?.supportsOAuth, true);
+  assert.equal(claude?.envVars[0].name, "ANTHROPIC_API_KEY");
+  assert.equal(claude?.envVars[0].isSet, false);
+
+  assert.equal(deepseek?.configured, true);
+  assert.equal(deepseek?.supportsOAuth, false);
+  assert.equal(deepseek?.envVars[0].name, "DEEPSEEK_API_KEY");
+  assert.equal(deepseek?.envVars[0].isSet, true);
+  assert.equal(deepseek?.envVars[0].maskedPreview, "sk-d...abcd");
 });

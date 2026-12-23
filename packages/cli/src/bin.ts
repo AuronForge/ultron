@@ -3,6 +3,12 @@ import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { AutonomyMode, ProviderId } from "@ultron/shared";
+import {
+  printAuthStatus,
+  printEnvVarsGuide,
+  runInteractiveAuthSetup,
+  runOAuthLoginCommand,
+} from "./auth-setup.js";
 import { runInteractiveChat } from "./interactive.js";
 import { startDashboardServer } from "@ultron/dashboard";
 import {
@@ -62,8 +68,8 @@ Comandos:
   ultron init [--name <nome>] [--desc <descricao>]
       Inicializa o banco de memória local (.ultron/memory.sqlite) no projeto atual.
 
-  ultron auth status
-      Verifica quais CLIs oficiais (claude, codex, gemini) estão instaladas e prontas.
+  ultron auth status | env | login <claude|codex|gemini> | setup
+      Verifica provedores (OAuth + Env Vars), lista variáveis necessárias, dispara OAuth ou abre assistente de setup.
 
   ultron models [--provider claude|codex|gemini|deepseek] [--json]
       Lista apenas os modelos disponíveis nos provedores instalados ou configurados no ambiente.
@@ -180,23 +186,15 @@ function main(): void {
     case "auth": {
       const sub = positional[0] ?? "status";
       if (sub === "status") {
-        const statuses = detectProviders();
-        console.log("\nStatus dos Provedores (CLIs Oficiais):\n");
-        for (const s of statuses) {
-          const badge = s.installed ? "[OK]" : "[NAO INSTALADO]";
-          console.log(`  ${badge} ${s.displayName}`);
-          if (s.installed) {
-            console.log(`       Caminho: ${s.resolvedPath}`);
-            if (s.version) console.log(`       Versão:  ${s.version}`);
-            console.log(`       Login:   ${s.loginCommand}`);
-          } else {
-            console.log(`       Instalar: ${s.installHint}`);
-            console.log(`       Login:    ${s.loginCommand}`);
-          }
-          console.log("");
-        }
+        printAuthStatus();
+      } else if (sub === "env") {
+        printEnvVarsGuide();
+      } else if (sub === "login") {
+        runOAuthLoginCommand(positional[1]);
+      } else if (sub === "setup") {
+        void runInteractiveAuthSetup();
       } else {
-        console.error(`Subcomando desconhecido: auth ${sub}. Use 'ultron auth status'.`);
+        console.error(`Subcomando desconhecido: auth ${sub}. Use: status | env | login <provider> | setup.`);
         process.exitCode = 1;
       }
       break;

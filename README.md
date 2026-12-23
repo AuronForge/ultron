@@ -56,15 +56,27 @@ Ultron/
 
 ---
 
-## Pré-requisitos
+## Pré-requisitos & Configuração de Provedores (OAuth ou Variáveis de Ambiente)
 
 - **Node.js** `>= 22.x`
 - **Python** `>= 3.11`
 - **Git** `>= 2.30`
-- **CLIs oficiais dos provedores** (autenticadas com suas assinaturas):
-  - **Claude Code:** `npm install -g @anthropic-ai/claude-code`
-  - **OpenAI Codex CLI:** `npm install -g @openai/codex`
-  - **Google Antigravity CLI (Gemini):** `irm https://antigravity.google/cli/install.ps1 | iex`
+
+Você pode conectar seus provedores por **OAuth (assinatura)** ou por **Variável de Ambiente (API Key)** — nunca armazenamos tokens no código:
+
+| Provedor | Via OAuth (Assinatura) | Variável de Ambiente (API Key) | Variável de Modelo (opcional) |
+| :--- | :--- | :--- | :--- |
+| **Claude (Anthropic)** | `claude` (`ultron auth login claude`) | `ANTHROPIC_API_KEY` | `ULTRON_CLAUDE_MODEL` |
+| **ChatGPT / Codex (OpenAI)** | `codex` (`ultron auth login codex`) | `OPENAI_API_KEY` | `ULTRON_CODEX_MODEL` |
+| **Gemini (Google / Antigravity)** | `agy` (`ultron auth login gemini`) | `GEMINI_API_KEY` *(ou `GOOGLE_API_KEY`)* | `ULTRON_GEMINI_MODEL` |
+| **DeepSeek** | — | `DEEPSEEK_API_KEY` | `ULTRON_DEEPSEEK_MODEL` |
+
+Para ver o status atual, as variáveis faltantes ou abrir o assistente interativo:
+```powershell
+ultron.cmd auth status   # Status OAuth + Variáveis de Ambiente
+ultron.cmd auth env      # Guia completo das variáveis e comandos PowerShell/setx
+ultron.cmd auth setup    # Assistente interativo de configuração
+```
 
 ---
 
