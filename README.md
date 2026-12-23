@@ -3,7 +3,7 @@
 > **Multi-Provider AI Harness, Orchestrator, MCP Memory/RAG, and Validation Engine**
 > Unifique suas assinaturas de IA (**Claude**, **ChatGPT/Codex** e **Gemini/Antigravity**) com memória compartilhada local, roteamento inteligente de modelos, guardrails de segurança e validação por score.
 
-[![Status](https://img.shields.io/badge/status-Fases%201%2C%202%20%26%203%20Implementadas-brightgreen)](#roadmap)
+[![Status](https://img.shields.io/badge/status-Fases%201%20a%204%20Implementadas-00A6E2)](#roadmap)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![MCP](https://img.shields.io/badge/Protocol-MCP%20stdio-6E40C9)](https://modelcontextprotocol.io/)
@@ -113,6 +113,9 @@ node packages/cli/dist/bin.js calibrate
 # Executar subagentes em paralelo via DAG (demo somente-leitura ou --plan dag.json)
 node packages/cli/dist/bin.js orchestrate --demo
 
+# Abrir o Dashboard Web local (by AuronForge v0.4.0) em http://127.0.0.1:4310
+node packages/cli/dist/bin.js ui
+
 # Exibir JSON de configuração do servidor MCP para plugar no Claude CLI / IDEs
 node packages/cli/dist/bin.js mcp-config
 ```
@@ -150,4 +153,4 @@ python -m unittest discover -s services/evaluator-meta/tests -t services/evaluat
 - [x] **Fase 1:** Monorepo poliglota, MCP Server de Memória (SQLite + FTS5 + DLP), Router, Guardrails, detecção das 3 CLIs (`claude`, `codex`, `agy`) e CLI `ultron`.
 - [x] **Fase 2:** RAG Híbrido local (FTS5 + TF-IDF RRF), Validation & Score Engine (N1/N2) com telemetria e `ProviderRunner` com fallback de quota.
 - [x] **Fase 3:** Orquestrador paralelo com DAG de subtarefas, isolamento via `git worktree`, Cross-Model Judge (N3) e calibração automática do Router pelo Meta-Harness.
-- [ ] **Fase 4:** Aplicação Web / Desktop local consumindo o mesmo núcleo.
+- [x] **Fase 4:** Aplicação Web local (`apps/dashboard` + comando `ultron ui`) fiel ao Brand Kit Orbital Core (AuronForge), consumindo o mesmo núcleo.

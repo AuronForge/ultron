@@ -1,0 +1,316 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { AutonomyMode, ProviderId } from "@ultron/shared";
+import {
+  detectProviders,
+  EvaluatorClient,
+  GuardrailsEngine,
+  LeadOrchestrator,
+  listAvailableModels,
+  McpMemoryClient,
+  ProviderRunner,
+  resolveModelForProvider,
+  TaskRouter,
+} from "@ultron/harness";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.resolve(__dirname, "..", "public");
+
+const MIME_TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".json": "application/json; charset=utf-8",
+};
+
+function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    let data = "";
+    req.on("data", (chunk: Buffer) => {
+      data += chunk.toString("utf8");
+    });
+    req.on("end", () => {
+      if (!data.trim()) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(data) as Record<string, unknown>);
+      } catch (err) {
+        reject(err);
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+function sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+  });
+  res.end(JSON.stringify(payload));
+}
+
+function getGitInfo(projectRoot: string): { branch: string; changedFiles: string[]; diffPreview: string } {
+  try {
+    const branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+      cwd: projectRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    const statusOut = execFileSync("git", ["status", "--short"], {
+      cwd: projectRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const changedFiles = statusOut
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const diffPreview = execFileSync("git", ["diff", "--stat"], {
+      cwd: projectRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    return { branch, changedFiles, diffPreview };
+  } catch {
+    return { branch: "no-git", changedFiles: [], diffPreview: "" };
+  }
+}
+
+export interface DashboardServerOptions {
+  projectRoot: string;
+  port?: number;
+  host?: string;
+}
+
+export function startDashboardServer(options: DashboardServerOptions): http.Server {
+  const projectRoot = path.resolve(options.projectRoot);
+  const port = options.port ?? 4310;
+  const host = options.host ?? "127.0.0.1";
+
+  const memory = new McpMemoryClient(projectRoot);
+  const evaluator = new EvaluatorClient();
+  const router = new TaskRouter();
+  const guardrails = new GuardrailsEngine();
+  const runner = new ProviderRunner();
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", `http://${host}:${port}`);
+    const pathname = url.pathname;
+
+    try {
+      // --- API Endpoints ---
+      if (pathname === "/api/overview" && req.method === "GET") {
+        const providers = detectProviders();
+        const models = listAvailableModels({ projectRoot, detectedStatuses: providers });
+        let memoryContext: Record<string, unknown> = { meta: {}, decisions: [], tasks: [], checkpoints: [] };
+        try {
+          memoryContext = memory.callTool<Record<string, unknown>>("get_project_context", { max_items: 12 });
+        } catch {
+          // Memory not initialized yet
+        }
+        const telemetry = evaluator.getTelemetrySummary(projectRoot, 15);
+        const calibration = evaluator.getRouterCalibration(projectRoot);
+        const git = getGitInfo(projectRoot);
+
+        sendJson(res, 200, {
+          version: "0.4.0",
+          project: {
+            name: path.basename(projectRoot),
+            rootPath: projectRoot,
+            git,
+          },
+          providers,
+          models,
+          memory: memoryContext,
+          telemetry,
+          calibration,
+          guardrails: guardrails.getConfig(),
+        });
+        return;
+      }
+
+      if (pathname === "/api/route" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const task = String(body.task ?? "").trim();
+        if (!task) {
+          sendJson(res, 400, { error: "Campo 'task' é obrigatório." });
+          return;
+        }
+        const calibration = evaluator.getRouterCalibration(projectRoot);
+        const category = router.classify(task, Boolean(body.largeContext));
+        const learnedBoosts = calibration.boosts_by_category[category] as
+          | Partial<Record<ProviderId, number>>
+          | undefined;
+        const recommendation = router.route(task, {
+          largeContext: Boolean(body.largeContext),
+          learnedBoosts,
+        });
+        sendJson(res, 200, recommendation);
+        return;
+      }
+
+      if (pathname === "/api/handoff" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const target = String(body.targetProvider ?? "gemini");
+        const task = String(body.task ?? "Continuar desenvolvimento do projeto");
+        const result = memory.callTool("prepare_handoff", {
+          target_provider: target,
+          task,
+        });
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (pathname === "/api/rag/index" && req.method === "POST") {
+        const stats = memory.callTool("index_codebase", { root_dir: projectRoot });
+        sendJson(res, 200, stats);
+        return;
+      }
+
+      if (pathname === "/api/rag/search" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const query = String(body.query ?? "").trim();
+        const limit = Number(body.limit ?? 6);
+        if (!query) {
+          sendJson(res, 200, { memoryHits: [], ragHits: [] });
+          return;
+        }
+        const memoryHits = memory.callTool("search_memory", { query, limit });
+        const ragHits = memory.callTool("search_codebase_rag", { query, limit });
+        sendJson(res, 200, { memoryHits, ragHits });
+        return;
+      }
+
+      if (pathname === "/api/validate" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const task = String(body.task ?? "Validação via Dashboard Ultron");
+        const responseText = String(body.responseText ?? `Validação executada via Dashboard para: ${task}`);
+        const checkCommands = Array.isArray(body.checkCommands)
+          ? body.checkCommands.map(String)
+          : [];
+        const score = evaluator.evaluate({
+          projectRoot,
+          task,
+          responseText,
+          provider: String(body.provider ?? "manual"),
+          category: String(body.category ?? "general"),
+          checkCommands,
+        });
+        sendJson(res, 200, score);
+        return;
+      }
+
+      if (pathname === "/api/run" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const task = String(body.task ?? "").trim();
+        if (!task) {
+          sendJson(res, 400, { error: "Campo 'task' é obrigatório." });
+          return;
+        }
+        const parallel = Boolean(body.parallel);
+        const autonomyMode = (body.autonomyMode as AutonomyMode) ?? "assisted";
+
+        if (parallel) {
+          const orchestrator = new LeadOrchestrator({
+            projectRoot,
+            autonomyMode,
+            maxParallelSubagents: 3,
+            enableCrossModelJudge: Boolean(body.judge),
+            onLog: () => {},
+          });
+          const report = await orchestrator.execute({
+            goal: task,
+            subtasks: [
+              {
+                id: "arch-analysis",
+                title: "Análise Estrutural",
+                prompt: `${task} — Foque na arquitetura e impacto estrutural sem editar arquivos.`,
+                mode: "read",
+                provider: "claude",
+              },
+              {
+                id: "quality-analysis",
+                title: "Qualidade & Edge Cases",
+                prompt: `${task} — Foque em testes, edge cases e segurança sem editar arquivos.`,
+                mode: "read",
+                provider: "gemini",
+              },
+            ],
+          });
+          sendJson(res, 200, { mode: "parallel", report });
+          return;
+        }
+
+        const calibration = evaluator.getRouterCalibration(projectRoot);
+        const category = router.classify(task);
+        const learnedBoosts = calibration.boosts_by_category[category] as
+          | Partial<Record<ProviderId, number>>
+          | undefined;
+        const rec = router.route(task, { learnedBoosts });
+        const chosenProvider = (body.provider as ProviderId) || rec.primary.provider;
+        const chosenModel = resolveModelForProvider(
+          chosenProvider,
+          typeof body.model === "string" && body.model ? body.model : undefined,
+          projectRoot
+        );
+
+        const handoff = memory.callTool<{ markdown: string }>("prepare_handoff", {
+          target_provider: chosenProvider,
+          task,
+        });
+        const runRes = await runner.runAsync(chosenProvider, handoff.markdown, {
+          cwd: projectRoot,
+          model: chosenModel,
+          guardrails,
+        });
+        const score = evaluator.evaluate({
+          projectRoot,
+          task,
+          responseText: runRes.output,
+          provider: chosenProvider,
+          category,
+          durationMs: runRes.durationMs,
+        });
+        sendJson(res, 200, {
+          mode: "single",
+          recommendation: rec,
+          model: chosenModel,
+          run: runRes,
+          score,
+        });
+        return;
+      }
+
+      // --- Static Frontend Assets ---
+      const safeFile = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+      const fullPath = path.resolve(PUBLIC_DIR, safeFile);
+      if (!fullPath.startsWith(PUBLIC_DIR) || !fs.existsSync(fullPath)) {
+        res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("Not Found");
+        return;
+      }
+      const ext = path.extname(fullPath).toLowerCase();
+      res.writeHead(200, { "Content-Type": MIME_TYPES[ext] ?? "application/octet-stream" });
+      fs.createReadStream(fullPath).pipe(res);
+    } catch (err) {
+      sendJson(res, 500, {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  });
+
+  server.listen(port, host, () => {
+    console.log(`\n  Ultron Dashboard (by AuronForge v0.4.0)`);
+    console.log(`  URL:     http://${host}:${port}`);
+    console.log(`  Projeto: ${projectRoot}\n`);
+  });
+
+  return server;
+}

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { AutonomyMode, ProviderId } from "@ultron/shared";
+import { startDashboardServer } from "@ultron/dashboard";
 import {
   detectProviders,
   EvaluatorClient,
@@ -101,6 +102,9 @@ Comandos:
 
   ultron mcp-config
       Exibe o JSON de configuração do servidor MCP para plugar no Claude CLI / IDEs.
+
+  ultron ui [--port 4310]
+      Inicia o Ultron Dashboard Web local (by AuronForge v0.4.0) consumindo o mesmo núcleo.
 `);
 }
 
@@ -547,6 +551,12 @@ function main(): void {
 
     case "mcp-config": {
       console.log(JSON.stringify(memory.getMcpServerConfig(), null, 2));
+      break;
+    }
+
+    case "ui": {
+      const port = typeof flags.port === "string" ? Number(flags.port) : 4310;
+      startDashboardServer({ projectRoot, port });
       break;
     }
 

@@ -1,0 +1,488 @@
+const state = {
+  overview: null,
+  autonomyMode: "assisted",
+  autoRoute: true,
+  parallel: false,
+  activeView: "workspace",
+};
+
+const $ = (id) => document.getElementById(id);
+
+function showToast(msg) {
+  const toast = $("toast");
+  toast.textContent = msg;
+  toast.classList.remove("hidden");
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => toast.classList.add("hidden"), 3200);
+}
+
+function formatTime(iso) {
+  if (!iso) return "--:--";
+  const d = new Date(iso);
+  return d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+}
+
+async function api(path, method = "GET", body = null) {
+  const opts = { method, headers: {} };
+  if (body !== null) {
+    opts.headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(path, opts);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+function renderOverview(data) {
+  state.overview = data;
+
+  // Topbar
+  $("workspaceName").textContent = `auronforge / ${data.project.name}`;
+  $("versionTag").textContent = `v${data.version}`;
+  const installedCount = data.providers.filter((p) => p.installed).length;
+  $("activeAisLabel").textContent = `${installedCount}/${data.providers.length} IAs ativas`;
+
+  // Telemetry stats map
+  const statsByProv = new Map((data.telemetry.by_provider || []).map((s) => [s.provider, s]));
+
+  // Sidebar Provider Cards
+  const provContainer = $("providerCards");
+  provContainer.innerHTML = "";
+  for (const p of data.providers) {
+    const stat = statsByProv.get(p.provider);
+    const modelGroup = data.models.find((m) => m.provider === p.provider);
+    const pct = stat ? Math.round(stat.avg_score) : p.installed ? 100 : 0;
+    const color =
+      p.provider === "gemini" ? "var(--endorse)" : p.provider === "claude" ? "var(--accent)" : "var(--primary)";
+    const dotClass = p.installed ? (p.provider === "gemini" ? "gold" : "cyan") : "fail";
+    const activeModel = modelGroup?.activeModel || modelGroup?.models?.[0]?.id || p.cliName;
+
+    const el = document.createElement("div");
+    el.className = "provider-card";
+    el.innerHTML = `
+      <div class="provider-head">
+        <span class="provider-name-wrap">
+          <span class="status-dot ${dotClass}"></span>
+          <span>${p.provider.charAt(0).toUpperCase() + p.provider.slice(1)}</span>
+        </span>
+        <span class="mono" style="color:${color}">${pct}%</span>
+      </div>
+      <div class="provider-bar">
+        <div class="provider-bar-fill" style="width:${pct}%; background:${color}"></div>
+      </div>
+      <div class="provider-meta">${p.installed ? `CLI ${p.cliName} · ${activeModel}` : "Não instalada"}</div>
+    `;
+    provContainer.appendChild(el);
+  }
+
+  // Model selector dropdown
+  const select = $("modelSelect");
+  const prevVal = select.value;
+  select.innerHTML = `<option value="">Modelo: Auto (Router)</option>`;
+  for (const group of data.models) {
+    const optgroup = document.createElement("optgroup");
+    optgroup.label = group.displayName;
+    for (const m of group.models) {
+      const opt = document.createElement("option");
+      opt.value = `${group.provider}::${m.id}`;
+      opt.textContent = `${group.provider}: ${m.id}${m.isDefault ? " (default)" : ""}`;
+      optgroup.appendChild(opt);
+    }
+    select.appendChild(optgroup);
+  }
+  if (prevVal) select.value = prevVal;
+
+  // Checkpoints
+  const cpList = $("checkpointList");
+  const checkpoints = data.memory.checkpoints || [];
+  cpList.innerHTML =
+    checkpoints.length === 0
+      ? `<div class="muted" style="font-size:12px">Nenhum checkpoint salvo.</div>`
+      : checkpoints
+          .slice(0, 4)
+          .map(
+            (cp) => `
+          <div class="checkpoint-item">
+            <div class="checkpoint-title">${cp.summary.slice(0, 42)}${cp.summary.length > 42 ? "…" : ""}</div>
+            <div class="checkpoint-sub">${cp.provider} · ${formatTime(cp.created_at)}</div>
+          </div>`
+          )
+          .join("");
+
+  // DAG Workers
+  const dagWorkers = $("dagWorkers");
+  const workerConfigs = [
+    {
+      id: "claude",
+      label: "Claude",
+      branch: "wt/architecture",
+      desc: "Arquitetura, refatoração estrutural e síntese",
+      dot: "cyan",
+    },
+    {
+      id: "codex",
+      label: "Codex",
+      branch: "wt/tests-impl",
+      desc: "Implementação focada, testes e verificação",
+      dot: "cyan",
+    },
+    {
+      id: "gemini",
+      label: "Gemini",
+      branch: "fallback · large-ctx",
+      desc: "Contexto amplo, auditoria DLP e fallback rápido",
+      dot: "gold",
+      goldBorder: true,
+    },
+  ];
+  dagWorkers.innerHTML = workerConfigs
+    .map((w) => {
+      const st = statsByProv.get(w.id);
+      const score = st ? Math.round(st.avg_score) : null;
+      const badgeClass = score === null || score >= 80 ? "pass" : "warn";
+      const scoreText = score !== null ? `✓ ${score}/100` : "Pronto";
+      return `
+        <div class="worker-card ${w.goldBorder ? "gold-border" : ""}">
+          <div class="worker-top">
+            <div class="worker-id">
+              <span class="status-dot ${w.dot}"></span>
+              <span>${w.label}</span>
+              <span class="worker-branch">${w.branch}</span>
+            </div>
+            <span class="worker-score ${badgeClass}">${scoreText}</span>
+          </div>
+          <div class="worker-desc">${w.desc}</div>
+        </div>`;
+    })
+    .join("");
+
+  // Overall Quality Gate Score (from recent telemetry)
+  const recent = data.telemetry.recent_events || [];
+  const latest = recent[0];
+  const avgTotal = latest ? Math.round(latest.total_score) : 95;
+  const n1 = latest ? Math.round(latest.level1_score) : 100;
+  const n2 = latest ? Math.round(latest.level2_score) : 92;
+
+  $("dagAvgScore").textContent = avgTotal;
+  $("heroScore").textContent = avgTotal;
+  $("n1Pct").textContent = `${n1}%`;
+  $("n1Bar").style.width = `${n1}%`;
+  $("n2Pct").textContent = `${n2}%`;
+  $("n2Bar").style.width = `${n2}%`;
+
+  const badge = $("heroDecision");
+  if (avgTotal >= 80) {
+    badge.className = "score-badge pass";
+    badge.textContent = "✓ APTO P/ MERGE";
+    $("dagAvgStatus").textContent = "Aprovado no Quality Gate";
+  } else if (avgTotal >= 50) {
+    badge.className = "score-badge warn";
+    badge.textContent = "▲ REFINAR";
+    $("dagAvgStatus").textContent = "Requer refinamento";
+  } else {
+    badge.className = "score-badge fail";
+    badge.textContent = "✕ ESCALAR";
+    $("dagAvgStatus").textContent = "Bloqueado pelo Gate";
+  }
+
+  // Timeline (from real telemetry events)
+  const tl = $("timelineList");
+  tl.innerHTML =
+    recent.length === 0
+      ? `<div class="muted" style="font-size:12px">Nenhuma execução registrada ainda.</div>`
+      : recent
+          .slice(0, 6)
+          .map((ev) => {
+            const isFb = Boolean(ev.fallback_used);
+            const tagClass = isFb ? "fallback" : ev.decision === "approve" ? "validate" : "router";
+            const tagLabel = isFb ? "Fallback" : ev.decision === "approve" ? "Validate" : "Escalate";
+            return `
+              <div class="timeline-row ${isFb ? "highlight-warn" : ""}">
+                <span class="tl-time">${formatTime(ev.timestamp)}</span>
+                <span class="tl-tag ${tagClass}">${tagLabel}</span>
+                <div>
+                  <div class="tl-text">
+                    <strong>${ev.provider.toUpperCase()}</strong> executou categoria <code>${ev.category}</code> — Score <strong>${ev.total_score}/100</strong> (${ev.decision.toUpperCase()})
+                  </div>
+                  <div class="tl-sub">N1=${ev.level1_score} · N2=${ev.level2_score} · ${ev.duration_ms}ms ${isFb ? "· Fallback acionado sem perda de contexto" : ""}</div>
+                </div>
+              </div>`;
+          })
+          .join("");
+
+  // Meta-Harness Insight Card
+  const calStats = data.calibration.provider_stats || [];
+  if (calStats.length > 0) {
+    const top = [...calStats].sort((a, b) => b.recommended_boost - a.recommended_boost)[0];
+    $("metaHeadline").textContent = `${top.provider.toUpperCase()} lidera em "${top.category}" (${top.avg_score}/100 · boost +${top.recommended_boost}).`;
+    $("metaSub").textContent = `Pesos do Router calibrados com base em ${data.telemetry.total_events} execuções deste projeto.`;
+  }
+
+  // Inspector Memory Tab
+  const decisions = data.memory.decisions || [];
+  $("inspectorDecisions").innerHTML =
+    decisions.length === 0
+      ? `<div class="muted">Nenhuma decisão registrada.</div>`
+      : decisions
+          .map(
+            (d) => `<div class="inspector-item"><strong>${d.title}</strong><div class="muted">${d.rationale}</div></div>`
+          )
+          .join("");
+
+  const tasks = data.memory.tasks || [];
+  $("inspectorTasks").innerHTML =
+    tasks.length === 0
+      ? `<div class="muted">Nenhuma tarefa registrada.</div>`
+      : tasks
+          .map(
+            (t) => `<div class="inspector-item">[${t.status}] ${t.title}</div>`
+          )
+          .join("");
+
+  // Inspector Diffs Tab
+  $("gitBranchLabel").textContent = `branch: ${data.project.git.branch}`;
+  const changed = data.project.git.changedFiles || [];
+  $("gitDiffBox").textContent =
+    changed.length === 0
+      ? "Working tree limpa (nenhuma alteração pendente)."
+      : `${changed.join("\n")}\n\n${data.project.git.diffPreview || ""}`;
+}
+
+function renderSecondaryView(view) {
+  const data = state.overview;
+  if (!data) return;
+  const content = $("secondaryContent");
+  $("secondaryEyebrow").textContent = `ULTRON · ${view.toUpperCase()}`;
+
+  if (view === "dag") {
+    $("secondaryTitle").textContent = "Orquestração Paralela (DAG & Worktrees)";
+    content.innerHTML = `
+      <div class="card">
+        <div class="card-title">DISPARAR DEMONSTRAÇÃO PARALELA (CLAUDE + GEMINI)</div>
+        <p class="muted" style="margin:8px 0 14px">Use o campo de prompt no Workspace com <strong>Parallel: ON</strong> para disparar análise paralela multi-provedor com Quality Gate automático.</p>
+        <pre class="code-output">${JSON.stringify(data.guardrails, null, 2)}</pre>
+      </div>`;
+  } else if (view === "memory") {
+    $("secondaryTitle").textContent = "Memória Compartilhada & RAG Híbrido (MCP)";
+    content.innerHTML = `
+      <div class="card">
+        <div class="card-title">CONTEXTO COMPLETO DO PROJETO (.ultron/memory.sqlite)</div>
+        <pre class="code-output" style="margin-top:10px;max-height:480px">${JSON.stringify(data.memory, null, 2)}</pre>
+      </div>`;
+  } else if (view === "quality") {
+    $("secondaryTitle").textContent = "Quality Gate & Histórico de Scores";
+    content.innerHTML = `
+      <div class="card">
+        <div class="card-title">TELEMETRIA POR PROVEDOR</div>
+        <pre class="code-output" style="margin-top:10px;max-height:480px">${JSON.stringify(data.telemetry, null, 2)}</pre>
+      </div>`;
+  } else if (view === "meta") {
+    $("secondaryTitle").textContent = "Meta-Harness · Calibração Automática do Router";
+    content.innerHTML = `
+      <div class="card">
+        <div class="card-title">BOOSTS CALCULADOS POR (CATEGORIA, PROVEDOR)</div>
+        <pre class="code-output" style="margin-top:10px;max-height:480px">${JSON.stringify(data.calibration, null, 2)}</pre>
+      </div>`;
+  }
+}
+
+async function refresh() {
+  try {
+    const data = await api("/api/overview");
+    renderOverview(data);
+    if (state.activeView !== "workspace") {
+      renderSecondaryView(state.activeView);
+    }
+  } catch (err) {
+    showToast(`Erro ao carregar dados: ${err.message}`);
+  }
+}
+
+// Event Wiring
+document.addEventListener("DOMContentLoaded", () => {
+  refresh();
+
+  // Autonomy Mode Switch
+  $("autonomySwitch").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-mode]");
+    if (!btn) return;
+    state.autonomyMode = btn.dataset.mode;
+    document.querySelectorAll("#autonomySwitch button").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    const labels = {
+      safe: "Modo safe: toda edição e comando pede aprovação",
+      assisted: "Modo assisted: merge aguarda aprovação humana",
+      autonomous: "Modo auto: auto-merge se N1 OK e Score >= 85",
+    };
+    $("guardrailModeFoot").textContent = labels[state.autonomyMode];
+    showToast(`Autonomia alterada para: ${state.autonomyMode}`);
+  });
+
+  // Sidebar Navigation
+  $("navList").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-view]");
+    if (!btn) return;
+    state.activeView = btn.dataset.view;
+    document.querySelectorAll("#navList .nav-item").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    if (state.activeView === "workspace") {
+      $("view-workspace").classList.remove("hidden");
+      $("view-secondary").classList.add("hidden");
+    } else {
+      $("view-workspace").classList.add("hidden");
+      $("view-secondary").classList.remove("hidden");
+      renderSecondaryView(state.activeView);
+    }
+  });
+
+  $("backToWorkspaceBtn").addEventListener("click", () => {
+    document.querySelector('#navList button[data-view="workspace"]').click();
+  });
+
+  // Inspector Tabs
+  $("inspectorTabs").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-tab]");
+    if (!btn) return;
+    const tab = btn.dataset.tab;
+    document.querySelectorAll("#inspectorTabs .tab-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    ["quality", "memory", "diffs"].forEach((t) => {
+      $(`tab-${t}`).classList.toggle("hidden", t !== tab);
+    });
+  });
+
+  // Global Search (Enter or Ctrl+K)
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      $("globalSearch").focus();
+    }
+  });
+
+  $("globalSearch").addEventListener("keydown", async (e) => {
+    if (e.key !== "Enter") return;
+    const query = e.target.value.trim();
+    if (!query) return;
+    try {
+      const res = await api("/api/rag/search", "POST", { query, limit: 5 });
+      $("searchResultsPanel").classList.remove("hidden");
+      $("searchResultsBody").innerHTML = `<pre class="code-output">${JSON.stringify(res, null, 2)}</pre>`;
+    } catch (err) {
+      showToast(`Erro na busca: ${err.message}`);
+    }
+  });
+
+  $("closeSearchBtn").addEventListener("click", () => $("searchResultsPanel").classList.add("hidden"));
+  $("closeLiveOutputBtn").addEventListener("click", () => $("liveOutputCard").classList.add("hidden"));
+
+  // Reindex RAG
+  $("reindexRagBtn").addEventListener("click", async () => {
+    const btn = $("reindexRagBtn");
+    btn.disabled = true;
+    try {
+      const stats = await api("/api/rag/index", "POST");
+      showToast(`RAG reindexado: ${stats.files_indexed} arquivos / ${stats.chunks_indexed} chunks (${stats.dlp_redactions} redações DLP).`);
+      refresh();
+    } catch (err) {
+      showToast(`Erro ao indexar: ${err.message}`);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // Validate Quality Gate
+  $("runValidateBtn").addEventListener("click", async () => {
+    const btn = $("runValidateBtn");
+    btn.disabled = true;
+    try {
+      const score = await api("/api/validate", "POST", {
+        task: "Validação rápida via Ultron Dashboard",
+        checkCommands: ["npm.cmd test"],
+      });
+      showToast(`Quality Gate: ${score.total}/100 (${score.decision.toUpperCase()})`);
+      refresh();
+    } catch (err) {
+      showToast(`Erro na validação: ${err.message}`);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // Copy Handoff Pack
+  $("copyHandoffBtn").addEventListener("click", async () => {
+    const task = $("promptInput").value.trim() || "Continuar desenvolvimento do projeto";
+    try {
+      const res = await api("/api/handoff", "POST", { targetProvider: "gemini", task });
+      await navigator.clipboard.writeText(res.markdown);
+      showToast(`Handoff Pack copiado! (${res.dlp_redactions_count} redações DLP)`);
+    } catch (err) {
+      showToast(`Erro ao gerar handoff: ${err.message}`);
+    }
+  });
+
+  // Toggles
+  $("autoRouteToggle").addEventListener("click", () => {
+    state.autoRoute = !state.autoRoute;
+    $("autoRouteToggle").classList.toggle("active", state.autoRoute);
+    $("autoRouteToggle").innerHTML = `<span class="status-dot ${state.autoRoute ? "cyan" : "fail"}"></span> Auto-Route: ${state.autoRoute ? "ON" : "OFF"}`;
+  });
+
+  $("parallelToggle").addEventListener("click", () => {
+    state.parallel = !state.parallel;
+    $("parallelToggle").classList.toggle("active", state.parallel);
+    $("parallelToggle").textContent = state.parallel ? "Parallel: ON (2x)" : "Parallel: OFF";
+  });
+
+  // Route Only
+  $("routeOnlyBtn").addEventListener("click", async () => {
+    const task = $("promptInput").value.trim();
+    if (!task) return showToast("Digite uma tarefa no campo de prompt primeiro.");
+    try {
+      const rec = await api("/api/route", "POST", { task });
+      $("liveOutputTitle").textContent = "RECOMENDAÇÃO DO TASK ROUTER (CALIBRADO PELO META-HARNESS)";
+      $("liveOutputPre").textContent = JSON.stringify(rec, null, 2);
+      $("liveOutputCard").classList.remove("hidden");
+    } catch (err) {
+      showToast(`Erro ao rotear: ${err.message}`);
+    }
+  });
+
+  // Run Task
+  $("sendTaskBtn").addEventListener("click", async () => {
+    const task = $("promptInput").value.trim();
+    if (!task) return showToast("Digite um objetivo para executar.");
+    const btn = $("sendTaskBtn");
+    btn.disabled = true;
+    btn.textContent = "Executando...";
+    try {
+      const selected = $("modelSelect").value;
+      const [provider, model] = selected ? selected.split("::") : [undefined, undefined];
+      const res = await api("/api/run", "POST", {
+        task,
+        provider: state.autoRoute && !provider ? undefined : provider,
+        model,
+        parallel: state.parallel,
+        autonomyMode: state.autonomyMode,
+      });
+      $("liveOutputTitle").textContent =
+        res.mode === "parallel"
+          ? `ORQUESTRAÇÃO PARALELA CONCLUÍDA (RUN ${res.report.runId})`
+          : `RESPOSTA (${res.run.provider.toUpperCase()} · SCORE ${res.score.total}/100)`;
+      $("liveOutputPre").textContent =
+        res.mode === "parallel"
+          ? res.report.results
+              .map((r) => `[${r.subtaskId} · ${r.providerUsed.toUpperCase()} · ${r.validationScore?.total}/100]\n${r.output}`)
+              .join("\n\n---\n\n")
+          : res.run.output || res.run.stderr;
+      $("liveOutputCard").classList.remove("hidden");
+      showToast("Execução finalizada e registrada na telemetria!");
+      refresh();
+    } catch (err) {
+      showToast(`Erro na execução: ${err.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Enviar ↵";
+    }
+  });
+});

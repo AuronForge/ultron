@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ultron — Multi-Provider AI Orchestrator · by AuronForge</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- TOPBAR -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="window-dots" aria-hidden="true">
+          <span></span><span></span><span></span>
+        </div>
+        <div class="brand-lockup">
+          <img src="/favicon.svg" alt="Ultron Orbital Core" class="brand-icon" />
+          <span class="brand-name">Ultron</span>
+        </div>
+        <div class="workspace-pill" id="workspacePill">
+          <span class="status-dot pass"></span>
+          <span id="workspaceName">auronforge / Ultron</span>
+        </div>
+      </div>
+
+      <div class="topbar-center">
+        <div class="search-box">
+          <input
+            type="text"
+            id="globalSearch"
+            placeholder="Buscar memória, decisões, RAG ou simular rota..."
+            autocomplete="off"
+          />
+          <kbd>Ctrl K</kbd>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <div class="autonomy-switch" id="autonomySwitch" role="group" aria-label="Modo de Autonomia">
+          <button data-mode="safe">safe</button>
+          <button data-mode="assisted" class="active">assisted</button>
+          <button data-mode="autonomous">auto</button>
+        </div>
+        <div class="active-ais-pill" id="activeAisPill">
+          <span class="status-dot pass"></span>
+          <span id="activeAisLabel">Carregando...</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- MAIN 3-COLUMN WORKSPACE -->
+    <div class="main-grid">
+      <!-- LEFT SIDEBAR -->
+      <aside class="sidebar">
+        <div class="sidebar-section">
+          <div class="section-label">AMBIENTE</div>
+          <nav class="nav-list" id="navList">
+            <button class="nav-item active" data-view="workspace">
+              <span class="nav-glyph">◆</span> Workspace
+            </button>
+            <button class="nav-item" data-view="dag">
+              <span class="nav-glyph">◎</span> Orquestração (DAG)
+            </button>
+            <button class="nav-item" data-view="memory">
+              <span class="nav-glyph">❖</span> Memória &amp; RAG (MCP)
+            </button>
+            <button class="nav-item" data-view="quality">
+              <span class="nav-glyph">✓</span> Quality Gate &amp; Scores
+            </button>
+            <button class="nav-item" data-view="meta">
+              <span class="nav-glyph">⚡</span> Meta-Harness
+            </button>
+          </nav>
+        </div>
+
+        <div class="sidebar-section">
+          <div class="section-label">PROVEDORES &amp; SAÚDE</div>
+          <div id="providerCards" class="provider-cards"></div>
+        </div>
+
+        <div class="sidebar-section flex-grow">
+          <div class="section-label">CHECKPOINTS RECENTES</div>
+          <div id="checkpointList" class="checkpoint-list"></div>
+        </div>
+
+        <footer class="sidebar-footer">
+          <span class="endorse-dot"></span>
+          <span>by AuronForge</span>
+          <span class="version-tag" id="versionTag">v0.4.0</span>
+        </footer>
+      </aside>
+
+      <!-- CENTER CONTENT -->
+      <main class="center-pane">
+        <!-- SEARCH OVERLAY RESULTS -->
+        <section id="searchResultsPanel" class="card hidden">
+          <div class="card-header">
+            <span class="card-title">RESULTADOS DA BUSCA (MEMÓRIA MCP + RAG HÍBRIDO)</span>
+            <button class="btn-ghost" id="closeSearchBtn">Fechar</button>
+          </div>
+          <div id="searchResultsBody" class="search-results-body"></div>
+        </section>
+
+        <!-- VIEW: WORKSPACE (DEFAULT) -->
+        <section id="view-workspace" class="view-pane">
+          <div class="session-header">
+            <div>
+              <div class="eyebrow">SESSÃO ATIVA · WORKSPACE MULTI-IA</div>
+              <h1 id="sessionTitle">Orquestração multi-IA com validação contínua</h1>
+            </div>
+            <div class="header-actions">
+              <button class="btn-secondary" id="reindexRagBtn">Reindexar RAG</button>
+              <button class="btn-primary" id="runValidateBtn">Rodar Quality Gate</button>
+            </div>
+          </div>
+
+          <!-- PARALLEL ORCHESTRATION VISUAL GRAPH -->
+          <div class="card dag-card">
+            <div class="card-header">
+              <span class="card-title">ORQUESTRAÇÃO PARALELA (GIT WORKTREES ISOLADAS)</span>
+              <span class="chip chip-cyan" id="fanoutChip">Fan-out · 3x</span>
+            </div>
+
+            <div class="dag-stage">
+              <div class="dag-node context-node">
+                <div class="node-kicker">CONTEXT PACK</div>
+                <div class="node-title">Memória MCP</div>
+                <div class="node-meta" id="dagRagMeta">SQLite FTS5 + RAG</div>
+                <div class="node-status pass">✓ DLP sanitizado</div>
+              </div>
+
+              <svg class="dag-connectors" viewBox="0 0 80 220" preserveAspectRatio="none" aria-hidden="true">
+                <path d="M0,110 C38,110 42,36 80,36" stroke="#71D1F6" stroke-width="2" fill="none" opacity="0.85" />
+                <path d="M0,110 C38,110 42,110 80,110" stroke="#00A6E2" stroke-width="2" fill="none" opacity="0.95" />
+                <path d="M0,110 C38,110 42,184 80,184" stroke="#FFC400" stroke-width="2" fill="none" opacity="0.9" />
+              </svg>
+
+              <div class="dag-workers" id="dagWorkers"></div>
+
+              <svg class="dag-connectors" viewBox="0 0 80 220" preserveAspectRatio="none" aria-hidden="true">
+                <path d="M0,36 C38,36 42,110 80,110" stroke="#10B981" stroke-width="2" fill="none" opacity="0.85" />
+                <path d="M0,110 C38,110 42,110 80,110" stroke="#10B981" stroke-width="2" fill="none" opacity="0.95" />
+                <path d="M0,184 C38,184 42,110 80,110" stroke="#FFC400" stroke-width="2" fill="none" opacity="0.85" />
+              </svg>
+
+              <div class="dag-node qg-node">
+                <div class="node-kicker">QUALITY GATE</div>
+                <div class="qg-big-score"><span id="dagAvgScore">--</span><small>/100</small></div>
+                <div class="node-status pass" id="dagAvgStatus">Pronto p/ revisão</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TIMELINE / AUDIT TRAIL -->
+          <div class="card timeline-card">
+            <div class="card-header">
+              <span class="card-title">LINHA DO TEMPO DE ORQUESTRAÇÃO &amp; HANDOFF</span>
+              <span class="audit-badge">Audit Trail ON</span>
+            </div>
+            <div id="timelineList" class="timeline-list"></div>
+          </div>
+
+          <!-- LIVE OUTPUT PREVIEW (SHOWN AFTER RUN) -->
+          <div id="liveOutputCard" class="card hidden">
+            <div class="card-header">
+              <span class="card-title" id="liveOutputTitle">SAÍDA DA EXECUÇÃO</span>
+              <button class="btn-ghost" id="closeLiveOutputBtn">Fechar</button>
+            </div>
+            <pre id="liveOutputPre" class="code-output"></pre>
+          </div>
+
+          <!-- PROMPT BAR -->
+          <div class="card prompt-card">
+            <textarea
+              id="promptInput"
+              rows="2"
+              placeholder="Descreva o próximo objetivo, ajuste requisitos ou execute uma análise multi-IA..."
+            ></textarea>
+            <div class="prompt-toolbar">
+              <div class="prompt-controls">
+                <button class="toggle-chip active" id="autoRouteToggle">
+                  <span class="status-dot cyan"></span> Auto-Route: ON
+                </button>
+                <select id="modelSelect" class="model-select" title="Selecionar modelo (--model)">
+                  <option value="">Modelo: Auto (Router)</option>
+                </select>
+                <button class="toggle-chip" id="parallelToggle">Parallel: OFF</button>
+              </div>
+              <div class="prompt-actions">
+                <button class="btn-secondary" id="routeOnlyBtn">Simular Rota</button>
+                <button class="btn-primary" id="sendTaskBtn">Enviar ↵</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SECONDARY VIEWS (DAG, MEMORY, QUALITY, META) -->
+        <section id="view-secondary" class="view-pane hidden">
+          <div class="session-header">
+            <div>
+              <div class="eyebrow" id="secondaryEyebrow">ULTRON · VISÃO DETALHADA</div>
+              <h1 id="secondaryTitle">Detalhes</h1>
+            </div>
+            <button class="btn-secondary" id="backToWorkspaceBtn">← Voltar ao Workspace</button>
+          </div>
+          <div id="secondaryContent" class="secondary-content"></div>
+        </section>
+      </main>
+
+      <!-- RIGHT INSPECTOR -->
+      <aside class="inspector">
+        <div class="inspector-tabs" id="inspectorTabs">
+          <button class="tab-btn active" data-tab="quality">Quality Gate</button>
+          <button class="tab-btn" data-tab="memory">Memória MCP</button>
+          <button class="tab-btn" data-tab="diffs">Diffs</button>
+        </div>
+
+        <!-- TAB: QUALITY GATE -->
+        <div id="tab-quality" class="inspector-panel">
+          <div class="card score-card">
+            <div class="card-title">SCORE COMPOSTO (3 NÍVEIS)</div>
+            <div class="score-hero">
+              <div class="score-number"><span id="heroScore">--</span><small>/100</small></div>
+              <span class="score-badge pass" id="heroDecision">✓ APTO P/ MERGE</span>
+            </div>
+
+            <div class="level-bars">
+              <div class="level-row">
+                <div class="level-head">
+                  <span>N1 · Determinístico (50%)</span>
+                  <span class="mono pass-text" id="n1Pct">--%</span>
+                </div>
+                <div class="progress-track"><div class="progress-fill pass" id="n1Bar" style="width: 0%"></div></div>
+                <div class="level-sub">Build · Lint · Testes · Escopo · DLP</div>
+              </div>
+
+              <div class="level-row">
+                <div class="level-head">
+                  <span>N2 · Consistência MCP (25%)</span>
+                  <span class="mono cyan-text" id="n2Pct">--%</span>
+                </div>
+                <div class="progress-track"><div class="progress-fill cyan" id="n2Bar" style="width: 0%"></div></div>
+                <div class="level-sub">Aderência a decisões e objetivo</div>
+              </div>
+
+              <div class="level-row">
+                <div class="level-head">
+                  <span>N3 · Cross-Model Judge (25%)</span>
+                  <span class="mono gold-text" id="n3Pct">Sob demanda</span>
+                </div>
+                <div class="progress-track"><div class="progress-fill gold" id="n3Bar" style="width: 75%"></div></div>
+                <div class="level-sub">Revisão cruzada entre provedores</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card guardrails-card">
+            <div class="card-title">GUARDRAILS ATIVOS (5 PILARES)</div>
+            <ul class="guardrail-list" id="guardrailList">
+              <li><span class="pass-text">✓</span> Secret Scanner (DLP local ativo)</li>
+              <li><span class="pass-text">✓</span> Arquivos sensíveis bloqueados (.env, *.key)</li>
+              <li><span class="pass-text">✓</span> Worktrees isoladas (main protegida)</li>
+              <li><span class="pass-text">✓</span> Circuit Breaker (2 retries + 1 fallback)</li>
+            </ul>
+            <div class="guardrail-foot" id="guardrailModeFoot">Modo assisted: merge aguarda aprovação</div>
+          </div>
+
+          <div class="card meta-card">
+            <div class="meta-kicker"><span class="endorse-dot"></span> META-HARNESS · CALIBRAÇÃO</div>
+            <div class="meta-headline" id="metaHeadline">Coletando telemetria do projeto...</div>
+            <div class="meta-sub" id="metaSub">Pesos do Router calibrados dinamicamente por categoria.</div>
+          </div>
+
+          <button class="btn-outline-full" id="copyHandoffBtn">
+            Copiar Handoff Pack (Markdown)
+          </button>
+        </div>
+
+        <!-- TAB: MEMORY MCP -->
+        <div id="tab-memory" class="inspector-panel hidden">
+          <div class="card">
+            <div class="card-title">DECISÕES ARQUITETURAIS</div>
+            <div id="inspectorDecisions" class="inspector-list"></div>
+          </div>
+          <div class="card">
+            <div class="card-title">TAREFAS REGISTRADAS</div>
+            <div id="inspectorTasks" class="inspector-list"></div>
+          </div>
+        </div>
+
+        <!-- TAB: DIFFS -->
+        <div id="tab-diffs" class="inspector-panel hidden">
+          <div class="card">
+            <div class="card-title">STATUS GIT &amp; DIFFS</div>
+            <div class="mono muted" id="gitBranchLabel">branch: --</div>
+            <pre id="gitDiffBox" class="code-output small"></pre>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

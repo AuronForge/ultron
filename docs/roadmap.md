@@ -30,7 +30,7 @@ Este documento acompanha a evolução incremental do **Ultron** em 4 fases.
 
 ---
 
-## Fase 4 — Aplicação Web / Desktop Local *(Futura)*
-- [ ] Interface visual local (`apps/desktop`) consumindo o mesmo núcleo (`harness` + `memory-rag` + `evaluator-meta`).
-- [ ] Painel em tempo real de subagentes paralelos, diffs de worktrees, histórico de scores e botão de aprovação de merge.
-- [ ] Gráficos de desempenho por provedor/modelo (Meta-Harness) e controle visual de quotas.
+## Fase 4 — Aplicação Web / Dashboard Local *(Implementada)*
+- [x] Interface visual local (`apps/dashboard` + `ultron ui`) consumindo diretamente `@ultron/harness`, `services/memory-rag` e `services/evaluator-meta`.
+- [x] Identidade visual oficial **Orbital Core (by AuronForge)** com grafo DAG, linha do tempo de auditoria, Quality Gate em 3 níveis, busca global (`Ctrl+K`), seletor dinâmico de modelos e cópia de Handoff Pack em 1 clique.
+- [ ] *(Opcional futuro)* Empacotamento nativo desktop em Tauri/Electron reutilizando o mesmo frontend.
