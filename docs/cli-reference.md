@@ -149,3 +149,15 @@ Executa um **DAG de subtarefas** em ondas topológicas paralelas (*fan-out / fan
 node packages/cli/dist/bin.js orchestrate --demo
 node packages/cli/dist/bin.js orchestrate --plan plano-dag.json --judge --max-parallel 3
 ```
+
+---
+
+## 6. Dashboard Web Local (Fase 4)
+
+### `ultron ui`
+Inicia o servidor local do **Ultron Dashboard** (by AuronForge v0.4.0) consumindo diretamente `@ultron/harness`, `services/memory-rag` e `services/evaluator-meta`.
+- `--port <porta>` *(padrão: `4310`)*
+- `--project <caminho>` *(opcional; diretório do projeto alvo)*
+```powershell
+node packages/cli/dist/bin.js ui --port 4310
+```

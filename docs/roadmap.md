@@ -30,7 +30,15 @@ Este documento acompanha a evolução incremental do **Ultron** em 4 fases.
 
 ---
 
-## Fase 4 — Aplicação Web / Dashboard Local *(Implementada)*
+## Fase 4 — Aplicação Web / Dashboard Local *(Concluída)*
 - [x] Interface visual local (`apps/dashboard` + `ultron ui`) consumindo diretamente `@ultron/harness`, `services/memory-rag` e `services/evaluator-meta`.
 - [x] Identidade visual oficial **Orbital Core (by AuronForge)** com grafo DAG, linha do tempo de auditoria, Quality Gate em 3 níveis, busca global (`Ctrl+K`), seletor dinâmico de modelos e cópia de Handoff Pack em 1 clique.
-- [ ] *(Opcional futuro)* Empacotamento nativo desktop em Tauri/Electron reutilizando o mesmo frontend.
+
+---
+
+## Fase 5 — Evolução & Experiência Avançada *(Backlog Futuro)*
+- [ ] **Auto-Planner:** geração automática de planos DAG a partir de objetivos em linguagem natural com aprovação prévia.
+- [ ] **Streaming & Merge Visual:** logs em tempo real (SSE/WebSocket) no Dashboard e revisão/merge visual de branches `ultron/*`.
+- [ ] **Multi-Projeto no Dashboard:** alternância rápida entre múltiplos repositórios pelo seletor da topbar.
+- [ ] **RAG Avançado:** chunking estrutural por AST (`tree-sitter`) + embeddings densos locais (`sentence-transformers` / Ollama).
+- [ ] **Empacotamento Desktop Nativo:** distribuir o mesmo frontend em **Tauri** ou **Electron** com ícone oficial **Orbital Core**.
