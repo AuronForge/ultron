@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { AutonomyMode, ProviderId } from "@ultron/shared";
+import { runInteractiveChat } from "./interactive.js";
 import { startDashboardServer } from "@ultron/dashboard";
 import {
   detectProviders,
@@ -52,6 +53,12 @@ function printHelp(): void {
 Ultron CLI v0.1.0 — Multi-Provider AI Harness & MCP Memory
 
 Comandos:
+  ultron "<sua instrução>" [--provider claude|codex|gemini] [--model <id>] [--context]
+      Modo conversacional direto! O Ultron pode fazer perguntas de clarificação antes de entregar a resposta final.
+
+  ultron chat ["<instrução inicial>"] [--provider claude|codex|gemini] [--model <id>]
+      Inicia uma sessão interativa multi-provedor com troca via /trocar sem perder contexto.
+
   ultron init [--name <nome>] [--desc <descricao>]
       Inicializa o banco de memória local (.ultron/memory.sqlite) no projeto atual.
 
@@ -108,17 +115,57 @@ Comandos:
 `);
 }
 
+const KNOWN_COMMANDS = new Set([
+  "init",
+  "auth",
+  "models",
+  "route",
+  "decision",
+  "checkpoint",
+  "handoff",
+  "search",
+  "index",
+  "rag",
+  "validate",
+  "telemetry",
+  "calibrate",
+  "orchestrate",
+  "run",
+  "status",
+  "mcp-config",
+  "ui",
+  "chat",
+  "help",
+  "--help",
+  "-h",
+]);
+
 function main(): void {
   const rawArgs = process.argv.slice(2);
   const [command, ...rest] = rawArgs;
-  const { positional, flags } = parseFlags(rest);
-  const projectRoot = typeof flags.project === "string" ? path.resolve(flags.project) : process.cwd();
-  const memory = new McpMemoryClient(projectRoot);
 
   if (!command || command === "help" || command === "--help" || command === "-h") {
     printHelp();
     return;
   }
+
+  // Direct shorthand: `ultron "Crie uma mensagem de natal para a minha esposa"`
+  if (!KNOWN_COMMANDS.has(command) && !command.startsWith("-")) {
+    const { positional, flags } = parseFlags(rawArgs);
+    const projectRoot = typeof flags.project === "string" ? path.resolve(flags.project) : process.cwd();
+    void runInteractiveChat({
+      initialPrompt: positional.join(" ").trim(),
+      projectRoot,
+      provider: typeof flags.provider === "string" ? (flags.provider as ProviderId) : undefined,
+      model: typeof flags.model === "string" ? flags.model : undefined,
+      includeProjectContext: Boolean(flags.context),
+    });
+    return;
+  }
+
+  const { positional, flags } = parseFlags(rest);
+  const projectRoot = typeof flags.project === "string" ? path.resolve(flags.project) : process.cwd();
+  const memory = new McpMemoryClient(projectRoot);
 
   switch (command) {
     case "init": {
@@ -557,6 +604,17 @@ function main(): void {
     case "ui": {
       const port = typeof flags.port === "string" ? Number(flags.port) : 4310;
       startDashboardServer({ projectRoot, port });
+      break;
+    }
+
+    case "chat": {
+      void runInteractiveChat({
+        initialPrompt: positional.join(" ").trim() || undefined,
+        projectRoot,
+        provider: typeof flags.provider === "string" ? (flags.provider as ProviderId) : undefined,
+        model: typeof flags.model === "string" ? flags.model : undefined,
+        includeProjectContext: Boolean(flags.context),
+      });
       break;
     }
 

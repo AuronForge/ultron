@@ -10,6 +10,22 @@ node packages/cli/dist/bin.js <comando> [opções]
 
 ---
 
+## 0. Modo Conversacional Direto (`ultron "<instrução>"` / `ultron chat`)
+
+Qualquer texto passado diretamente para `ultron` (que não seja um subcomando reservado) inicia o **modo conversacional interativo**, no qual o Ultron pode fazer perguntas de clarificação antes de entregar a resposta final e permite trocar de provedor no meio da conversa mantendo o histórico:
+
+```powershell
+ultron.cmd "Crie uma mensagem de natal para a minha esposa"
+ultron.cmd chat --provider claude
+```
+
+- `--provider claude|codex|gemini` *(opcional; se omitido, usa o Router calibrado)*
+- `--model <id>` *(opcional; seleciona modelo específico)*
+- `--context` *(opcional; injeta o Context Pack/RAG do repositório atual na conversa)*
+- **Comandos dentro do chat:** `/trocar <claude|codex|gemini>`, `/modelo <id>`, `/sair`.
+
+---
+
 ## 1. Inicialização & Provedores
 
 ### `ultron init`

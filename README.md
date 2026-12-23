@@ -86,8 +86,23 @@ node packages/cli/dist/bin.js models
 node packages/cli/dist/bin.js init --name "Ultron" --desc "Orquestrador multi-provedor de IA"
 node packages/cli/dist/bin.js index
 
-# 5. Subir o Dashboard Web local em http://127.0.0.1:4310
-node packages/cli/dist/bin.js ui
+# 5. (Opcional) Instalar o comando global `ultron` para usar de qualquer pasta
+npm.cmd link --workspace=@ultron/cli
+
+# 6. Subir o Dashboard Web local em http://127.0.0.1:4310
+ultron.cmd ui
+```
+
+### Modo Conversacional Direto (com perguntas de clarificação)
+
+```powershell
+# Basta passar sua instrução direto — o Ultron faz perguntas curtas se faltarem detalhes!
+ultron.cmd "Crie uma mensagem de natal para a minha esposa"
+
+# Dentro da conversa interativa, você pode trocar de provedor sem perder contexto:
+#   /trocar claude | codex | gemini
+#   /modelo gpt-6.2-sol
+#   /sair
 ```
 
 ### Comandos essenciais do dia a dia
