@@ -284,6 +284,87 @@ function renderSecondaryView(view) {
         <div class="card-title">BOOSTS CALCULADOS POR (CATEGORIA, PROVEDOR)</div>
         <pre class="code-output" style="margin-top:10px;max-height:480px">${JSON.stringify(data.calibration, null, 2)}</pre>
       </div>`;
+  } else if (view === "providers") {
+    $("secondaryTitle").textContent = "Configuração de Provedores (OAuth & Variáveis de Ambiente)";
+    const guides = data.providerGuides || [];
+    content.innerHTML = `
+      <div class="providers-setup-grid">
+        ${guides
+          .map((g) => {
+            const badgeClass = g.configured ? "pass" : "warn";
+            const badgeLabel = g.configured ? "✓ ATIVO" : "NÃO CONFIGURADO";
+            const oauthHtml = g.supportsOAuth
+              ? `<div class="setup-row">
+                  <div class="card-title">VIA OAUTH (ASSINATURA)</div>
+                  <div class="mono" style="font-size:12px">
+                    ${g.oauth.installed ? `<span class="pass-text">✓ CLI instalada:</span> ${g.oauth.cliName} (${g.oauth.version || "ok"})` : `<span class="gold-text">CLI não instalada</span>`}
+                  </div>
+                  <div class="mono muted" style="font-size:11px">Login: <code>ultron auth login ${g.provider}</code></div>
+                  ${!g.oauth.installed && g.oauth.installCommand ? `<div class="mono muted" style="font-size:11px">Instalar: <code>${g.oauth.installCommand}</code></div>` : ""}
+                </div>`
+              : `<div class="setup-row">
+                  <div class="card-title">VIA OAUTH</div>
+                  <div class="muted" style="font-size:12px">Este provedor usa apenas Variável de Ambiente (API Key).</div>
+                </div>`;
+
+            const envRows = g.envVars
+              .map(
+                (v) => `
+                  <div class="setup-row">
+                    <div style="display:flex;justify-content:space-between;align-items:center">
+                      <code style="color:var(--accent)">${v.name}</code>
+                      <span class="mono" style="font-size:11px;color:${v.isSet ? "var(--pass)" : "var(--muted)"}">
+                        ${v.isSet ? `SET (${v.maskedPreview})` : "NÃO DEFINIDA"}
+                      </span>
+                    </div>
+                    <div class="muted" style="font-size:11.5px">${v.purpose}</div>
+                    <div class="env-form">
+                      <input type="password" placeholder="Cole ${v.name} para salvar no usuário Windows..." data-env-input="${v.name}" />
+                      <button class="btn-secondary" data-save-env="${v.name}">Salvar</button>
+                    </div>
+                  </div>`
+              )
+              .join("");
+
+            return `
+              <div class="card setup-card">
+                <div class="card-header" style="margin-bottom:4px">
+                  <strong>${g.displayName}</strong>
+                  <span class="worker-score ${badgeClass}">${badgeLabel}</span>
+                </div>
+                ${oauthHtml}
+                ${envRows}
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px">
+                  <span class="mono muted" style="font-size:11px">Modelo opcional: <code>${g.modelEnvVar}</code></span>
+                  <a class="portal-link" href="${g.apiKeyPortalUrl}" target="_blank" rel="noreferrer">Gerar chave ↗</a>
+                </div>
+              </div>`;
+          })
+          .join("")}
+      </div>`;
+
+    content.querySelectorAll("button[data-save-env]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const varName = btn.getAttribute("data-save-env");
+        const inputEl = content.querySelector(`input[data-env-input="${varName}"]`);
+        const value = inputEl?.value?.trim();
+        if (!value) {
+          showToast(`Cole um valor para ${varName} antes de salvar.`);
+          return;
+        }
+        btn.disabled = true;
+        try {
+          const res = await api("/api/providers/env", "POST", { varName, value });
+          inputEl.value = "";
+          showToast(res.message || `${varName} salva com sucesso!`);
+          refresh();
+        } catch (err) {
+          showToast(`Erro ao salvar ${varName}: ${err.message}`);
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
   }
 }
 
@@ -338,6 +419,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
   $("backToWorkspaceBtn").addEventListener("click", () => {
     document.querySelector('#navList button[data-view="workspace"]').click();
+  });
+
+  $("openProvidersSetupBtn").addEventListener("click", () => {
+    document.querySelector('#navList button[data-view="providers"]').click();
   });
 
   // Inspector Tabs

@@ -12,6 +12,7 @@ import {
   LeadOrchestrator,
   listAvailableModels,
   McpMemoryClient,
+  persistUserEnvVar,
   ProviderRunner,
   resolveModelForProvider,
   TaskRouter,
@@ -140,6 +141,19 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
 
       if (pathname === "/api/providers/setup" && req.method === "GET") {
         sendJson(res, 200, { guides: getProviderSetupGuides() });
+        return;
+      }
+
+      if (pathname === "/api/providers/env" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const varName = String(body.varName ?? "").trim();
+        const value = String(body.value ?? "").trim();
+        if (!varName || !value) {
+          sendJson(res, 400, { error: "Informe 'varName' e 'value'." });
+          return;
+        }
+        const saved = persistUserEnvVar(varName, value);
+        sendJson(res, saved.ok ? 200 : 400, saved);
         return;
       }
 

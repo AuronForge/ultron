@@ -236,6 +236,73 @@ html, body {
   padding: 0 6px;
 }
 
+.section-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 6px;
+  margin-bottom: 8px;
+}
+
+.link-btn {
+  background: transparent;
+  border: none;
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.link-btn:hover { text-decoration: underline; }
+
+.providers-setup-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 14px;
+}
+
+.setup-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.setup-row {
+  background: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.env-form {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.env-form input {
+  flex: 1;
+  background: var(--surface);
+  border: 1px solid var(--border-bright);
+  border-radius: 6px;
+  padding: 6px 10px;
+  color: var(--paper);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  outline: none;
+}
+.env-form input:focus { border-color: var(--primary); }
+
+.portal-link {
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-decoration: none;
+}
+.portal-link:hover { text-decoration: underline; }
+
 .nav-list {
   display: flex;
   flex-direction: column;
