@@ -169,8 +169,8 @@ export async function runInteractiveChat(options: InteractiveChatOptions): Promi
       if (!trimmed) {
         continue;
       }
-      if (trimmed === "/sair" || trimmed === "/exit" || trimmed === "/quit") {
-        console.log("Até logo!");
+      if (/^\/?(?:sair|encerrar|fechar|tchau|exit|quit)[!.\s]*$/i.test(trimmed)) {
+        console.log("Encerrando Ultron. Até logo!");
         break;
       }
       if (trimmed.startsWith("/trocar ")) {
