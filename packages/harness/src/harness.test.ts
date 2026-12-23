@@ -8,7 +8,7 @@ import { getProviderSetupGuides } from "./provider-setup.js";
 import { TaskRouter } from "./router.js";
 
 test("listAvailableModels only returns configured/installed providers", () => {
-  const onlyClaudeAndDeepseek = listAvailableModels({
+  const onlyClaudeAndGemini = listAvailableModels({
     detectedStatuses: [
       {
         provider: "claude",
@@ -35,11 +35,11 @@ test("listAvailableModels only returns configured/installed providers", () => {
         loginCommand: "",
       },
     ],
-    env: { DEEPSEEK_API_KEY: "test-key" },
+    env: { GEMINI_API_KEY: "test-key" },
   });
 
-  const providers = onlyClaudeAndDeepseek.map((g) => g.provider);
-  assert.deepEqual(providers, ["claude", "deepseek"]);
+  const providers = onlyClaudeAndGemini.map((g) => g.provider);
+  assert.deepEqual(providers, ["claude", "gemini"]);
 });
 
 test("resolveModelForProvider prefers explicit --model over env var", () => {
@@ -154,21 +154,21 @@ test("getProviderSetupGuides masks env vars and reports required variables per p
       },
     ],
     env: {
-      DEEPSEEK_API_KEY: "sk-deepseek-1234567890abcd",
+      OPENAI_API_KEY: "sk-openai-1234567890abcd",
     },
   });
 
+  assert.equal(guides.length, 3);
   const claude = guides.find((g) => g.provider === "claude");
-  const deepseek = guides.find((g) => g.provider === "deepseek");
+  const codex = guides.find((g) => g.provider === "codex");
 
   assert.equal(claude?.configured, true);
   assert.equal(claude?.supportsOAuth, true);
   assert.equal(claude?.envVars[0].name, "ANTHROPIC_API_KEY");
   assert.equal(claude?.envVars[0].isSet, false);
 
-  assert.equal(deepseek?.configured, true);
-  assert.equal(deepseek?.supportsOAuth, false);
-  assert.equal(deepseek?.envVars[0].name, "DEEPSEEK_API_KEY");
-  assert.equal(deepseek?.envVars[0].isSet, true);
-  assert.equal(deepseek?.envVars[0].maskedPreview, "sk-d...abcd");
+  assert.equal(codex?.configured, true);
+  assert.equal(codex?.envVars[0].name, "OPENAI_API_KEY");
+  assert.equal(codex?.envVars[0].isSet, true);
+  assert.equal(codex?.envVars[0].maskedPreview, "sk-o...abcd");
 });

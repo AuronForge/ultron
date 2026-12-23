@@ -28,7 +28,7 @@ O **Ultron** resolve essas dores mantendo o estado do projeto em uma **memória 
 - **Memória Compartilhada via MCP (`services/memory-rag`):** banco SQLite local (`.ultron/memory.sqlite`) com decisões arquiteturais, tarefas, checkpoints e busca FTS5 expostos como servidor MCP padrão (`stdio`).
 - **Handoff Instantâneo (`ultron handoff`):** gera um *Context Pack* enxuto e sanitizado (com decisões, checkpoints e trechos relevantes do RAG) pronto para colar em outro provedor ou copiar com `--copy`.
 - **RAG Híbrido Local (`ultron index` / `ultron rag`):** indexa o repositório respeitando `.ultronignore` e combinando busca lexical (**SQLite FTS5 / BM25**) + similaridade vetorial (**Reciprocal Rank Fusion**).
-- **Descoberta Dinâmica de Provedores & Modelos (`ultron auth status` / `ultron models`):** lista exclusivamente os modelos disponíveis nos provedores instalados/configurados no ambiente (incluindo leitura live de `~/.codex/models_cache.json` e suporte extensível a provedores como DeepSeek).
+- **Descoberta Dinâmica de Provedores & Modelos (`ultron auth status` / `ultron models`):** lista exclusivamente os modelos disponíveis nos provedores instalados/configurados no ambiente (Claude, ChatGPT/Codex e Gemini, incluindo leitura live de `~/.codex/models_cache.json`).
 - **Orquestrador Paralelo & Git Worktrees (`ultron orchestrate`):** resolve DAGs de subtarefas (*fan-out / fan-in*), executa subagentes em paralelo com isolamento de erro por worker e cria `git worktree` isolada para subagentes escritores.
 - **Quality Gate em 3 Níveis + Meta-Harness (`ultron validate` / `ultron telemetry` / `ultron calibrate`):** pontuação composta (`0–100`) combinando Nível 1 (determinístico), Nível 2 (consistência com a memória) e Nível 3 (*Cross-Model Judge* entre provedores diferentes), recalibrando automaticamente os pesos do `TaskRouter`.
 - **Guardrails de Segurança (5 Pilares):** DLP Secret Scanner (9 regras idênticas em TS e Python), bloqueio de arquivos sensíveis, Hard Deny de comandos destrutivos, contrato de escopo e circuit breakers.
@@ -69,7 +69,6 @@ Você pode conectar seus provedores por **OAuth (assinatura)** ou por **Variáve
 | **Claude (Anthropic)** | `claude` (`ultron auth login claude`) | `ANTHROPIC_API_KEY` | `ULTRON_CLAUDE_MODEL` |
 | **ChatGPT / Codex (OpenAI)** | `codex` (`ultron auth login codex`) | `OPENAI_API_KEY` | `ULTRON_CODEX_MODEL` |
 | **Gemini (Google / Antigravity)** | `agy` (`ultron auth login gemini`) | `GEMINI_API_KEY` *(ou `GOOGLE_API_KEY`)* | `ULTRON_GEMINI_MODEL` |
-| **DeepSeek** | — | `DEEPSEEK_API_KEY` | `ULTRON_DEEPSEEK_MODEL` |
 
 Para ver o status atual, as variáveis faltantes ou abrir o assistente interativo:
 ```powershell

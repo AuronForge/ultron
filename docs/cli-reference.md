@@ -36,8 +36,8 @@ node packages/cli/dist/bin.js init --name "Ultron" --desc "Orquestrador multi-pr
 
 ### `ultron auth status | env | login <provider> | setup`
 Gerencia a autenticação e configuração dos provedores via **OAuth (CLIs oficiais)** ou **Variáveis de Ambiente**:
-- `ultron auth status`: exibe o status combinado de OAuth CLI + variáveis de ambiente de cada provedor (`claude`, `codex`, `gemini`, `deepseek`).
-- `ultron auth env`: lista exatamente todas as variáveis de ambiente aceitas (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `DEEPSEEK_API_KEY`, `ULTRON_<PROVEDOR>_MODEL`), portais de geração e comandos PowerShell/`setx`.
+- `ultron auth status`: exibe o status combinado de OAuth CLI + variáveis de ambiente de cada provedor (`claude`, `codex`, `gemini`).
+- `ultron auth env`: lista exatamente todas as variáveis de ambiente aceitas (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`, `ULTRON_<PROVEDOR>_MODEL`), portais de geração e comandos PowerShell/`setx`.
 - `ultron auth login <claude|codex|gemini>`: dispara o fluxo oficial OAuth da CLI escolhida.
 - `ultron auth setup`: abre o assistente interativo passo a passo para configurar OAuth ou salvar variáveis de ambiente no usuário do sistema.
 ```powershell
@@ -47,8 +47,8 @@ ultron.cmd auth setup
 ```
 
 ### `ultron models`
-Lista dinamicamente **apenas os modelos disponíveis nos provedores instalados ou configurados** no ambiente (CLIs detectadas, variáveis de ambiente como `DEEPSEEK_API_KEY` ou `.ultron/config.json`).
-- `--provider claude|codex|gemini|deepseek` *(filtra por um provedor)*
+Lista dinamicamente **apenas os modelos disponíveis nos provedores instalados ou configurados** no ambiente (CLIs detectadas, variáveis de ambiente ou `.ultron/config.json`).
+- `--provider claude|codex|gemini` *(filtra por um provedor)*
 - `--json` *(saída estruturada em JSON)*
 ```powershell
 node packages/cli/dist/bin.js models

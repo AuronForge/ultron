@@ -32,7 +32,7 @@ def compute_router_calibration(
                 AVG(retries) AS avg_retries,
                 AVG(fallback_used) AS fallback_rate
             FROM telemetry_events
-            WHERE provider IN ('claude', 'codex', 'gemini', 'deepseek')
+            WHERE provider IN ('claude', 'codex', 'gemini')
             GROUP BY category, provider
             HAVING COUNT(*) >= ?
             """,

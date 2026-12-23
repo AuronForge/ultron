@@ -1,4 +1,4 @@
-export type ProviderId = "claude" | "codex" | "gemini" | "deepseek";
+export type ProviderId = "claude" | "codex" | "gemini";
 
 export type AutonomyMode = "safe" | "assisted" | "autonomous";
 

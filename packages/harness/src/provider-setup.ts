@@ -86,20 +86,6 @@ const PROVIDER_DEFINITIONS: ProviderDefinition[] = [
     modelEnvVar: "ULTRON_GEMINI_MODEL",
     apiKeyPortalUrl: "https://aistudio.google.com/apikey",
   },
-  {
-    provider: "deepseek",
-    displayName: "DeepSeek",
-    supportsOAuth: false,
-    envVars: [
-      {
-        name: "DEEPSEEK_API_KEY",
-        required: true,
-        purpose: "Chave de API da DeepSeek (obrigatória para habilitar o provedor)",
-      },
-    ],
-    modelEnvVar: "ULTRON_DEEPSEEK_MODEL",
-    apiKeyPortalUrl: "https://platform.deepseek.com/api_keys",
-  },
 ];
 
 function maskEnvValue(val: string): string {

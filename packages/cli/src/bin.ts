@@ -71,7 +71,7 @@ Comandos:
   ultron auth status | env | login <claude|codex|gemini> | setup
       Verifica provedores (OAuth + Env Vars), lista variáveis necessárias, dispara OAuth ou abre assistente de setup.
 
-  ultron models [--provider claude|codex|gemini|deepseek] [--json]
+  ultron models [--provider claude|codex|gemini] [--json]
       Lista apenas os modelos disponíveis nos provedores instalados ou configurados no ambiente.
 
   ultron route "<tarefa>" [--large] [--exclude claude,codex]
@@ -215,7 +215,7 @@ function main(): void {
 
       if (groups.length === 0) {
         console.log(
-          "\nNenhum provedor configurado/instalado encontrado. Rode 'ultron auth status' ou configure uma API key (ex: DEEPSEEK_API_KEY).\n"
+          "\nNenhum provedor configurado/instalado encontrado. Rode 'ultron auth setup' ou 'ultron auth env'.\n"
         );
         break;
       }

@@ -69,7 +69,7 @@ export async function runInteractiveAuthSetup(): Promise<void> {
     });
     console.log("");
 
-    const choice = (await rl.question("Qual provedor deseja configurar (1-4 ou nome, Enter para sair)? ")).trim().toLowerCase();
+    const choice = (await rl.question("Qual provedor deseja configurar (1-3 ou nome, Enter para sair)? ")).trim().toLowerCase();
     if (!choice) return;
 
     const index = Number(choice) - 1;
