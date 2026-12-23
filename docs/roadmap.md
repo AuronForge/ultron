@@ -22,11 +22,11 @@ Este documento acompanha a evolução incremental do **Ultron** em 4 fases.
 
 ---
 
-## Fase 3 — Orquestrador Paralelo, Git Worktrees & Meta-Harness *(Próxima)*
-- [ ] **Lead Orchestrator:** decomposição automática de tarefas em DAG (*fan-out / fan-in*).
-- [ ] **Subagent Pool + Git Worktree Isolator:** execução simultânea de subagentes escritores em worktrees isoladas com merge controlado pelo Quality Gate.
-- [ ] **Validação Nível 3 (Cross-Model Judge):** revisão cruzada automática entre provedores diferentes em tarefas críticas ou zona cinzenta (`score 50–79`).
-- [ ] **Meta-Harness Calibrator:** leitura da telemetria histórica para recalibrar dinamicamente os pesos do `TaskRouter` por categoria de tarefa.
+## Fase 3 — Orquestrador Paralelo, Git Worktrees & Meta-Harness *(Implementada)*
+- [x] **Lead Orchestrator:** decomposição e execução de tarefas em DAG (*fan-out / fan-in*) com pool paralelo assíncrono (`ultron orchestrate`).
+- [x] **Subagent Pool + Git Worktree Isolator:** execução isolada de subagentes escritores em `git worktree` temporárias com merge controlado pelo Quality Gate.
+- [x] **Validação Nível 3 (Cross-Model Judge):** revisão cruzada automática entre provedores diferentes em tarefas críticas (`--judge`) ou zona cinzenta (`score 50–79`).
+- [x] **Meta-Harness Calibrator:** leitura da telemetria histórica para recalibrar dinamicamente os pesos do `TaskRouter` por categoria (`ultron calibrate`).
 
 ---
 

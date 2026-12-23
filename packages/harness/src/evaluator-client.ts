@@ -16,10 +16,23 @@ export interface EvaluationRequest {
   checkCommands?: string[];
   allowedScope?: string[];
   changedFiles?: string[];
+  level3Judge?: number;
   retries?: number;
   fallbackUsed?: boolean;
   durationMs?: number;
   recordTelemetry?: boolean;
+}
+
+export interface CalibrationResult {
+  boosts_by_category: Record<string, Record<string, number>>;
+  provider_stats: Array<{
+    category: string;
+    provider: string;
+    runs: number;
+    avg_score: number;
+    approval_rate: number;
+    recommended_boost: number;
+  }>;
 }
 
 export interface EvaluationResponse extends ValidationScore {
@@ -43,6 +56,7 @@ export class EvaluatorClient {
       check_commands: req.checkCommands ?? [],
       allowed_scope: req.allowedScope ?? [],
       changed_files: req.changedFiles,
+      level3_judge: req.level3Judge,
       retries: req.retries ?? 0,
       fallback_used: req.fallbackUsed ?? false,
       duration_ms: req.durationMs ?? 0,
@@ -109,5 +123,26 @@ export class EvaluatorClient {
       throw new Error(`Erro ao consultar telemetria (${res.status}): ${res.stderr}`);
     }
     return JSON.parse(res.stdout) as Record<string, unknown>;
+  }
+
+  getRouterCalibration(projectRoot: string): CalibrationResult {
+    const dbPath = path.join(projectRoot, ".ultron", "telemetry.sqlite");
+    const res = spawnSync(
+      this.pythonBin,
+      ["-m", "ultron_eval.calibrator", "--db", dbPath],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PYTHONPATH: EVAL_SERVICE_DIR,
+          PYTHONIOENCODING: "utf-8",
+        },
+      }
+    );
+
+    if (res.error || res.status !== 0) {
+      return { boosts_by_category: {}, provider_stats: [] };
+    }
+    return JSON.parse(res.stdout) as CalibrationResult;
   }
 }

@@ -1,13 +1,18 @@
 #!/usr/bin/env node
+import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
-import { ProviderId } from "@ultron/shared";
+import { AutonomyMode, ProviderId } from "@ultron/shared";
 import {
   detectProviders,
   EvaluatorClient,
   GuardrailsEngine,
+  LeadOrchestrator,
+  listAvailableModels,
   McpMemoryClient,
+  OrchestratorPlan,
   ProviderRunner,
+  resolveModelForProvider,
   TaskRouter,
 } from "@ultron/harness";
 
@@ -52,6 +57,9 @@ Comandos:
   ultron auth status
       Verifica quais CLIs oficiais (claude, codex, gemini) estão instaladas e prontas.
 
+  ultron models [--provider claude|codex|gemini|deepseek] [--json]
+      Lista apenas os modelos disponíveis nos provedores instalados ou configurados no ambiente.
+
   ultron route "<tarefa>" [--large] [--exclude claude,codex]
       Recomenda o melhor provedor/modelo + fallbacks para a tarefa.
 
@@ -79,7 +87,13 @@ Comandos:
   ultron telemetry [--limit 10]
       Exibe o resumo de telemetria do Meta-Harness (scores médios por provedor e histórico).
 
-  ultron run "<tarefa>" [--provider claude|codex|gemini] [--fallback] [--validate] [--cmd "npm.cmd test"]
+  ultron calibrate
+      Calcula e exibe os pesos/boosts aprendidos pelo Meta-Harness para recalibrar o Router.
+
+  ultron orchestrate (--plan <dag.json> | --demo) [--auto] [--judge] [--max-parallel 3]
+      Executa um DAG de subtarefas em paralelo (com Git Worktrees para escrita, fallback e Quality Gate).
+
+  ultron run "<tarefa>" [--provider claude|codex|gemini] [--model <id>] [--fallback] [--validate] [--cmd "npm.cmd test"]
       Roteia a tarefa, injeta Context Pack + RAG, executa na CLI real com fallback de quota e validação opcional.
 
   ultron status
@@ -137,6 +151,41 @@ function main(): void {
       break;
     }
 
+    case "models": {
+      const providerFilter =
+        typeof flags.provider === "string" ? (flags.provider as ProviderId) : undefined;
+      const groups = listAvailableModels({
+        provider: providerFilter,
+        projectRoot,
+      });
+
+      if (flags.json) {
+        console.log(JSON.stringify(groups, null, 2));
+        break;
+      }
+
+      if (groups.length === 0) {
+        console.log(
+          "\nNenhum provedor configurado/instalado encontrado. Rode 'ultron auth status' ou configure uma API key (ex: DEEPSEEK_API_KEY).\n"
+        );
+        break;
+      }
+
+      console.log("\nModelos Disponíveis nos Provedores Configurados:\n");
+      for (const group of groups) {
+        console.log(`  ${group.displayName} [${group.provider}] — via ${group.configuredVia.join(", ")}`);
+        if (group.activeModel) {
+          console.log(`    Modelo padrão ativo: ${group.activeModel}`);
+        }
+        for (const m of group.models) {
+          const def = m.isDefault ? " (default)" : "";
+          console.log(`    - ${m.id}${def} [${m.tier}] — ${m.recommendedFor.join(", ")}`);
+        }
+        console.log("");
+      }
+      break;
+    }
+
     case "route": {
       const task = positional.join(" ").trim();
       if (!task) {
@@ -149,9 +198,16 @@ function main(): void {
           ? (flags.exclude.split(",").map((s) => s.trim()) as ProviderId[])
           : [];
       const router = new TaskRouter();
+      const evaluator = new EvaluatorClient();
+      const calibration = evaluator.getRouterCalibration(projectRoot);
+      const category = router.classify(task, Boolean(flags.large));
+      const learnedBoosts = calibration.boosts_by_category[category] as
+        | Partial<Record<ProviderId, number>>
+        | undefined;
       const rec = router.route(task, {
         largeContext: Boolean(flags.large),
         excludeProviders,
+        learnedBoosts,
       });
 
       console.log(`\nRecomendação Ultron Router:`);
@@ -325,6 +381,78 @@ function main(): void {
       break;
     }
 
+    case "calibrate": {
+      const evaluator = new EvaluatorClient();
+      const cal = evaluator.getRouterCalibration(projectRoot);
+      console.log("\nCalibração do Meta-Harness (Boosts do TaskRouter):");
+      console.log(JSON.stringify(cal, null, 2));
+      break;
+    }
+
+    case "orchestrate": {
+      let plan: OrchestratorPlan;
+      if (flags.demo) {
+        plan = {
+          goal: "Auditoria paralela somente-leitura do Ultron",
+          subtasks: [
+            {
+              id: "audit-guardrails",
+              title: "Auditar GuardrailsEngine",
+              prompt: "Resuma em 2 bullets os bloqueios de segurança em packages/harness/src/guardrails.ts sem editar arquivos.",
+              mode: "read",
+            },
+            {
+              id: "audit-router",
+              title: "Auditar TaskRouter",
+              prompt: "Resuma em 2 bullets como o TaskRouter classifica tarefas em packages/harness/src/router.ts sem editar arquivos.",
+              mode: "read",
+            },
+          ],
+        };
+      } else if (typeof flags.plan === "string") {
+        const planPath = path.resolve(flags.plan);
+        plan = JSON.parse(fs.readFileSync(planPath, "utf8")) as OrchestratorPlan;
+      } else {
+        console.error("Uso: ultron orchestrate --plan <dag.json> [--auto] [--judge] [--max-parallel 3] ou --demo");
+        process.exitCode = 1;
+        return;
+      }
+
+      const autonomyMode: AutonomyMode = flags.auto ? "autonomous" : "assisted";
+      const maxParallelSubagents =
+        typeof flags["max-parallel"] === "string" ? Number(flags["max-parallel"]) : 3;
+
+      const orchestrator = new LeadOrchestrator({
+        projectRoot,
+        autonomyMode,
+        maxParallelSubagents,
+        enableCrossModelJudge: Boolean(flags.judge),
+      });
+
+      void orchestrator
+        .execute(plan)
+        .then((report) => {
+          console.log("\n=== Relatório do Ultron Lead Orchestrator ===");
+          console.log(`Run ID: ${report.runId} | Ondas: ${report.wavesCount} | Tempo total: ${report.totalDurationMs}ms`);
+          for (const r of report.results) {
+            const scoreStr = r.validationScore
+              ? `${r.validationScore.total}/100 (${r.validationScore.decision.toUpperCase()})`
+              : "N/A";
+            console.log(`\n[${r.subtaskId}] ${r.title}`);
+            console.log(`  Provedor: ${r.providerUsed.toUpperCase()} | OK: ${r.ok} | Score: ${scoreStr} | ${r.durationMs}ms`);
+            if (r.worktreeBranch) {
+              console.log(`  Branch Worktree: ${r.worktreeBranch} (merged=${r.merged}, approval=${r.requiresMergeApproval})`);
+            }
+            console.log(`  Saída:\n${r.output.slice(0, 600)}`);
+          }
+        })
+        .catch((err) => {
+          console.error(`[Ultron Orchestrator Erro] ${err instanceof Error ? err.message : String(err)}`);
+          process.exitCode = 1;
+        });
+      break;
+    }
+
     case "run": {
       const task = positional.join(" ").trim();
       if (!task) {
@@ -342,17 +470,28 @@ function main(): void {
       const runner = new ProviderRunner();
       const guardrails = new GuardrailsEngine();
       const allowFallback = Boolean(flags.fallback);
+      const explicitModel = typeof flags.model === "string" ? flags.model : undefined;
       let finalResult = null;
       let fallbackUsed = false;
 
       for (let i = 0; i < orderedProviders.length; i++) {
         const prov = orderedProviders[i];
+        const chosenModel = resolveModelForProvider(
+          prov,
+          i === 0 ? explicitModel : undefined,
+          projectRoot
+        );
         const handoff = memory.callTool<{ markdown: string }>("prepare_handoff", {
           target_provider: prov,
           task,
         });
-        console.error(`[Ultron] Executando via ${prov.toUpperCase()} (categoria: ${rec.category})...`);
-        const res = runner.run(prov, handoff.markdown, { cwd: projectRoot, guardrails });
+        const modelLabel = chosenModel ? `, model: ${chosenModel}` : "";
+        console.error(`[Ultron] Executando via ${prov.toUpperCase()} (categoria: ${rec.category}${modelLabel})...`);
+        const res = runner.run(prov, handoff.markdown, {
+          cwd: projectRoot,
+          model: chosenModel,
+          guardrails,
+        });
         finalResult = res;
 
         if (res.ok) {
@@ -360,8 +499,9 @@ function main(): void {
         }
         if (allowFallback && (res.quotaExceeded || i < orderedProviders.length - 1)) {
           fallbackUsed = true;
+          const detail = (res.stderr || res.output).split(/\r?\n/)[0]?.slice(0, 140) || "erro";
           console.error(
-            `[Ultron Fallback] ${prov.toUpperCase()} falhou (${res.quotaExceeded ? "quota/rate-limit" : "erro"}). Acionando próximo provedor...`
+            `[Ultron Fallback] ${prov.toUpperCase()} falhou (${res.quotaExceeded ? "quota/rate-limit" : detail}). Acionando próximo provedor...`
           );
           continue;
         }

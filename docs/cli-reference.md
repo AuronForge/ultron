@@ -24,6 +24,14 @@ Inspeciona quais CLIs oficiais (`claude`, `codex`, `agy`/`gemini`) estão instal
 node packages/cli/dist/bin.js auth status
 ```
 
+### `ultron models`
+Lista dinamicamente **apenas os modelos disponíveis nos provedores instalados ou configurados** no ambiente (CLIs detectadas, variáveis de ambiente como `DEEPSEEK_API_KEY` ou `.ultron/config.json`).
+- `--provider claude|codex|gemini|deepseek` *(filtra por um provedor)*
+- `--json` *(saída estruturada em JSON)*
+```powershell
+node packages/cli/dist/bin.js models
+```
+
 ### `ultron mcp-config`
 Imprime o JSON pronto para registrar o servidor MCP `ultron-memory-rag` no Claude Code CLI, Antigravity CLI ou qualquer cliente MCP compatível.
 ```powershell
@@ -95,11 +103,12 @@ node packages/cli/dist/bin.js route "criar testes unitarios do router"
 ### `ultron run "<tarefa>"`
 Executa o fluxo completo: roteia a tarefa, gera o Context Pack (com memória + RAG + DLP), executa na CLI oficial do provedor escolhido, faz fallback automático se `--fallback` estiver ativo e valida a saída se `--validate` estiver ativo.
 - `--provider claude|codex|gemini` *(opcional; se omitido, usa o Router)*
+- `--model <modelo>` *(opcional; sobrescreve o modelo padrão do provedor — também suporta `ULTRON_<PROVEDOR>_MODEL`)*
 - `--fallback` *(aciona o próximo provedor em caso de erro/quota)*
 - `--validate` *(roda o Quality Gate N1+N2 após a resposta)*
 - `--cmd "npm.cmd test"` *(comando de verificação N1 usado com `--validate`)*
 ```powershell
-node packages/cli/dist/bin.js run "revisar cobertura de testes do DLP" --fallback --validate --cmd "npm.cmd test"
+node packages/cli/dist/bin.js run "revisar cobertura de testes do DLP" --provider codex --model gpt-5.3-codex --fallback --validate --cmd "npm.cmd test"
 ```
 
 ### `ultron validate`
@@ -110,4 +119,33 @@ Executa diretamente a **Camada de Validação & Score (N1 + N2)** sobre o estado
 - `--response "<texto>"` *(texto de resposta a avaliar no N2)*
 ```powershell
 node packages/cli/dist/bin.js validate --task "Implementar RAG híbrido" --cmd "npm.cmd test" --scope "services/memory-rag/"
+```
+
+---
+
+## 5. Orquestração Paralela & Meta-Harness (Fase 3)
+
+### `ultron telemetry`
+Exibe o resumo da telemetria gravada em `.ultron/telemetry.sqlite` (média de score, taxa de aprovação, fallbacks e duração média por provedor).
+- `--limit <n>` *(padrão: `10`)*
+```powershell
+node packages/cli/dist/bin.js telemetry --limit 10
+```
+
+### `ultron calibrate`
+Calcula e exibe os boosts dinâmicos (`-10` a `+10`) por `(categoria, provedor)` que o **Meta-Harness** aplica automaticamente ao `TaskRouter`.
+```powershell
+node packages/cli/dist/bin.js calibrate
+```
+
+### `ultron orchestrate`
+Executa um **DAG de subtarefas** em ondas topológicas paralelas (*fan-out / fan-in*), distribuindo carga entre provedores com fallback automático, isolamento em **`git worktree`** para subtarefas `mode: "write"` e **Quality Gate** (N1 + N2 + N3 Cross-Model Judge opcional).
+- `--plan <arquivo.json>` *(caminho do plano DAG)*
+- `--demo` *(executa uma auditoria paralela somente-leitura de demonstração com 2 subagentes)*
+- `--auto` *(ativa modo `autonomous`: auto-merge se `N1 OK` e `Score >= 85`)*
+- `--judge` *(força auditoria Nível 3 Cross-Model Judge em todas as subtarefas)*
+- `--max-parallel <n>` *(limite de subagentes simultâneos; padrão: `3`)*
+```powershell
+node packages/cli/dist/bin.js orchestrate --demo
+node packages/cli/dist/bin.js orchestrate --plan plano-dag.json --judge --max-parallel 3
 ```

@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { ProviderId, ProviderStatus } from "@ultron/shared";
 import { GuardrailsEngine } from "./guardrails.js";
 import { detectProviders } from "./providers.js";
@@ -16,6 +16,7 @@ const QUOTA_ERROR_PATTERNS = [
 
 export interface RunProviderOptions {
   cwd: string;
+  model?: string;
   timeoutMs?: number;
   guardrails?: GuardrailsEngine;
 }
@@ -35,15 +36,26 @@ export function isQuotaError(text: string): boolean {
   return QUOTA_ERROR_PATTERNS.some((p) => p.test(text));
 }
 
-function buildCliArgs(status: ProviderStatus, prompt: string): string[] {
+function buildCliInvocation(
+  status: ProviderStatus,
+  prompt: string,
+  model?: string
+): { args: string[]; stdin?: string } {
   if (status.provider === "claude") {
-    return ["-p", prompt];
+    const args = model ? ["--model", model, "-p"] : ["-p"];
+    return { args, stdin: prompt };
   }
   if (status.provider === "codex") {
-    return ["exec", prompt];
+    const args = model ? ["exec", "-m", model, "-"] : ["exec", "-"];
+    return { args, stdin: prompt };
   }
-  // Gemini via agy or gemini CLI
-  return ["-p", prompt];
+  // Gemini via native agy.exe (safe via argv) or fallback gemini.cmd (via stdin)
+  if (status.resolvedPath?.toLowerCase().endsWith(".cmd")) {
+    const args = model ? ["-m", model, "-p", ""] : ["-p", ""];
+    return { args, stdin: prompt };
+  }
+  const args = model ? ["-m", model, "-p", prompt] : ["-p", prompt];
+  return { args };
 }
 
 export class ProviderRunner {
@@ -70,26 +82,24 @@ export class ProviderRunner {
 
     const guard = options.guardrails ?? new GuardrailsEngine();
     const { text: safePrompt, redactionsCount } = guard.sanitizeForExternalProvider(prompt);
-    const cliArgs = buildCliArgs(status, safePrompt);
+    const { args: cliArgs, stdin } = buildCliInvocation(status, safePrompt, options.model);
     const timeout = options.timeoutMs ?? guard.getConfig().subagentTimeoutMs;
     const start = Date.now();
 
     const isWinCmd =
       process.platform === "win32" && status.resolvedPath.toLowerCase().endsWith(".cmd");
 
+    const spawnOpts = {
+      cwd: options.cwd,
+      encoding: "utf8" as const,
+      timeout,
+      input: stdin,
+      env: { ...process.env, NODE_OPTIONS: process.env.NODE_OPTIONS ?? "--use-system-ca" },
+    };
+
     const proc = isWinCmd
-      ? spawnSync("cmd.exe", ["/c", status.resolvedPath, ...cliArgs], {
-          cwd: options.cwd,
-          encoding: "utf8",
-          timeout,
-          env: { ...process.env, NODE_OPTIONS: process.env.NODE_OPTIONS ?? "--use-system-ca" },
-        })
-      : spawnSync(status.resolvedPath, cliArgs, {
-          cwd: options.cwd,
-          encoding: "utf8",
-          timeout,
-          env: { ...process.env, NODE_OPTIONS: process.env.NODE_OPTIONS ?? "--use-system-ca" },
-        });
+      ? spawnSync("cmd.exe", ["/c", status.resolvedPath, ...cliArgs], spawnOpts)
+      : spawnSync(status.resolvedPath, cliArgs, spawnOpts);
 
     const durationMs = Date.now() - start;
     const stdout = (proc.stdout ?? "").trim();
@@ -108,5 +118,114 @@ export class ProviderRunner {
       durationMs,
       dlpRedactionsCount: redactionsCount,
     };
+  }
+
+  runAsync(
+    provider: ProviderId,
+    prompt: string,
+    options: RunProviderOptions
+  ): Promise<ProviderRunResult> {
+    const status = this.statuses.get(provider);
+    if (!status || !status.installed || !status.resolvedPath) {
+      return Promise.resolve({
+        provider,
+        cliName: status?.cliName ?? provider,
+        ok: false,
+        quotaExceeded: false,
+        output: "",
+        stderr: `CLI do provedor "${provider}" não está instalada.`,
+        durationMs: 0,
+        dlpRedactionsCount: 0,
+      });
+    }
+
+    const guard = options.guardrails ?? new GuardrailsEngine();
+    const { text: safePrompt, redactionsCount } = guard.sanitizeForExternalProvider(prompt);
+    const { args: cliArgs, stdin } = buildCliInvocation(status, safePrompt, options.model);
+    const timeout = options.timeoutMs ?? guard.getConfig().subagentTimeoutMs;
+    const start = Date.now();
+    const isWinCmd =
+      process.platform === "win32" && status.resolvedPath.toLowerCase().endsWith(".cmd");
+
+    return new Promise((resolve) => {
+      const cmd = isWinCmd ? "cmd.exe" : status.resolvedPath!;
+      const args = isWinCmd ? ["/c", status.resolvedPath!, ...cliArgs] : cliArgs;
+
+      const child = spawn(cmd, args, {
+        cwd: options.cwd,
+        env: { ...process.env, NODE_OPTIONS: process.env.NODE_OPTIONS ?? "--use-system-ca" },
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+
+      let stdout = "";
+      let stderr = "";
+      let settled = false;
+
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          child.kill();
+          resolve({
+            provider,
+            cliName: status.cliName,
+            ok: false,
+            quotaExceeded: false,
+            output: stdout.trim(),
+            stderr: `Timeout após ${timeout}ms`,
+            durationMs: Date.now() - start,
+            dlpRedactionsCount: redactionsCount,
+          });
+        }
+      }, timeout);
+
+      child.stdout.on("data", (chunk: Buffer) => {
+        stdout += chunk.toString("utf8");
+      });
+      child.stderr.on("data", (chunk: Buffer) => {
+        stderr += chunk.toString("utf8");
+      });
+
+      child.on("error", (err) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve({
+            provider,
+            cliName: status.cliName,
+            ok: false,
+            quotaExceeded: false,
+            output: "",
+            stderr: err.message,
+            durationMs: Date.now() - start,
+            dlpRedactionsCount: redactionsCount,
+          });
+        }
+      });
+
+      child.on("close", (code) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          const outTrim = stdout.trim();
+          const errTrim = stderr.trim();
+          const quotaExceeded = isQuotaError(`${outTrim}\n${errTrim}`);
+          resolve({
+            provider,
+            cliName: status.cliName,
+            ok: code === 0 && !quotaExceeded,
+            quotaExceeded,
+            output: outTrim,
+            stderr: errTrim,
+            durationMs: Date.now() - start,
+            dlpRedactionsCount: redactionsCount,
+          });
+        }
+      });
+
+      if (stdin !== undefined) {
+        child.stdin.write(stdin, "utf8");
+      }
+      child.stdin.end();
+    });
   }
 }

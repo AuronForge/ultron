@@ -1,4 +1,4 @@
-export type ProviderId = "claude" | "codex" | "gemini";
+export type ProviderId = "claude" | "codex" | "gemini" | "deepseek";
 
 export type AutonomyMode = "safe" | "assisted" | "autonomous";
 
@@ -66,6 +66,24 @@ export interface ProviderStatus {
   version?: string;
   installHint: string;
   loginCommand: string;
+}
+
+export interface ModelInfo {
+  id: string;
+  label: string;
+  provider: ProviderId;
+  tier: "flagship" | "balanced" | "fast" | "reasoning";
+  recommendedFor: string[];
+  source: "configured" | "catalog" | "live";
+  isDefault?: boolean;
+}
+
+export interface ProviderModelsGroup {
+  provider: ProviderId;
+  displayName: string;
+  configuredVia: string[];
+  activeModel?: string;
+  models: ModelInfo[];
 }
 
 export interface RouteRecommendation {

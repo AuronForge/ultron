@@ -1,0 +1,249 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { ModelInfo, ProviderId, ProviderModelsGroup, ProviderStatus } from "@ultron/shared";
+import { detectProviders } from "./providers.js";
+
+const MODEL_CATALOG: Record<ProviderId, Omit<ModelInfo, "provider" | "source" | "isDefault">[]> = {
+  claude: [
+    {
+      id: "claude-opus-4-1",
+      label: "Claude Opus 4.1",
+      tier: "flagship",
+      recommendedFor: ["architecture", "complex refactoring", "code-review"],
+    },
+    {
+      id: "claude-sonnet-4-5",
+      label: "Claude Sonnet 4.5",
+      tier: "balanced",
+      recommendedFor: ["implementation", "debugging", "daily coding"],
+    },
+    {
+      id: "claude-haiku-3-5",
+      label: "Claude Haiku 3.5",
+      tier: "fast",
+      recommendedFor: ["quick edits", "summaries", "classification"],
+    },
+  ],
+  codex: [
+    {
+      id: "gpt-5.3-codex",
+      label: "GPT-5.3 Codex",
+      tier: "flagship",
+      recommendedFor: ["implementation", "testing", "debugging"],
+    },
+    {
+      id: "gpt-5.2-codex",
+      label: "GPT-5.2 Codex",
+      tier: "balanced",
+      recommendedFor: ["testing", "code-review", "refactoring"],
+    },
+    {
+      id: "o4-mini",
+      label: "o4-mini",
+      tier: "fast",
+      recommendedFor: ["fast reasoning", "unit tests"],
+    },
+  ],
+  gemini: [
+    {
+      id: "gemini-4-neon",
+      label: "Gemini 4 Neon",
+      tier: "flagship",
+      recommendedFor: ["architecture", "deep reasoning", "large-context"],
+    },
+    {
+      id: "gemini-4-carbon",
+      label: "Gemini 4 Carbon",
+      tier: "balanced",
+      recommendedFor: ["implementation", "refactoring", "code-review"],
+    },
+    {
+      id: "gemini-4-hydrogen",
+      label: "Gemini 4 Hydrogen",
+      tier: "fast",
+      recommendedFor: ["fast execution", "documentation", "summaries"],
+    },
+    {
+      id: "gemini-2.5-pro",
+      label: "Gemini 2.5 Pro",
+      tier: "balanced",
+      recommendedFor: ["large-context", "analysis", "documentation"],
+    },
+  ],
+  deepseek: [
+    {
+      id: "deepseek-reasoner",
+      label: "DeepSeek R1 / Reasoner",
+      tier: "reasoning",
+      recommendedFor: ["architecture", "debugging", "complex logic"],
+    },
+    {
+      id: "deepseek-chat",
+      label: "DeepSeek V3 / Chat",
+      tier: "balanced",
+      recommendedFor: ["implementation", "testing", "documentation"],
+    },
+  ],
+};
+
+const PROVIDER_DISPLAY: Record<ProviderId, string> = {
+  claude: "Claude (Anthropic)",
+  codex: "ChatGPT / Codex (OpenAI)",
+  gemini: "Gemini (Google / Antigravity)",
+  deepseek: "DeepSeek",
+};
+
+const PROVIDER_API_KEY_ENV: Record<ProviderId, string[]> = {
+  claude: ["ANTHROPIC_API_KEY"],
+  codex: ["OPENAI_API_KEY"],
+  gemini: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+  deepseek: ["DEEPSEEK_API_KEY"],
+};
+
+const PROVIDER_MODEL_ENV: Record<ProviderId, string> = {
+  claude: "ULTRON_CLAUDE_MODEL",
+  codex: "ULTRON_CODEX_MODEL",
+  gemini: "ULTRON_GEMINI_MODEL",
+  deepseek: "ULTRON_DEEPSEEK_MODEL",
+};
+
+interface UltronProjectConfig {
+  providers?: Partial<Record<ProviderId, { enabled?: boolean; defaultModel?: string }>>;
+}
+
+function readUltronProjectConfig(projectRoot?: string): UltronProjectConfig {
+  if (!projectRoot) return {};
+  const cfgPath = path.join(projectRoot, ".ultron", "config.json");
+  if (!fs.existsSync(cfgPath)) return {};
+  try {
+    return JSON.parse(fs.readFileSync(cfgPath, "utf8")) as UltronProjectConfig;
+  } catch {
+    return {};
+  }
+}
+
+function readLocalCliDefaultModel(provider: ProviderId): string | undefined {
+  const home = os.homedir();
+  try {
+    if (provider === "codex") {
+      const tomlPath = path.join(home, ".codex", "config.toml");
+      if (fs.existsSync(tomlPath)) {
+        const content = fs.readFileSync(tomlPath, "utf8");
+        const match = content.match(/^\s*model\s*=\s*["']([^"']+)["']/m);
+        return match?.[1];
+      }
+    }
+    if (provider === "claude") {
+      const settingsPath = path.join(home, ".claude", "settings.json");
+      if (fs.existsSync(settingsPath)) {
+        const parsed = JSON.parse(fs.readFileSync(settingsPath, "utf8")) as { model?: string };
+        return parsed.model;
+      }
+    }
+    if (provider === "gemini") {
+      const agyPath = path.join(home, ".gemini", "antigravity-cli", "settings.json");
+      if (fs.existsSync(agyPath)) {
+        const parsed = JSON.parse(fs.readFileSync(agyPath, "utf8")) as { model?: string };
+        return parsed.model;
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+export function resolveModelForProvider(
+  provider: ProviderId,
+  explicitModel?: string,
+  projectRoot?: string,
+  env: NodeJS.ProcessEnv = process.env
+): string | undefined {
+  if (explicitModel && explicitModel.trim()) {
+    return explicitModel.trim();
+  }
+  const envVar = env[PROVIDER_MODEL_ENV[provider]];
+  if (envVar && envVar.trim()) {
+    return envVar.trim();
+  }
+  const projectCfg = readUltronProjectConfig(projectRoot);
+  const cfgModel = projectCfg.providers?.[provider]?.defaultModel;
+  if (cfgModel && cfgModel.trim()) {
+    return cfgModel.trim();
+  }
+  return readLocalCliDefaultModel(provider);
+}
+
+export interface ListModelsOptions {
+  provider?: ProviderId;
+  projectRoot?: string;
+  detectedStatuses?: ProviderStatus[];
+  env?: NodeJS.ProcessEnv;
+}
+
+export function listAvailableModels(options: ListModelsOptions = {}): ProviderModelsGroup[] {
+  const env = options.env ?? process.env;
+  const statuses = options.detectedStatuses ?? detectProviders();
+  const statusMap = new Map(statuses.map((s) => [s.provider, s]));
+  const projectCfg = readUltronProjectConfig(options.projectRoot);
+
+  const allProviders: ProviderId[] = ["claude", "codex", "gemini", "deepseek"];
+  const targetProviders = options.provider ? [options.provider] : allProviders;
+  const groups: ProviderModelsGroup[] = [];
+
+  for (const provider of targetProviders) {
+    const configuredVia: string[] = [];
+
+    const cliStatus = statusMap.get(provider);
+    if (cliStatus?.installed) {
+      configuredVia.push(`CLI (${cliStatus.cliName})`);
+    }
+
+    for (const envKey of PROVIDER_API_KEY_ENV[provider]) {
+      if (env[envKey] && env[envKey]!.trim().length > 0) {
+        configuredVia.push(`ENV (${envKey})`);
+      }
+    }
+
+    if (projectCfg.providers?.[provider]?.enabled) {
+      configuredVia.push("config (.ultron/config.json)");
+    }
+
+    // Only include providers that are actually installed or configured
+    if (configuredVia.length === 0) {
+      continue;
+    }
+
+    const activeModel = resolveModelForProvider(provider, undefined, options.projectRoot, env);
+    const catalog = MODEL_CATALOG[provider] ?? [];
+    const models: ModelInfo[] = catalog.map((item) => ({
+      ...item,
+      provider,
+      source: "catalog",
+      isDefault: activeModel ? item.id === activeModel : false,
+    }));
+
+    if (activeModel && !models.some((m) => m.id === activeModel)) {
+      models.unshift({
+        id: activeModel,
+        label: `${activeModel} (configurado localmente)`,
+        provider,
+        tier: "balanced",
+        recommendedFor: ["custom / configured default"],
+        source: "configured",
+        isDefault: true,
+      });
+    }
+
+    groups.push({
+      provider,
+      displayName: PROVIDER_DISPLAY[provider],
+      configuredVia,
+      activeModel,
+      models,
+    });
+  }
+
+  return groups;
+}

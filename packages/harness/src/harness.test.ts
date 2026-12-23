@@ -1,7 +1,57 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { GuardrailsEngine } from "./guardrails.js";
+import { parseJudgeJsonScore, selectCrossModelJudge } from "./judge.js";
+import { listAvailableModels, resolveModelForProvider } from "./models.js";
+import { resolveDagWaves } from "./orchestrator.js";
 import { TaskRouter } from "./router.js";
+
+test("listAvailableModels only returns configured/installed providers", () => {
+  const onlyClaudeAndDeepseek = listAvailableModels({
+    detectedStatuses: [
+      {
+        provider: "claude",
+        displayName: "Claude",
+        cliName: "claude",
+        installed: true,
+        installHint: "",
+        loginCommand: "",
+      },
+      {
+        provider: "codex",
+        displayName: "Codex",
+        cliName: "codex",
+        installed: false,
+        installHint: "",
+        loginCommand: "",
+      },
+      {
+        provider: "gemini",
+        displayName: "Gemini",
+        cliName: "agy",
+        installed: false,
+        installHint: "",
+        loginCommand: "",
+      },
+    ],
+    env: { DEEPSEEK_API_KEY: "test-key" },
+  });
+
+  const providers = onlyClaudeAndDeepseek.map((g) => g.provider);
+  assert.deepEqual(providers, ["claude", "deepseek"]);
+});
+
+test("resolveModelForProvider prefers explicit --model over env var", () => {
+  const m1 = resolveModelForProvider("codex", "gpt-5.3-codex", undefined, {
+    ULTRON_CODEX_MODEL: "o4-mini",
+  });
+  assert.equal(m1, "gpt-5.3-codex");
+
+  const m2 = resolveModelForProvider("codex", undefined, undefined, {
+    ULTRON_CODEX_MODEL: "o4-mini",
+  });
+  assert.equal(m2, "o4-mini");
+});
 
 test("TaskRouter routes architecture to claude, testing to codex, and large-context to gemini", () => {
   const router = new TaskRouter();
@@ -40,4 +90,33 @@ test("GuardrailsEngine blocks hard-deny commands, sensitive files, and low-score
   assert.equal(guard.checkMerge(90, false).allowed, false);
   assert.equal(guard.checkMerge(70, true).allowed, false);
   assert.equal(guard.checkMerge(88, true).requiresApproval, true);
+});
+
+test("resolveDagWaves groups independent subtasks into parallel waves and detects cycles", () => {
+  const waves = resolveDagWaves([
+    { id: "a", title: "A", prompt: "A", mode: "read" },
+    { id: "b", title: "B", prompt: "B", mode: "read" },
+    { id: "c", title: "C", prompt: "C", mode: "write", dependsOn: ["a", "b"] },
+  ]);
+
+  assert.equal(waves.length, 2);
+  assert.deepEqual(waves[0].map((s) => s.id), ["a", "b"]);
+  assert.deepEqual(waves[1].map((s) => s.id), ["c"]);
+
+  assert.throws(() =>
+    resolveDagWaves([
+      { id: "x", title: "X", prompt: "X", mode: "read", dependsOn: ["y"] },
+      { id: "y", title: "Y", prompt: "Y", mode: "read", dependsOn: ["x"] },
+    ])
+  );
+});
+
+test("CrossModelJudge selects a different provider than author and parses JSON score", () => {
+  const judge = selectCrossModelJudge("claude", ["claude", "gemini", "codex"]);
+  assert.notEqual(judge, "claude");
+  assert.equal(judge, "gemini");
+
+  const parsed = parseJudgeJsonScore('```json\n{"score": 91, "summary": "Sólido e completo"}\n```');
+  assert.equal(parsed?.score, 91);
+  assert.equal(parsed?.summary, "Sólido e completo");
 });

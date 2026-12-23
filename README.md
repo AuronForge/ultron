@@ -3,7 +3,7 @@
 > **Multi-Provider AI Harness, Orchestrator, MCP Memory/RAG, and Validation Engine**
 > Unifique suas assinaturas de IA (**Claude**, **ChatGPT/Codex** e **Gemini/Antigravity**) com memória compartilhada local, roteamento inteligente de modelos, guardrails de segurança e validação por score.
 
-[![Status](https://img.shields.io/badge/status-Fase%201%20%26%202%20Implementadas-brightgreen)](#roadmap)
+[![Status](https://img.shields.io/badge/status-Fases%201%2C%202%20%26%203%20Implementadas-brightgreen)](#roadmap)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![MCP](https://img.shields.io/badge/Protocol-MCP%20stdio-6E40C9)](https://modelcontextprotocol.io/)
@@ -26,8 +26,9 @@ O **Ultron** resolve essas dores mantendo o estado do projeto em uma **memória 
 - **Handoff Instantâneo (`ultron handoff`):** gera um *Context Pack* enxuto e sanitizado (com decisões, checkpoints e trechos relevantes de código via RAG) pronto para continuar em outro provedor — inclusive com `--copy` para colar em apps Web/Desktop.
 - **RAG Híbrido Local (`ultron index` / `ultron rag`):** indexa o repositório respeitando `.ultronignore` e combinando busca lexical (**SQLite FTS5 / BM25**) com similaridade vetorial (**Reciprocal Rank Fusion**).
 - **Roteador Inteligente (`ultron route`):** classifica a tarefa e recomenda o melhor provedor primário + ordem de fallbacks.
-- **Adaptadores Oficiais para Assinaturas (`ultron auth status` / `ultron run`):** integra `claude` (Claude Code), `codex` (OpenAI Codex CLI) e `agy` (Google Antigravity CLI, com fallback para `gemini`), com detecção de quota/rate-limit e fallback.
-- **Camada de Validação & Score (`ultron validate`):** *Quality Gate* em camadas (Nível 1 determinístico + Nível 2 consistência com a memória + telemetria para o Meta-Harness).
+- **Adaptadores Oficiais para Assinaturas (`ultron auth status` / `ultron models` / `ultron run`):** integra `claude` (Claude Code), `codex` (OpenAI Codex CLI) e `agy` (Google Antigravity CLI, com fallback para `gemini`), com descoberta dinâmica apenas dos provedores configurados, suporte a `--model`, detecção de quota/rate-limit e fallback.
+- **Orquestrador Paralelo & Git Worktrees (`ultron orchestrate`):** executa DAGs de subtarefas (*fan-out / fan-in*) em paralelo com isolamento automático em `git worktree` para subagentes escritores.
+- **Camada de Validação & Score + Meta-Harness (`ultron validate` / `ultron telemetry` / `ultron calibrate`):** *Quality Gate* em 3 níveis (N1 determinístico, N2 consistência com a memória e N3 *Cross-Model Judge*) + recalibração automática dos pesos do Router a partir da telemetria histórica.
 - **Guardrails de Segurança (5 Pilares):** DLP Secret Scanner automático antes do envio, bloqueio de arquivos sensíveis (`.env`, `*.pem`, `*.key`), Hard Deny de comandos destrutivos, contrato de escopo e circuit breakers.
 
 ---
@@ -102,6 +103,16 @@ node packages/cli/dist/bin.js handoff --to gemini --task "Escrever testes E2E da
 # Validar entrega com o Quality Gate (N1 determinístico + N2 memória)
 node packages/cli/dist/bin.js validate --task "Auth JWT" --cmd "npm.cmd test" --scope "packages/"
 
+# Listar modelos disponíveis apenas nos provedores configurados
+node packages/cli/dist/bin.js models
+
+# Consultar telemetria e calibração automática do Meta-Harness
+node packages/cli/dist/bin.js telemetry
+node packages/cli/dist/bin.js calibrate
+
+# Executar subagentes em paralelo via DAG (demo somente-leitura ou --plan dag.json)
+node packages/cli/dist/bin.js orchestrate --demo
+
 # Exibir JSON de configuração do servidor MCP para plugar no Claude CLI / IDEs
 node packages/cli/dist/bin.js mcp-config
 ```
@@ -138,5 +149,5 @@ python -m unittest discover -s services/evaluator-meta/tests -t services/evaluat
 
 - [x] **Fase 1:** Monorepo poliglota, MCP Server de Memória (SQLite + FTS5 + DLP), Router, Guardrails, detecção das 3 CLIs (`claude`, `codex`, `agy`) e CLI `ultron`.
 - [x] **Fase 2:** RAG Híbrido local (FTS5 + TF-IDF RRF), Validation & Score Engine (N1/N2) com telemetria e `ProviderRunner` com fallback de quota.
-- [ ] **Fase 3:** Orquestrador paralelo com DAG de subtarefas, isolamento via `git worktree`, Cross-Model Judge (N3) e calibração automática do Router pelo Meta-Harness.
+- [x] **Fase 3:** Orquestrador paralelo com DAG de subtarefas, isolamento via `git worktree`, Cross-Model Judge (N3) e calibração automática do Router pelo Meta-Harness.
 - [ ] **Fase 4:** Aplicação Web / Desktop local consumindo o mesmo núcleo.

@@ -2,6 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from ultron_eval.calibrator import compute_router_calibration
 from ultron_eval.evaluator import run_evaluation_payload
 
 
@@ -40,6 +41,24 @@ class TestEvaluator(unittest.TestCase):
             )
             self.assertNotEqual(result["decision"], "approve")
             self.assertLess(result["level1_deterministic"], 50.0)
+
+    def test_meta_harness_calibrator_computes_boosts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_evaluation_payload(
+                {
+                    "project_root": str(root),
+                    "task": "Criar testes unitarios",
+                    "response_text": "Criados testes unitarios completos cobrindo casos de borda.",
+                    "changed_files": ["src/a.test.ts"],
+                    "provider": "codex",
+                    "category": "testing",
+                }
+            )
+            cal = compute_router_calibration(root / ".ultron" / "telemetry.sqlite")
+            self.assertIn("testing", cal["boosts_by_category"])
+            self.assertIn("codex", cal["boosts_by_category"]["testing"])
+            self.assertGreater(cal["boosts_by_category"]["testing"]["codex"], 0.0)
 
 
 if __name__ == "__main__":
