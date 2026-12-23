@@ -1,0 +1,425 @@
+#!/usr/bin/env node
+import { spawnSync } from "node:child_process";
+import path from "node:path";
+import { ProviderId } from "@ultron/shared";
+import {
+  detectProviders,
+  EvaluatorClient,
+  GuardrailsEngine,
+  McpMemoryClient,
+  ProviderRunner,
+  TaskRouter,
+} from "@ultron/harness";
+
+function parseFlags(args: string[]): { positional: string[]; flags: Record<string, string | boolean> } {
+  const positional: string[] = [];
+  const flags: Record<string, string | boolean> = {};
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg.startsWith("--")) {
+      const key = arg.slice(2);
+      const next = args[i + 1];
+      if (next && !next.startsWith("--")) {
+        flags[key] = next;
+        i++;
+      } else {
+        flags[key] = true;
+      }
+    } else {
+      positional.push(arg);
+    }
+  }
+  return { positional, flags };
+}
+
+function copyToClipboard(text: string): boolean {
+  if (process.platform === "win32") {
+    const res = spawnSync("clip", [], { input: text, encoding: "utf8" });
+    return res.status === 0;
+  }
+  return false;
+}
+
+function printHelp(): void {
+  console.log(`
+Ultron CLI v0.1.0 — Multi-Provider AI Harness & MCP Memory
+
+Comandos:
+  ultron init [--name <nome>] [--desc <descricao>]
+      Inicializa o banco de memória local (.ultron/memory.sqlite) no projeto atual.
+
+  ultron auth status
+      Verifica quais CLIs oficiais (claude, codex, gemini) estão instaladas e prontas.
+
+  ultron route "<tarefa>" [--large] [--exclude claude,codex]
+      Recomenda o melhor provedor/modelo + fallbacks para a tarefa.
+
+  ultron decision "<titulo>" --rationale "<motivo>" [--provider claude|codex|gemini]
+      Registra uma decisão arquitetural na memória compartilhada.
+
+  ultron checkpoint "<resumo>" --provider claude|codex|gemini [--next "passo1;passo2"] [--files "a.ts,b.ts"]
+      Salva um checkpoint da sessão para handoff sem perda de contexto.
+
+  ultron handoff --to claude|codex|gemini --task "<tarefa>" [--copy]
+      Gera um Context Pack sanitizado (DLP) pronto para continuar em outro provedor.
+
+  ultron search "<consulta>"
+      Busca na memória do projeto via SQLite FTS5.
+
+  ultron index
+      Indexa o repositório no motor RAG híbrido (FTS5 + vetores) respeitando .ultronignore e DLP.
+
+  ultron rag "<consulta>" [--limit 6]
+      Pesquisa trechos de código no índice RAG híbrido (RRF).
+
+  ultron validate --task "<tarefa>" [--response "<texto>"] [--cmd "npm.cmd test"] [--scope "packages/harness/"]
+      Executa a Camada de Validação & Score (Nível 1 + Nível 2) e registra telemetria.
+
+  ultron telemetry [--limit 10]
+      Exibe o resumo de telemetria do Meta-Harness (scores médios por provedor e histórico).
+
+  ultron run "<tarefa>" [--provider claude|codex|gemini] [--fallback] [--validate] [--cmd "npm.cmd test"]
+      Roteia a tarefa, injeta Context Pack + RAG, executa na CLI real com fallback de quota e validação opcional.
+
+  ultron status
+      Mostra resumo da memória atual do projeto (decisões, tarefas, checkpoints).
+
+  ultron mcp-config
+      Exibe o JSON de configuração do servidor MCP para plugar no Claude CLI / IDEs.
+`);
+}
+
+function main(): void {
+  const rawArgs = process.argv.slice(2);
+  const [command, ...rest] = rawArgs;
+  const { positional, flags } = parseFlags(rest);
+  const projectRoot = typeof flags.project === "string" ? path.resolve(flags.project) : process.cwd();
+  const memory = new McpMemoryClient(projectRoot);
+
+  if (!command || command === "help" || command === "--help" || command === "-h") {
+    printHelp();
+    return;
+  }
+
+  switch (command) {
+    case "init": {
+      const name = typeof flags.name === "string" ? flags.name : path.basename(projectRoot);
+      const desc = typeof flags.desc === "string" ? flags.desc : "";
+      memory.initProjectMeta(name, desc);
+      console.log(`Ultron inicializado em: ${memory.getDbPath()}`);
+      console.log(`Projeto: ${name}`);
+      break;
+    }
+
+    case "auth": {
+      const sub = positional[0] ?? "status";
+      if (sub === "status") {
+        const statuses = detectProviders();
+        console.log("\nStatus dos Provedores (CLIs Oficiais):\n");
+        for (const s of statuses) {
+          const badge = s.installed ? "[OK]" : "[NAO INSTALADO]";
+          console.log(`  ${badge} ${s.displayName}`);
+          if (s.installed) {
+            console.log(`       Caminho: ${s.resolvedPath}`);
+            if (s.version) console.log(`       Versão:  ${s.version}`);
+            console.log(`       Login:   ${s.loginCommand}`);
+          } else {
+            console.log(`       Instalar: ${s.installHint}`);
+            console.log(`       Login:    ${s.loginCommand}`);
+          }
+          console.log("");
+        }
+      } else {
+        console.error(`Subcomando desconhecido: auth ${sub}. Use 'ultron auth status'.`);
+        process.exitCode = 1;
+      }
+      break;
+    }
+
+    case "route": {
+      const task = positional.join(" ").trim();
+      if (!task) {
+        console.error('Informe a descrição da tarefa. Ex: ultron route "refatorar auth JWT"');
+        process.exitCode = 1;
+        return;
+      }
+      const excludeProviders =
+        typeof flags.exclude === "string"
+          ? (flags.exclude.split(",").map((s) => s.trim()) as ProviderId[])
+          : [];
+      const router = new TaskRouter();
+      const rec = router.route(task, {
+        largeContext: Boolean(flags.large),
+        excludeProviders,
+      });
+
+      console.log(`\nRecomendação Ultron Router:`);
+      console.log(`  Categoria: ${rec.category}`);
+      console.log(`  Primário:  ${rec.primary.provider.toUpperCase()} — ${rec.primary.modelHint} (score ${rec.primary.score}/100)`);
+      if (rec.fallbacks.length > 0) {
+        console.log(
+          `  Fallbacks: ${rec.fallbacks.map((f) => `${f.provider.toUpperCase()} (${f.score})`).join(" -> ")}`
+        );
+      }
+      console.log(`  Justificativa:`);
+      for (const r of rec.reasoning) {
+        console.log(`    - ${r}`);
+      }
+      console.log("");
+      break;
+    }
+
+    case "decision": {
+      const title = positional.join(" ").trim();
+      const rationale = typeof flags.rationale === "string" ? flags.rationale : "";
+      if (!title || !rationale) {
+        console.error('Uso: ultron decision "<titulo>" --rationale "<motivo>" [--provider claude]');
+        process.exitCode = 1;
+        return;
+      }
+      const res = memory.callTool("log_decision", {
+        title,
+        rationale,
+        provider: typeof flags.provider === "string" ? flags.provider : undefined,
+      });
+      console.log("Decisão registrada na memória compartilhada:");
+      console.log(JSON.stringify(res, null, 2));
+      break;
+    }
+
+    case "checkpoint": {
+      const summary = positional.join(" ").trim();
+      const provider = typeof flags.provider === "string" ? flags.provider : "claude";
+      if (!summary) {
+        console.error('Uso: ultron checkpoint "<resumo>" --provider claude [--next "a;b"] [--files "x.ts"]');
+        process.exitCode = 1;
+        return;
+      }
+      const next_steps =
+        typeof flags.next === "string"
+          ? flags.next.split(";").map((s) => s.trim()).filter(Boolean)
+          : [];
+      const touched_files =
+        typeof flags.files === "string"
+          ? flags.files.split(",").map((s) => s.trim()).filter(Boolean)
+          : [];
+
+      const res = memory.callTool("save_checkpoint", {
+        summary,
+        provider,
+        next_steps,
+        touched_files,
+      });
+      console.log("Checkpoint salvo:");
+      console.log(JSON.stringify(res, null, 2));
+      break;
+    }
+
+    case "handoff": {
+      const target = typeof flags.to === "string" ? flags.to : "gemini";
+      const task = typeof flags.task === "string" ? flags.task : positional.join(" ").trim();
+      if (!task) {
+        console.error('Uso: ultron handoff --to gemini --task "<tarefa>" [--copy]');
+        process.exitCode = 1;
+        return;
+      }
+      const res = memory.callTool<{ markdown: string; dlp_redactions_count: number }>("prepare_handoff", {
+        target_provider: target,
+        task,
+      });
+      console.log(res.markdown);
+      if (res.dlp_redactions_count > 0) {
+        console.error(`\n[Ultron DLP] ${res.dlp_redactions_count} segredo(s) mascarado(s) automaticamente.`);
+      }
+      if (flags.copy) {
+        const ok = copyToClipboard(res.markdown);
+        console.error(ok ? "\n[Ultron] Context Pack copiado para a área de transferência." : "\n[Ultron] Não foi possível copiar para o clipboard.");
+      }
+      break;
+    }
+
+    case "search": {
+      const query = positional.join(" ").trim();
+      if (!query) {
+        console.error('Uso: ultron search "<consulta>"');
+        process.exitCode = 1;
+        return;
+      }
+      const hits = memory.callTool("search_memory", { query });
+      console.log(JSON.stringify(hits, null, 2));
+      break;
+    }
+
+    case "index": {
+      const stats = memory.callTool("index_codebase", { root_dir: projectRoot });
+      console.log("Indexação RAG híbrida concluída:");
+      console.log(JSON.stringify(stats, null, 2));
+      break;
+    }
+
+    case "rag": {
+      const query = positional.join(" ").trim();
+      if (!query) {
+        console.error('Uso: ultron rag "<consulta>" [--limit 6]');
+        process.exitCode = 1;
+        return;
+      }
+      const limit = typeof flags.limit === "string" ? Number(flags.limit) : 6;
+      const hits = memory.callTool("search_codebase_rag", { query, limit });
+      console.log(JSON.stringify(hits, null, 2));
+      break;
+    }
+
+    case "validate": {
+      const task = typeof flags.task === "string" ? flags.task : positional.join(" ").trim();
+      if (!task) {
+        console.error('Uso: ultron validate --task "<tarefa>" [--cmd "npm.cmd test"] [--scope "packages/"]');
+        process.exitCode = 1;
+        return;
+      }
+      const responseText =
+        typeof flags.response === "string"
+          ? flags.response
+          : `Validação manual da tarefa: ${task}`;
+      const checkCommands =
+        typeof flags.cmd === "string"
+          ? flags.cmd.split(";").map((s) => s.trim()).filter(Boolean)
+          : [];
+      const allowedScope =
+        typeof flags.scope === "string"
+          ? flags.scope.split(",").map((s) => s.trim()).filter(Boolean)
+          : [];
+
+      const evaluator = new EvaluatorClient();
+      const score = evaluator.evaluate({
+        projectRoot,
+        task,
+        responseText,
+        provider: typeof flags.provider === "string" ? flags.provider : "manual",
+        category: typeof flags.category === "string" ? flags.category : "general",
+        checkCommands,
+        allowedScope,
+      });
+
+      console.log("\nBoletim de Validação & Score (Ultron Quality Gate):");
+      console.log(`  Score Total:         ${score.total}/100`);
+      console.log(`  Nível 1 (Determ.):   ${score.level1Deterministic}/100`);
+      console.log(`  Nível 2 (Memória):   ${score.level2Consistency}/100`);
+      console.log(`  Decisão:             ${score.decision.toUpperCase()}`);
+      if (score.diagnostics.length > 0) {
+        console.log("  Diagnósticos:");
+        for (const d of score.diagnostics) {
+          console.log(`    - ${d}`);
+        }
+      }
+      console.log("");
+      break;
+    }
+
+    case "telemetry": {
+      const limit = typeof flags.limit === "string" ? Number(flags.limit) : 10;
+      const evaluator = new EvaluatorClient();
+      const summary = evaluator.getTelemetrySummary(projectRoot, limit);
+      console.log(JSON.stringify(summary, null, 2));
+      break;
+    }
+
+    case "run": {
+      const task = positional.join(" ").trim();
+      if (!task) {
+        console.error('Uso: ultron run "<tarefa>" [--provider claude|codex|gemini] [--fallback] [--validate]');
+        process.exitCode = 1;
+        return;
+      }
+      const router = new TaskRouter();
+      const rec = router.route(task, { largeContext: Boolean(flags.large) });
+      const orderedProviders: ProviderId[] =
+        typeof flags.provider === "string"
+          ? [flags.provider as ProviderId, ...rec.fallbacks.map((f) => f.provider).filter((p) => p !== flags.provider)]
+          : [rec.primary.provider, ...rec.fallbacks.map((f) => f.provider)];
+
+      const runner = new ProviderRunner();
+      const guardrails = new GuardrailsEngine();
+      const allowFallback = Boolean(flags.fallback);
+      let finalResult = null;
+      let fallbackUsed = false;
+
+      for (let i = 0; i < orderedProviders.length; i++) {
+        const prov = orderedProviders[i];
+        const handoff = memory.callTool<{ markdown: string }>("prepare_handoff", {
+          target_provider: prov,
+          task,
+        });
+        console.error(`[Ultron] Executando via ${prov.toUpperCase()} (categoria: ${rec.category})...`);
+        const res = runner.run(prov, handoff.markdown, { cwd: projectRoot, guardrails });
+        finalResult = res;
+
+        if (res.ok) {
+          break;
+        }
+        if (allowFallback && (res.quotaExceeded || i < orderedProviders.length - 1)) {
+          fallbackUsed = true;
+          console.error(
+            `[Ultron Fallback] ${prov.toUpperCase()} falhou (${res.quotaExceeded ? "quota/rate-limit" : "erro"}). Acionando próximo provedor...`
+          );
+          continue;
+        }
+        break;
+      }
+
+      if (!finalResult) {
+        console.error("[Ultron] Nenhum provedor pôde ser executado.");
+        process.exitCode = 1;
+        return;
+      }
+
+      console.log(finalResult.output || finalResult.stderr);
+
+      if (flags.validate) {
+        const checkCommands =
+          typeof flags.cmd === "string"
+            ? flags.cmd.split(";").map((s) => s.trim()).filter(Boolean)
+            : [];
+        const evaluator = new EvaluatorClient();
+        const score = evaluator.evaluate({
+          projectRoot,
+          task,
+          responseText: finalResult.output,
+          provider: finalResult.provider,
+          category: rec.category,
+          checkCommands,
+          fallbackUsed,
+          durationMs: finalResult.durationMs,
+        });
+        console.error(
+          `\n[Ultron Score] ${score.total}/100 (N1=${score.level1Deterministic}, N2=${score.level2Consistency}) -> ${score.decision.toUpperCase()}`
+        );
+      }
+      break;
+    }
+
+    case "status": {
+      const ctx = memory.callTool("get_project_context", { max_items: 5 });
+      console.log(JSON.stringify(ctx, null, 2));
+      break;
+    }
+
+    case "mcp-config": {
+      console.log(JSON.stringify(memory.getMcpServerConfig(), null, 2));
+      break;
+    }
+
+    default:
+      console.error(`Comando desconhecido: "${command}".`);
+      printHelp();
+      process.exitCode = 1;
+  }
+}
+
+try {
+  main();
+} catch (err) {
+  console.error(`[Ultron Erro] ${err instanceof Error ? err.message : String(err)}`);
+  process.exitCode = 1;
+}

@@ -1,0 +1,6 @@
+[project]
+name = "ultron-evaluator-meta"
+version = "0.1.0"
+description = "Ultron Validation & Score Engine + Meta-Harness (Phase 2/3)"
+requires-python = ">=3.11"
+dependencies = []

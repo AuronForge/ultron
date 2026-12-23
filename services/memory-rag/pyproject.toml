@@ -1,0 +1,19 @@
+[project]
+name = "ultron-memory-rag"
+version = "0.1.0"
+description = "Ultron Memory & RAG MCP Server (SQLite + FTS5 + DLP)"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+rag = [
+    "mcp>=1.6.0",
+    "sentence-transformers>=3.0.0",
+]
+
+[project.scripts]
+ultron-memory-mcp = "ultron_memory.mcp_server:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"

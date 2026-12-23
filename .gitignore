@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.ultron/
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.env
+.env.*
+*.log
+*.sqlite
+*.db

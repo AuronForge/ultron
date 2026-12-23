@@ -1,0 +1,17 @@
+# Arquivos e pastas que o Ultron nunca deve indexar no RAG nem enviar a provedores externos
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*secret*
+*credentials*
+id_rsa
+id_ed25519
+node_modules/
+.git/
+dist/
+.venv/
+__pycache__/
+.ultron/
