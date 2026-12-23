@@ -1,0 +1,341 @@
+import { spawnSync } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { AutonomyMode, ProviderId } from "@ultron/shared";
+import {
+  EvaluatorClient,
+  GuardrailsEngine,
+  ProviderRunner,
+  resolveModelForProvider,
+  TaskRouter,
+} from "@ultron/harness";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ULTRON_ROOT = path.resolve(__dirname, "..", "..", "..");
+const CLI_BIN_PATH = path.join(ULTRON_ROOT, "packages", "cli", "dist", "bin.js");
+
+const ULTRON_SUBCOMMANDS = new Set([
+  "init",
+  "auth",
+  "models",
+  "route",
+  "decision",
+  "checkpoint",
+  "handoff",
+  "search",
+  "index",
+  "rag",
+  "validate",
+  "telemetry",
+  "calibrate",
+  "orchestrate",
+  "run",
+  "status",
+  "mcp-config",
+  "help",
+  "--help",
+  "-h",
+]);
+
+interface ChatTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
+interface TerminalChatSession {
+  active: boolean;
+  provider: ProviderId;
+  model?: string;
+  history: ChatTurn[];
+}
+
+export interface TerminalExecRequest {
+  command: string;
+  sessionId: string;
+  projectRoot: string;
+  autonomyMode?: AutonomyMode;
+}
+
+export interface TerminalExecResponse {
+  ok: boolean;
+  output: string;
+  stderr?: string;
+  blockedByGuardrail?: boolean;
+  chatActive: boolean;
+  chatProvider?: ProviderId;
+  chatModel?: string;
+  durationMs: number;
+}
+
+function tokenizeArgs(input: string): string[] {
+  const tokens: string[] = [];
+  const regex = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(input)) !== null) {
+    tokens.push(match[1] ?? match[2] ?? match[3]);
+  }
+  return tokens;
+}
+
+function buildWebChatPrompt(history: ChatTurn[]): string {
+  const system = [
+    "Você é o Ultron, assistente inteligente multi-provedor no terminal web.",
+    "- Responda no mesmo idioma do usuário, de forma clara e direta.",
+    "- Se faltarem detalhes importantes (nome, tom, contexto), faça primeiro de 1 a 3 perguntas curtas antes de entregar a versão final.",
+    "- Quando tiver contexto suficiente, entregue a resposta final pronta para uso.",
+  ].join("\n");
+
+  const transcript = history
+    .map((t) => (t.role === "user" ? `Usuário: ${t.content}` : `Ultron: ${t.content}`))
+    .join("\n\n");
+
+  return `${system}\n\n## Conversa Atual\n${transcript}\n\nUltron:`;
+}
+
+export class WebTerminalEngine {
+  private readonly sessions = new Map<string, TerminalChatSession>();
+  private readonly router = new TaskRouter();
+  private readonly runner = new ProviderRunner();
+  private readonly evaluator = new EvaluatorClient();
+
+  private getSession(sessionId: string): TerminalChatSession {
+    let s = this.sessions.get(sessionId);
+    if (!s) {
+      s = { active: false, provider: "claude", history: [] };
+      this.sessions.set(sessionId, s);
+    }
+    return s;
+  }
+
+  async execute(req: TerminalExecRequest): Promise<TerminalExecResponse> {
+    const start = Date.now();
+    const raw = req.command.trim();
+    const session = this.getSession(req.sessionId || "default");
+    const guardrails = new GuardrailsEngine({
+      autonomyMode: req.autonomyMode ?? "assisted",
+    });
+
+    if (!raw) {
+      return {
+        ok: true,
+        output: "",
+        chatActive: session.active,
+        chatProvider: session.provider,
+        chatModel: session.model,
+        durationMs: 0,
+      };
+    }
+
+    // Active conversational chat session handling
+    if (session.active) {
+      if (/^\/?(?:sair|encerrar|fechar|tchau|exit|quit)[!.\s]*$/i.test(raw)) {
+        session.active = false;
+        session.history = [];
+        return {
+          ok: true,
+          output: "Sessão conversacional encerrada. Voltando ao prompt do terminal.",
+          chatActive: false,
+          durationMs: Date.now() - start,
+        };
+      }
+      if (raw.startsWith("/trocar ")) {
+        const nextProv = raw.slice(8).trim() as ProviderId;
+        if (["claude", "codex", "gemini"].includes(nextProv)) {
+          session.provider = nextProv;
+          session.model = resolveModelForProvider(nextProv, undefined, req.projectRoot);
+          return {
+            ok: true,
+            output: `Provedor alterado para ${nextProv.toUpperCase()}${session.model ? ` (${session.model})` : ""} (histórico preservado).`,
+            chatActive: true,
+            chatProvider: session.provider,
+            chatModel: session.model,
+            durationMs: Date.now() - start,
+          };
+        }
+        return {
+          ok: false,
+          output: "Use: /trocar claude | codex | gemini",
+          chatActive: true,
+          chatProvider: session.provider,
+          durationMs: Date.now() - start,
+        };
+      }
+      if (raw.startsWith("/modelo ")) {
+        session.model = raw.slice(8).trim() || undefined;
+        return {
+          ok: true,
+          output: `Modelo ativo alterado para: ${session.model ?? "auto"}`,
+          chatActive: true,
+          chatProvider: session.provider,
+          chatModel: session.model,
+          durationMs: Date.now() - start,
+        };
+      }
+
+      return this.runChatTurn(session, raw, req.projectRoot, guardrails, start);
+    }
+
+    // Built-in help
+    if (raw === "help") {
+      return {
+        ok: true,
+        output: [
+          "Ultron Web Terminal — Comandos disponíveis:",
+          '  ultron "<sua instrução>"   Inicia chat interativo com perguntas de clarificação',
+          "  ultron auth status|env     Status OAuth + Variáveis de Ambiente",
+          "  ultron models              Lista modelos dos provedores configurados",
+          '  ultron route "<tarefa>"    Simula roteamento calibrado pelo Meta-Harness',
+          "  ultron index               Reindexa o repositório no RAG híbrido",
+          '  ultron rag "<consulta>"    Busca híbrida no código',
+          "  ultron telemetry           Resumo de telemetria e scores",
+          "  ultron calibrate           Boosts aprendidos pelo Meta-Harness",
+          "  git status / npm.cmd test  Comandos de shell protegidos pelo GuardrailsEngine",
+          "  clear                      Limpa a tela do terminal",
+        ].join("\n"),
+        chatActive: false,
+        durationMs: Date.now() - start,
+      };
+    }
+
+    // Parse Ultron commands
+    const tokens = tokenizeArgs(raw);
+    const first = tokens[0]?.toLowerCase();
+
+    if (first === "ultron" || first === "ultron.cmd") {
+      const subArgs = tokens.slice(1);
+      const sub = subArgs[0];
+
+      // Interactive chat shorthand: `ultron "Crie uma mensagem..."` or `ultron chat ...`
+      if (!sub || sub === "chat" || (!ULTRON_SUBCOMMANDS.has(sub) && !sub.startsWith("-"))) {
+        const promptText = sub === "chat" ? subArgs.slice(1).join(" ").trim() : subArgs.join(" ").trim();
+        const cal = this.evaluator.getRouterCalibration(req.projectRoot);
+        const cat = this.router.classify(promptText || "conversa geral");
+        const rec = this.router.route(promptText || "conversa geral", {
+          learnedBoosts: cal.boosts_by_category[cat] as Partial<Record<ProviderId, number>> | undefined,
+        });
+        session.active = true;
+        session.provider = rec.primary.provider;
+        session.model = resolveModelForProvider(session.provider, undefined, req.projectRoot);
+        session.history = [];
+
+        if (!promptText) {
+          return {
+            ok: true,
+            output: `Chat interativo iniciado (${session.provider.toUpperCase()}). Digite sua mensagem ou 'sair' para encerrar.`,
+            chatActive: true,
+            chatProvider: session.provider,
+            chatModel: session.model,
+            durationMs: Date.now() - start,
+          };
+        }
+        return this.runChatTurn(session, promptText, req.projectRoot, guardrails, start);
+      }
+
+      if (sub === "ui") {
+        return {
+          ok: true,
+          output: "O Ultron Dashboard já está ativo nesta interface web!",
+          chatActive: false,
+          durationMs: Date.now() - start,
+        };
+      }
+
+      // Standard Ultron CLI subcommand
+      const proc = spawnSync(process.execPath, [CLI_BIN_PATH, ...subArgs, "--project", req.projectRoot], {
+        cwd: req.projectRoot,
+        encoding: "utf8",
+        timeout: 60_000,
+        env: { ...process.env, NODE_OPTIONS: process.env.NODE_OPTIONS ?? "--use-system-ca" },
+      });
+
+      const out = [proc.stdout, proc.stderr].filter(Boolean).join("\n").trim();
+      return {
+        ok: proc.status === 0,
+        output: out || "(sem saída)",
+        chatActive: false,
+        durationMs: Date.now() - start,
+      };
+    }
+
+    // General shell command — strictly checked by GuardrailsEngine
+    const guardCheck = guardrails.checkCommand(raw);
+    if (!guardCheck.allowed || guardCheck.requiresApproval) {
+      return {
+        ok: false,
+        output: `[Guardrail Bloqueado] ${guardCheck.reason ?? "Comando não autorizado pelo modo de autonomia atual."}`,
+        blockedByGuardrail: true,
+        chatActive: false,
+        durationMs: Date.now() - start,
+      };
+    }
+
+    const shellProc =
+      process.platform === "win32"
+        ? spawnSync("powershell.exe", ["-NoProfile", "-Command", raw], {
+            cwd: req.projectRoot,
+            encoding: "utf8",
+            timeout: 30_000,
+          })
+        : spawnSync("sh", ["-c", raw], {
+            cwd: req.projectRoot,
+            encoding: "utf8",
+            timeout: 30_000,
+          });
+
+    const combined = [shellProc.stdout, shellProc.stderr].filter(Boolean).join("\n").trim();
+    return {
+      ok: shellProc.status === 0,
+      output: combined || "(comando finalizado sem saída)",
+      chatActive: false,
+      durationMs: Date.now() - start,
+    };
+  }
+
+  private async runChatTurn(
+    session: TerminalChatSession,
+    userText: string,
+    projectRoot: string,
+    guardrails: GuardrailsEngine,
+    start: number
+  ): Promise<TerminalExecResponse> {
+    session.history.push({ role: "user", content: userText });
+    const prompt = buildWebChatPrompt(session.history);
+    const providersToTry: ProviderId[] = [
+      session.provider,
+      ...(["claude", "gemini", "codex"] as ProviderId[]).filter((p) => p !== session.provider),
+    ];
+
+    for (const prov of providersToTry) {
+      const model =
+        prov === session.provider
+          ? session.model
+          : resolveModelForProvider(prov, undefined, projectRoot);
+      const res = await this.runner.runAsync(prov, prompt, {
+        cwd: projectRoot,
+        model,
+        guardrails,
+      });
+      if (res.ok && res.output) {
+        session.provider = prov;
+        session.model = model;
+        session.history.push({ role: "assistant", content: res.output });
+        return {
+          ok: true,
+          output: res.output,
+          chatActive: true,
+          chatProvider: prov,
+          chatModel: model,
+          durationMs: Date.now() - start,
+        };
+      }
+    }
+
+    return {
+      ok: false,
+      output: "[Ultron Erro] Nenhum provedor respondeu ao turno conversacional.",
+      chatActive: true,
+      chatProvider: session.provider,
+      durationMs: Date.now() - start,
+    };
+  }
+}

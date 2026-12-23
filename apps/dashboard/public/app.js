@@ -4,6 +4,11 @@ const state = {
   autoRoute: true,
   parallel: false,
   activeView: "workspace",
+  termSessionId: `web_${Math.random().toString(36).slice(2, 8)}`,
+  termHistory: [],
+  termHistoryIdx: -1,
+  termChatActive: false,
+  termChatProvider: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -397,32 +402,159 @@ document.addEventListener("DOMContentLoaded", () => {
       autonomous: "Modo auto: auto-merge se N1 OK e Score >= 85",
     };
     $("guardrailModeFoot").textContent = labels[state.autonomyMode];
+    $("terminalTitle").textContent = `ultron-cli · ${state.autonomyMode} mode`;
     showToast(`Autonomia alterada para: ${state.autonomyMode}`);
   });
 
   // Sidebar Navigation
+  function switchView(view) {
+    state.activeView = view;
+    document.querySelectorAll("#navList .nav-item").forEach((b) => {
+      b.classList.toggle("active", b.dataset.view === view);
+    });
+    $("view-workspace").classList.toggle("hidden", view !== "workspace");
+    $("view-terminal").classList.toggle("hidden", view !== "terminal");
+    $("view-secondary").classList.toggle("hidden", view === "workspace" || view === "terminal");
+
+    if (view === "terminal") {
+      initTerminalWelcome();
+      setTimeout(() => $("terminalInput").focus(), 30);
+    } else if (view !== "workspace") {
+      renderSecondaryView(view);
+    }
+  }
+
   $("navList").addEventListener("click", (e) => {
     const btn = e.target.closest("button[data-view]");
     if (!btn) return;
-    state.activeView = btn.dataset.view;
-    document.querySelectorAll("#navList .nav-item").forEach((b) => b.classList.remove("active"));
-    btn.classList.add("active");
-    if (state.activeView === "workspace") {
-      $("view-workspace").classList.remove("hidden");
-      $("view-secondary").classList.add("hidden");
+    switchView(btn.dataset.view);
+  });
+
+  $("backToWorkspaceBtn").addEventListener("click", () => switchView("workspace"));
+  $("openProvidersSetupBtn").addEventListener("click", () => switchView("providers"));
+  $("openTerminalQuickBtn").addEventListener("click", () => switchView("terminal"));
+
+  // Web Terminal Engine
+  let termInitialized = false;
+  function appendTermBlock(cmdText, outText, kind = "normal") {
+    const screen = $("terminalScreen");
+    if (cmdText) {
+      const cmdEl = document.createElement("div");
+      cmdEl.className = "term-entry-cmd";
+      cmdEl.textContent = `${$("terminalPrompt").textContent} ${cmdText}`;
+      screen.appendChild(cmdEl);
+    }
+    if (outText) {
+      const outEl = document.createElement("div");
+      outEl.className = `term-entry-out ${kind}`;
+      outEl.textContent = outText;
+      screen.appendChild(outEl);
+    }
+    screen.scrollTop = screen.scrollHeight;
+  }
+
+  function initTerminalWelcome() {
+    if (termInitialized) return;
+    termInitialized = true;
+    appendTermBlock(
+      null,
+      [
+        "ULTRON  v0.4.0 | by AuronForge · providers: claude · codex · gemini",
+        "Digite 'help' para ver comandos, ou 'ultron \"sua instrução\"' para conversar com perguntas de clarificação.",
+        "Comandos de shell passam automaticamente pelo GuardrailsEngine.",
+      ].join("\n"),
+      "normal"
+    );
+  }
+
+  function updateTerminalPrompt() {
+    const promptEl = $("terminalPrompt");
+    if (state.termChatActive) {
+      promptEl.textContent = `Você (${(state.termChatProvider || "ULTRON").toUpperCase()}) >`;
+      promptEl.classList.add("chat-mode");
     } else {
-      $("view-workspace").classList.add("hidden");
-      $("view-secondary").classList.remove("hidden");
-      renderSecondaryView(state.activeView);
+      promptEl.textContent = "ultron $";
+      promptEl.classList.remove("chat-mode");
+    }
+  }
+
+  async function runTerminalCommand(cmd) {
+    const trimmed = cmd.trim();
+    if (!trimmed) return;
+
+    if (trimmed === "clear" || trimmed === "cls") {
+      $("terminalScreen").innerHTML = "";
+      return;
+    }
+
+    state.termHistory.push(trimmed);
+    state.termHistoryIdx = state.termHistory.length;
+
+    const inputEl = $("terminalInput");
+    inputEl.value = "";
+    inputEl.disabled = true;
+    appendTermBlock(trimmed, "executando...", "muted");
+    const pendingEl = $("terminalScreen").lastElementChild;
+
+    try {
+      const res = await api("/api/terminal/exec", "POST", {
+        command: trimmed,
+        sessionId: state.termSessionId,
+        autonomyMode: state.autonomyMode,
+      });
+      pendingEl.remove();
+      const kind = res.blockedByGuardrail
+        ? "guardrail"
+        : !res.ok
+          ? "error"
+          : res.chatActive
+            ? "chat"
+            : "normal";
+      appendTermBlock(null, res.output, kind);
+      state.termChatActive = Boolean(res.chatActive);
+      state.termChatProvider = res.chatProvider || null;
+      updateTerminalPrompt();
+    } catch (err) {
+      pendingEl.remove();
+      appendTermBlock(null, `Erro: ${err.message}`, "error");
+    } finally {
+      inputEl.disabled = false;
+      inputEl.focus();
+    }
+  }
+
+  $("terminalInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      runTerminalCommand(e.target.value);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (state.termHistoryIdx > 0) {
+        state.termHistoryIdx--;
+        e.target.value = state.termHistory[state.termHistoryIdx] || "";
+      }
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (state.termHistoryIdx < state.termHistory.length - 1) {
+        state.termHistoryIdx++;
+        e.target.value = state.termHistory[state.termHistoryIdx] || "";
+      } else {
+        state.termHistoryIdx = state.termHistory.length;
+        e.target.value = "";
+      }
     }
   });
 
-  $("backToWorkspaceBtn").addEventListener("click", () => {
-    document.querySelector('#navList button[data-view="workspace"]').click();
+  document.querySelectorAll(".term-chip[data-term-cmd]").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      runTerminalCommand(chip.getAttribute("data-term-cmd"));
+    });
   });
 
-  $("openProvidersSetupBtn").addEventListener("click", () => {
-    document.querySelector('#navList button[data-view="providers"]').click();
+  document.addEventListener("keydown", (e) => {
+    if (e.ctrlKey && e.key === "`") {
+      e.preventDefault();
+      switchView(state.activeView === "terminal" ? "workspace" : "terminal");
+    }
   });
 
   // Inspector Tabs

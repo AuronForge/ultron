@@ -17,6 +17,7 @@ import {
   resolveModelForProvider,
   TaskRouter,
 } from "@ultron/harness";
+import { WebTerminalEngine } from "./terminal.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "..", "public");
@@ -101,6 +102,7 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
   const router = new TaskRouter();
   const guardrails = new GuardrailsEngine();
   const runner = new ProviderRunner();
+  const terminalEngine = new WebTerminalEngine();
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", `http://${host}:${port}`);
@@ -154,6 +156,18 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
         }
         const saved = persistUserEnvVar(varName, value);
         sendJson(res, saved.ok ? 200 : 400, saved);
+        return;
+      }
+
+      if (pathname === "/api/terminal/exec" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const result = await terminalEngine.execute({
+          command: String(body.command ?? ""),
+          sessionId: String(body.sessionId ?? "default"),
+          projectRoot,
+          autonomyMode: (body.autonomyMode as AutonomyMode) ?? "assisted",
+        });
+        sendJson(res, 200, result);
         return;
       }
 

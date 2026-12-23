@@ -41,6 +41,7 @@
       </div>
 
       <div class="topbar-right">
+        <button class="btn-secondary mono" id="openTerminalQuickBtn" title="Abrir Ultron Web Terminal (Ctrl+`)">&gt;_ Terminal</button>
         <div class="autonomy-switch" id="autonomySwitch" role="group" aria-label="Modo de Autonomia">
           <button data-mode="safe">safe</button>
           <button data-mode="assisted" class="active">assisted</button>
@@ -77,6 +78,9 @@
             </button>
             <button class="nav-item" data-view="providers">
               <span class="nav-glyph">⚙</span> Provedores &amp; Auth
+            </button>
+            <button class="nav-item" data-view="terminal">
+              <span class="nav-glyph">&gt;_</span> Terminal
             </button>
           </nav>
         </div>
@@ -205,7 +209,7 @@
           </div>
         </section>
 
-        <!-- SECONDARY VIEWS (DAG, MEMORY, QUALITY, META) -->
+        <!-- SECONDARY VIEWS (DAG, MEMORY, QUALITY, META, PROVIDERS) -->
         <section id="view-secondary" class="view-pane hidden">
           <div class="session-header">
             <div>
@@ -215,6 +219,34 @@
             <button class="btn-secondary" id="backToWorkspaceBtn">← Voltar ao Workspace</button>
           </div>
           <div id="secondaryContent" class="secondary-content"></div>
+        </section>
+
+        <!-- VIEW: WEB TERMINAL -->
+        <section id="view-terminal" class="view-pane terminal-view hidden">
+          <div class="terminal-window">
+            <div class="terminal-chrome">
+              <div class="window-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+              <span class="mono terminal-title" id="terminalTitle">ultron-cli · assisted mode</span>
+              <div class="terminal-quick-bar">
+                <button class="term-chip" data-term-cmd="ultron auth status">auth status</button>
+                <button class="term-chip" data-term-cmd="ultron models">models</button>
+                <button class="term-chip" data-term-cmd="ultron telemetry">telemetry</button>
+                <button class="term-chip" data-term-cmd="git status --short">git status</button>
+                <button class="term-chip" data-term-cmd="clear">clear</button>
+              </div>
+            </div>
+            <div class="terminal-screen" id="terminalScreen"></div>
+            <div class="terminal-input-bar">
+              <span class="terminal-prompt" id="terminalPrompt">ultron $</span>
+              <input
+                type="text"
+                id="terminalInput"
+                placeholder='Digite um comando (ex: ultron "Crie uma mensagem de natal", ultron models, help)...'
+                autocomplete="off"
+                spellcheck="false"
+              />
+            </div>
+          </div>
         </section>
       </main>
 
