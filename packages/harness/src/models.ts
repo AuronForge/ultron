@@ -154,6 +154,39 @@ function readLocalCliDefaultModel(provider: ProviderId): string | undefined {
   return undefined;
 }
 
+function readCodexLiveCachedModels(): ModelInfo[] {
+  const cachePath = path.join(os.homedir(), ".codex", "models_cache.json");
+  if (!fs.existsSync(cachePath)) return [];
+  try {
+    const raw = JSON.parse(fs.readFileSync(cachePath, "utf8")) as
+      | { models?: Array<{ slug?: string; id?: string; display_name?: string; description?: string }> }
+      | Array<{ slug?: string; id?: string; display_name?: string; description?: string }>;
+    const list = Array.isArray(raw) ? raw : raw.models ?? [];
+    const results: ModelInfo[] = [];
+    for (const m of list) {
+      const id = m.slug ?? m.id;
+      if (!id) continue;
+      const tier: ModelInfo["tier"] = id.includes("astra")
+        ? "flagship"
+        : id.includes("luna")
+          ? "fast"
+          : "balanced";
+      results.push({
+        id,
+        label: m.display_name ?? id,
+        provider: "codex",
+        tier,
+        recommendedFor: m.description ? [m.description.slice(0, 70)] : ["codex subscription"],
+        source: "live",
+        isDefault: false,
+      });
+    }
+    return results;
+  } catch {
+    return [];
+  }
+}
+
 export function resolveModelForProvider(
   provider: ProviderId,
   explicitModel?: string,
@@ -216,13 +249,19 @@ export function listAvailableModels(options: ListModelsOptions = {}): ProviderMo
     }
 
     const activeModel = resolveModelForProvider(provider, undefined, options.projectRoot, env);
-    const catalog = MODEL_CATALOG[provider] ?? [];
-    const models: ModelInfo[] = catalog.map((item) => ({
-      ...item,
-      provider,
-      source: "catalog",
-      isDefault: activeModel ? item.id === activeModel : false,
-    }));
+    const liveCodex = provider === "codex" ? readCodexLiveCachedModels() : [];
+    const models: ModelInfo[] =
+      liveCodex.length > 0
+        ? liveCodex.map((item) => ({
+            ...item,
+            isDefault: activeModel ? item.id === activeModel : false,
+          }))
+        : (MODEL_CATALOG[provider] ?? []).map((item) => ({
+            ...item,
+            provider,
+            source: "catalog",
+            isDefault: activeModel ? item.id === activeModel : false,
+          }));
 
     if (activeModel && !models.some((m) => m.id === activeModel)) {
       models.unshift({

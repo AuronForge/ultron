@@ -120,3 +120,22 @@ test("CrossModelJudge selects a different provider than author and parses JSON s
   assert.equal(parsed?.score, 91);
   assert.equal(parsed?.summary, "Sólido e completo");
 });
+
+test("resolveDagWaves rejects unknown dependency IDs and handles multi-wave fan-in", () => {
+  assert.throws(() =>
+    resolveDagWaves([
+      { id: "a", title: "A", prompt: "A", mode: "read", dependsOn: ["missing"] },
+    ])
+  );
+
+  const waves = resolveDagWaves([
+    { id: "w1a", title: "W1A", prompt: "A", mode: "read" },
+    { id: "w1b", title: "W1B", prompt: "B", mode: "read" },
+    { id: "w2", title: "W2", prompt: "C", mode: "read", dependsOn: ["w1a", "w1b"] },
+    { id: "w3", title: "W3", prompt: "D", mode: "write", dependsOn: ["w2"] },
+  ]);
+  assert.equal(waves.length, 3);
+  assert.deepEqual(waves[0].map((s) => s.id), ["w1a", "w1b"]);
+  assert.deepEqual(waves[1].map((s) => s.id), ["w2"]);
+  assert.deepEqual(waves[2].map((s) => s.id), ["w3"]);
+});

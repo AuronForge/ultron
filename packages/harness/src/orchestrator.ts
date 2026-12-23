@@ -227,151 +227,173 @@ export class LeadOrchestrator {
 
     let worktreeHandle: WorktreeHandle | undefined;
     let execCwd = this.projectRoot;
-
-    if (subtask.mode === "write") {
-      worktreeHandle = this.worktrees.create(runId, subtask.id);
-      execCwd = worktreeHandle.worktreePath;
-      this.log(`[Subagent ${subtask.id}] Worktree isolada criada: ${worktreeHandle.branchName}`);
-    }
-
-    // Inject dependency outputs into prompt context
-    const depContext = (subtask.dependsOn ?? [])
-      .map((depId) => {
-        const depRes = priorResults.get(depId);
-        return depRes
-          ? `### Resultado da dependência "${depId}" (${depRes.providerUsed}):\n${depRes.output.slice(0, 1500)}`
-          : "";
-      })
-      .filter(Boolean)
-      .join("\n\n");
-
     let finalProvider: ProviderId = orderedProviders[0];
     let finalOutput = "";
     let finalOk = false;
     let fallbackUsed = false;
     let durationMs = 0;
 
-    for (let i = 0; i < orderedProviders.length; i++) {
-      const prov = orderedProviders[i];
-      const model = resolveModelForProvider(prov, i === 0 ? subtask.model : undefined, this.projectRoot);
-      const handoff = this.memory.callTool<{ markdown: string }>("prepare_handoff", {
-        target_provider: prov,
-        task: subtask.prompt,
-      });
-
-      const fullPrompt = depContext
-        ? `${handoff.markdown}\n\n## Contexto de Subtarefas Anteriores\n${depContext}`
-        : handoff.markdown;
-
-      this.log(`[Subagent ${subtask.id}] Executando via ${prov.toUpperCase()}...`);
-      const res = await this.runner.runAsync(prov, fullPrompt, {
-        cwd: execCwd,
-        model,
-        guardrails: this.guardrails,
-      });
-
-      finalProvider = prov;
-      finalOutput = res.output || res.stderr;
-      finalOk = res.ok;
-      durationMs += res.durationMs;
-
-      if (res.ok) {
-        break;
+    try {
+      if (subtask.mode === "write") {
+        worktreeHandle = this.worktrees.create(runId, subtask.id);
+        execCwd = worktreeHandle.worktreePath;
+        this.log(`[Subagent ${subtask.id}] Worktree isolada criada: ${worktreeHandle.branchName}`);
       }
-      if (i < orderedProviders.length - 1) {
-        fallbackUsed = true;
-        this.log(`[Subagent ${subtask.id}] ${prov.toUpperCase()} falhou; acionando fallback...`);
-      }
-    }
 
-    // Quality Gate: Level 1 + Level 2 (+ optional Level 3 Cross-Model Judge)
-    const changedFiles = worktreeHandle
-      ? this.worktrees.getChangedFiles(worktreeHandle.worktreePath)
-      : [];
+      // Inject dependency outputs into prompt context
+      const depContext = (subtask.dependsOn ?? [])
+        .map((depId) => {
+          const depRes = priorResults.get(depId);
+          return depRes
+            ? `### Resultado da dependência "${depId}" (${depRes.providerUsed}):\n${depRes.output.slice(0, 1500)}`
+            : "";
+        })
+        .filter(Boolean)
+        .join("\n\n");
 
-    let score = this.evaluator.evaluate({
-      projectRoot: execCwd,
-      task: subtask.prompt,
-      responseText: finalOutput,
-      provider: finalProvider,
-      category,
-      checkCommands: subtask.checkCommands ?? [],
-      allowedScope: subtask.allowedScope ?? [],
-      changedFiles,
-      fallbackUsed,
-      durationMs,
-    });
-
-    let judgeProvider: ProviderId | undefined;
-    if (finalOk && (this.enableJudge || (score.total >= 50 && score.total < 80))) {
-      const judgeRes = await this.judge.review({
-        authorProvider: finalProvider,
-        task: subtask.prompt,
-        responseText: finalOutput,
-        cwd: this.projectRoot,
-        guardrails: this.guardrails,
-      });
-      if (judgeRes) {
-        judgeProvider = judgeRes.judgeProvider;
-        score = this.evaluator.evaluate({
-          projectRoot: execCwd,
+      for (let i = 0; i < orderedProviders.length; i++) {
+        const prov = orderedProviders[i];
+        const model = resolveModelForProvider(prov, i === 0 ? subtask.model : undefined, this.projectRoot);
+        const handoff = this.memory.callTool<{ markdown: string }>("prepare_handoff", {
+          target_provider: prov,
           task: subtask.prompt,
-          responseText: finalOutput,
-          provider: finalProvider,
-          category,
-          checkCommands: subtask.checkCommands ?? [],
-          allowedScope: subtask.allowedScope ?? [],
-          changedFiles,
-          level3Judge: judgeRes.score,
-          fallbackUsed,
-          durationMs,
         });
-      }
-    }
 
-    let merged = false;
-    let requiresMergeApproval = false;
+        const fullPrompt = depContext
+          ? `${handoff.markdown}\n\n## Contexto de Subtarefas Anteriores\n${depContext}`
+          : handoff.markdown;
 
-    if (worktreeHandle) {
-      const hasChanges = this.worktrees.commitChanges(
-        worktreeHandle,
-        `ultron(${subtask.id}): ${subtask.title}`
-      );
-      if (!hasChanges) {
-        this.worktrees.cleanup(worktreeHandle, true);
-      } else {
-        const mergeCheck = this.guardrails.checkMerge(
-          score.total,
-          score.level1Deterministic >= 50
-        );
-        if (mergeCheck.allowed && !mergeCheck.requiresApproval) {
-          this.worktrees.mergeIntoCurrentBranch(worktreeHandle);
-          this.worktrees.cleanup(worktreeHandle, true);
-          merged = true;
-        } else {
-          requiresMergeApproval = true;
+        this.log(`[Subagent ${subtask.id}] Executando via ${prov.toUpperCase()}...`);
+        const res = await this.runner.runAsync(prov, fullPrompt, {
+          cwd: execCwd,
+          model,
+          guardrails: this.guardrails,
+        });
+
+        finalProvider = prov;
+        finalOutput = res.output || res.stderr;
+        finalOk = res.ok;
+        durationMs += res.durationMs;
+
+        if (res.ok) {
+          break;
+        }
+        if (i < orderedProviders.length - 1) {
+          fallbackUsed = true;
+          this.log(`[Subagent ${subtask.id}] ${prov.toUpperCase()} falhou; acionando fallback...`);
         }
       }
+
+      // Quality Gate: Level 1 + Level 2 (+ optional Level 3 Cross-Model Judge) without duplicate telemetry
+      const changedFiles = worktreeHandle
+        ? this.worktrees.getChangedFiles(worktreeHandle.worktreePath)
+        : [];
+
+      const preScore = this.evaluator.evaluate({
+        projectRoot: execCwd,
+        task: subtask.prompt,
+        responseText: finalOutput,
+        provider: finalProvider,
+        category,
+        checkCommands: subtask.checkCommands ?? [],
+        allowedScope: subtask.allowedScope ?? [],
+        changedFiles,
+        fallbackUsed,
+        durationMs,
+        recordTelemetry: false,
+      });
+
+      let judgeProvider: ProviderId | undefined;
+      let level3JudgeScore: number | undefined;
+      if (finalOk && (this.enableJudge || (preScore.total >= 50 && preScore.total < 80))) {
+        const judgeRes = await this.judge.review({
+          authorProvider: finalProvider,
+          task: subtask.prompt,
+          responseText: finalOutput,
+          cwd: this.projectRoot,
+          guardrails: this.guardrails,
+        });
+        if (judgeRes) {
+          judgeProvider = judgeRes.judgeProvider;
+          level3JudgeScore = judgeRes.score;
+        }
+      }
+
+      const score = this.evaluator.evaluate({
+        projectRoot: execCwd,
+        task: subtask.prompt,
+        responseText: finalOutput,
+        provider: finalProvider,
+        category,
+        checkCommands: subtask.checkCommands ?? [],
+        allowedScope: subtask.allowedScope ?? [],
+        changedFiles,
+        level3Judge: level3JudgeScore,
+        fallbackUsed,
+        durationMs,
+        recordTelemetry: true,
+      });
+
+      let merged = false;
+      let requiresMergeApproval = false;
+
+      if (worktreeHandle) {
+        const hasChanges = this.worktrees.commitChanges(
+          worktreeHandle,
+          `ultron(${subtask.id}): ${subtask.title}`
+        );
+        if (!hasChanges) {
+          this.worktrees.cleanup(worktreeHandle, true);
+        } else {
+          const mergeCheck = this.guardrails.checkMerge(
+            score.total,
+            score.level1Deterministic >= 50
+          );
+          if (mergeCheck.allowed && !mergeCheck.requiresApproval) {
+            this.worktrees.mergeIntoCurrentBranch(worktreeHandle);
+            this.worktrees.cleanup(worktreeHandle, true);
+            merged = true;
+          } else {
+            requiresMergeApproval = true;
+          }
+        }
+      }
+
+      this.log(
+        `[Subagent ${subtask.id}] Concluído (${finalProvider.toUpperCase()}) -> Score ${score.total}/100 (${score.decision.toUpperCase()})`
+      );
+
+      return {
+        subtaskId: subtask.id,
+        title: subtask.title,
+        mode: subtask.mode,
+        providerUsed: finalProvider,
+        fallbackUsed,
+        ok: finalOk,
+        output: finalOutput,
+        durationMs,
+        validationScore: score,
+        judgeProvider,
+        worktreeBranch: worktreeHandle?.branchName,
+        merged,
+        requiresMergeApproval,
+      };
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      this.log(`[Subagent ${subtask.id}] Erro isolado: ${errMsg}`);
+      if (worktreeHandle) {
+        this.worktrees.cleanup(worktreeHandle, true);
+      }
+      return {
+        subtaskId: subtask.id,
+        title: subtask.title,
+        mode: subtask.mode,
+        providerUsed: finalProvider,
+        fallbackUsed,
+        ok: false,
+        output: `Erro isolado na subtarefa "${subtask.id}": ${errMsg}`,
+        durationMs,
+      };
     }
-
-    this.log(
-      `[Subagent ${subtask.id}] Concluído (${finalProvider.toUpperCase()}) -> Score ${score.total}/100 (${score.decision.toUpperCase()})`
-    );
-
-    return {
-      subtaskId: subtask.id,
-      title: subtask.title,
-      mode: subtask.mode,
-      providerUsed: finalProvider,
-      fallbackUsed,
-      ok: finalOk,
-      output: finalOutput,
-      durationMs,
-      validationScore: score,
-      judgeProvider,
-      worktreeBranch: worktreeHandle?.branchName,
-      merged,
-      requiresMergeApproval,
-    };
   }
 }
