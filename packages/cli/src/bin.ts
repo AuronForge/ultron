@@ -24,6 +24,7 @@ import {
   ProviderRunner,
   resolveModelForProvider,
   saveUltronConfig,
+  SessionManager,
   TaskRouter,
 } from "@ultron/harness";
 
@@ -122,6 +123,15 @@ Comandos:
   ultron mcp-config
       Exibe o JSON de configuração do servidor MCP para plugar no Claude CLI / IDEs.
 
+  ultron sessions
+      Lista todas as sessões de chat salvas (auto-save multi-dia) com ID, título e último provedor.
+
+  ultron resume [session_id]
+      Retoma a última sessão (ou a sessão informada) diretamente na TUI com contexto compactado.
+
+  ultron rm-session <session_id>
+      Remove permanentemente uma sessão salva.
+
   ultron tui
       Abre a TUI interativa (estilo Claude/Devin CLI) com feed de comandos ao vivo e navegação entre subagentes.
 
@@ -149,6 +159,9 @@ const KNOWN_COMMANDS = new Set([
   "status",
   "mcp-config",
   "config",
+  "sessions",
+  "resume",
+  "rm-session",
   "ui",
   "tui",
   "chat",
@@ -650,6 +663,41 @@ function main(): void {
       }
       console.error("Uso: ultron config show | set <interaction|autonomy|provider> <valor>");
       process.exitCode = 1;
+      break;
+    }
+
+    case "sessions": {
+      const sm = new SessionManager(projectRoot, memory);
+      const list = sm.list(20);
+      if (list.length === 0) {
+        console.log("\nNenhuma sessão salva ainda. Inicie uma conversa com 'ultron' ou 'ultron ui'.\n");
+        break;
+      }
+      console.log("\nSessões Salvas do Ultron:\n");
+      for (const s of list) {
+        console.log(`  ${s.id}  [${s.last_provider ?? "?"}] (${s.message_count} msgs) — ${s.title}`);
+        console.log(`    Atualizada: ${s.updated_at}${s.summary ? " · [resumo compactado ativo]" : ""}`);
+      }
+      console.log("\nPara retomar: ultron resume <session_id>  (ou 'ultron resume' para a última)\n");
+      break;
+    }
+
+    case "resume": {
+      const targetId = positional[0] ?? "latest";
+      void runUltronTui(projectRoot, { resumeSessionId: targetId });
+      break;
+    }
+
+    case "rm-session": {
+      const targetId = positional[0];
+      if (!targetId) {
+        console.error("Uso: ultron rm-session <session_id>");
+        process.exitCode = 1;
+        return;
+      }
+      const sm = new SessionManager(projectRoot, memory);
+      const del = sm.delete(targetId);
+      console.log(del.deleted ? `Sessão removida: ${targetId}` : `Sessão não encontrada: ${targetId}`);
       break;
     }
 

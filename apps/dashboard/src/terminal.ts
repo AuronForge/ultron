@@ -12,6 +12,7 @@ import {
   ProviderRunner,
   resolveModelForProvider,
   saveUltronConfig,
+  SessionManager,
   TaskRouter,
 } from "@ultron/harness";
 
@@ -52,11 +53,14 @@ interface TerminalChatSession {
   provider: ProviderId;
   model?: string;
   history: ChatTurn[];
+  persistentSessionId?: string;
+  summary?: string;
 }
 
 export interface TerminalExecRequest {
   command: string;
   sessionId: string;
+  persistentSessionId?: string;
   projectRoot: string;
   autonomyMode?: AutonomyMode;
 }
@@ -69,6 +73,7 @@ export interface TerminalExecResponse {
   chatActive: boolean;
   chatProvider?: ProviderId;
   chatModel?: string;
+  persistentSessionId?: string;
   durationMs: number;
 }
 
@@ -82,7 +87,11 @@ function tokenizeArgs(input: string): string[] {
   return tokens;
 }
 
-function buildWebChatPrompt(history: ChatTurn[], style: "direct" | "conversational"): string {
+function buildWebChatPrompt(
+  history: ChatTurn[],
+  style: "direct" | "conversational",
+  summary?: string
+): string {
   const system = [
     "Você é o Ultron, assistente inteligente multi-provedor no terminal web.",
     "- Responda no mesmo idioma do usuário, de forma clara e direta.",
@@ -91,11 +100,15 @@ function buildWebChatPrompt(history: ChatTurn[], style: "direct" | "conversation
       : "- MODO CONVERSACIONAL ATIVO: se faltarem detalhes importantes (nome, tom, contexto), faça primeiro de 1 a 3 perguntas curtas antes de entregar a versão final.",
   ].join("\n");
 
+  const summaryBlock = summary && summary.trim()
+    ? `\n\n## Resumo Compactado de Turnos Anteriores\n${summary.trim()}`
+    : "";
+
   const transcript = history
     .map((t) => (t.role === "user" ? `Usuário: ${t.content}` : `Ultron: ${t.content}`))
     .join("\n\n");
 
-  return `${system}\n\n## Conversa Atual\n${transcript}\n\nUltron:`;
+  return `${system}${summaryBlock}\n\n## Conversa Atual\n${transcript}\n\nUltron:`;
 }
 
 const KNOWN_SHELL_BINARIES = new Set([
@@ -164,6 +177,20 @@ export class WebTerminalEngine {
     const start = Date.now();
     const raw = req.command.trim();
     const session = this.getSession(req.sessionId || "default");
+    if (req.persistentSessionId && session.persistentSessionId !== req.persistentSessionId) {
+      try {
+        const sm = new SessionManager(req.projectRoot);
+        const ctx = sm.getContext(req.persistentSessionId, 6, false);
+        session.persistentSessionId = ctx.session.id;
+        session.summary = ctx.summary;
+        session.history = ctx.recent_messages.map((m) => ({
+          role: m.role === "assistant" ? "assistant" : "user",
+          content: m.content,
+        }));
+      } catch {
+        session.persistentSessionId = undefined;
+      }
+    }
     const guardrails = new GuardrailsEngine({
       autonomyMode: req.autonomyMode ?? "assisted",
     });
@@ -381,7 +408,6 @@ export class WebTerminalEngine {
       session.provider = cfg.defaultProvider ?? rec.primary.provider;
       session.model = resolveModelForProvider(session.provider, undefined, req.projectRoot);
       session.active = cfg.interactionStyle === "conversational";
-      session.history = [];
       this.emit(
         req.sessionId || "default",
         createAgentEvent({
@@ -457,13 +483,15 @@ export class WebTerminalEngine {
     styleOverride?: "direct" | "conversational"
   ): Promise<TerminalExecResponse> {
     const style = styleOverride ?? loadUltronConfig(projectRoot).interactionStyle;
+    const sm = new SessionManager(projectRoot);
     session.history.push({ role: "user", content: userText });
-    const prompt = buildWebChatPrompt(session.history, style);
+    const prompt = buildWebChatPrompt(session.history, style, session.summary);
     const providersToTry: ProviderId[] = [
       session.provider,
       ...(["claude", "gemini", "codex"] as ProviderId[]).filter((p) => p !== session.provider),
     ];
 
+    const errors: string[] = [];
     for (const prov of providersToTry) {
       const model =
         prov === session.provider
@@ -478,6 +506,39 @@ export class WebTerminalEngine {
         session.provider = prov;
         session.model = model;
         session.history.push({ role: "assistant", content: res.output });
+
+        // Auto-save persistent session to SQLite MCP
+        try {
+          if (!session.persistentSessionId) {
+            const created = sm.create(userText.slice(0, 80), prov, model);
+            session.persistentSessionId = created.id;
+          }
+          sm.appendMessage({
+            sessionId: session.persistentSessionId,
+            role: "user",
+            content: userText,
+            provider: prov,
+            model,
+          });
+          const savedReply = sm.appendMessage({
+            sessionId: session.persistentSessionId,
+            role: "assistant",
+            content: res.output,
+            provider: prov,
+            model,
+          });
+          if (savedReply.auto_compacted) {
+            const refreshed = sm.getContext(session.persistentSessionId, 6, false);
+            session.summary = refreshed.summary;
+            session.history = refreshed.recent_messages.map((m) => ({
+              role: m.role === "assistant" ? "assistant" : "user",
+              content: m.content,
+            }));
+          }
+        } catch {
+          // Non-fatal
+        }
+
         if (style === "direct") {
           session.active = false;
         }
@@ -487,16 +548,20 @@ export class WebTerminalEngine {
           chatActive: session.active,
           chatProvider: prov,
           chatModel: model,
+          persistentSessionId: session.persistentSessionId,
           durationMs: Date.now() - start,
         };
       }
+      const reason = (res.stderr || res.output || "sem saída").split(/\r?\n/)[0].slice(0, 140);
+      errors.push(`${prov.toUpperCase()}: ${reason}`);
     }
 
     return {
       ok: false,
-      output: "[Ultron Erro] Nenhum provedor respondeu ao turno.",
+      output: `[Ultron Erro] Nenhum provedor respondeu ao turno.\nDetalhes:\n- ${errors.join("\n- ")}`,
       chatActive: session.active,
       chatProvider: session.provider,
+      persistentSessionId: session.persistentSessionId,
       durationMs: Date.now() - start,
     };
   }

@@ -12,6 +12,7 @@ const state = {
   termActiveAgent: "all",
   termAgents: {},
   termEntries: [],
+  activePersistentSessionId: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -54,34 +55,36 @@ function renderOverview(data) {
   // Telemetry stats map
   const statsByProv = new Map((data.telemetry.by_provider || []).map((s) => [s.provider, s]));
 
-  // Sidebar Provider Cards
+  // Sidebar Provider Cards (optional if section exists)
   const provContainer = $("providerCards");
-  provContainer.innerHTML = "";
-  for (const p of data.providers) {
-    const stat = statsByProv.get(p.provider);
-    const modelGroup = data.models.find((m) => m.provider === p.provider);
-    const pct = stat ? Math.round(stat.avg_score) : p.installed ? 100 : 0;
-    const color =
-      p.provider === "gemini" ? "var(--endorse)" : p.provider === "claude" ? "var(--accent)" : "var(--primary)";
-    const dotClass = p.installed ? (p.provider === "gemini" ? "gold" : "cyan") : "fail";
-    const activeModel = modelGroup?.activeModel || modelGroup?.models?.[0]?.id || p.cliName;
+  if (provContainer) {
+    provContainer.innerHTML = "";
+    for (const p of data.providers) {
+      const stat = statsByProv.get(p.provider);
+      const modelGroup = data.models.find((m) => m.provider === p.provider);
+      const pct = stat ? Math.round(stat.avg_score) : p.installed ? 100 : 0;
+      const color =
+        p.provider === "gemini" ? "var(--endorse)" : p.provider === "claude" ? "var(--accent)" : "var(--primary)";
+      const dotClass = p.installed ? (p.provider === "gemini" ? "gold" : "cyan") : "fail";
+      const activeModel = modelGroup?.activeModel || modelGroup?.models?.[0]?.id || p.cliName;
 
-    const el = document.createElement("div");
-    el.className = "provider-card";
-    el.innerHTML = `
-      <div class="provider-head">
-        <span class="provider-name-wrap">
-          <span class="status-dot ${dotClass}"></span>
-          <span>${p.provider.charAt(0).toUpperCase() + p.provider.slice(1)}</span>
-        </span>
-        <span class="mono" style="color:${color}">${pct}%</span>
-      </div>
-      <div class="provider-bar">
-        <div class="provider-bar-fill" style="width:${pct}%; background:${color}"></div>
-      </div>
-      <div class="provider-meta">${p.installed ? `CLI ${p.cliName} · ${activeModel}` : "Não instalada"}</div>
-    `;
-    provContainer.appendChild(el);
+      const el = document.createElement("div");
+      el.className = "provider-card";
+      el.innerHTML = `
+        <div class="provider-head">
+          <span class="provider-name-wrap">
+            <span class="status-dot ${dotClass}"></span>
+            <span>${p.provider.charAt(0).toUpperCase() + p.provider.slice(1)}</span>
+          </span>
+          <span class="mono" style="color:${color}">${pct}%</span>
+        </div>
+        <div class="provider-bar">
+          <div class="provider-bar-fill" style="width:${pct}%; background:${color}"></div>
+        </div>
+        <div class="provider-meta">${p.installed ? `CLI ${p.cliName} · ${activeModel}` : "Não instalada"}</div>
+      `;
+      provContainer.appendChild(el);
+    }
   }
 
   // Model selector dropdown
@@ -100,6 +103,51 @@ function renderOverview(data) {
     select.appendChild(optgroup);
   }
   if (prevVal) select.value = prevVal;
+
+  // Sessions List (Persistent Multi-Day Memory)
+  const sessList = $("sessionList");
+  const savedSessions = data.sessions || [];
+  sessList.innerHTML =
+    savedSessions.length === 0
+      ? `<div class="muted" style="font-size:11.5px;padding:0 4px">Nenhuma sessão salva ainda.</div>`
+      : savedSessions
+          .slice(0, 6)
+          .map(
+            (s) => `
+          <div class="session-item ${state.activePersistentSessionId === s.id ? "active" : ""}" data-open-session="${s.id}">
+            <div class="session-item-main">
+              <div class="session-item-title">${s.title}</div>
+              <div class="session-item-meta">${s.last_provider || "ia"} · ${s.message_count} msgs · ${formatTime(s.updated_at)}</div>
+            </div>
+            <button class="session-del-btn" data-del-session="${s.id}" title="Remover sessão">×</button>
+          </div>`
+          )
+          .join("");
+
+  sessList.querySelectorAll("[data-open-session]").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      if (e.target.closest("[data-del-session]")) return;
+      const sid = el.getAttribute("data-open-session");
+      if (sid && window.__ultronLoadSession) window.__ultronLoadSession(sid);
+    });
+  });
+
+  sessList.querySelectorAll("[data-del-session]").forEach((btn) => {
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const sid = btn.getAttribute("data-del-session");
+      try {
+        await api(`/api/sessions/${encodeURIComponent(sid)}`, "DELETE");
+        if (state.activePersistentSessionId === sid) {
+          state.activePersistentSessionId = null;
+        }
+        showToast(`Sessão removida: ${sid}`);
+        refresh();
+      } catch (err) {
+        showToast(`Erro ao remover sessão: ${err.message}`);
+      }
+    });
+  });
 
   // Checkpoints
   const cpList = $("checkpointList");
@@ -439,7 +487,9 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   $("backToWorkspaceBtn").addEventListener("click", () => switchView("terminal"));
-  $("openProvidersSetupBtn").addEventListener("click", () => switchView("providers"));
+  if ($("openProvidersSetupBtn")) {
+    $("openProvidersSetupBtn").addEventListener("click", () => switchView("providers"));
+  }
   $("openTerminalQuickBtn").addEventListener("click", () => switchView("terminal"));
 
   // Web Terminal Engine (Live SSE + Subagent Switcher)
@@ -604,9 +654,13 @@ document.addEventListener("DOMContentLoaded", () => {
       const res = await api("/api/terminal/exec", "POST", {
         command: trimmed,
         sessionId: state.termSessionId,
+        persistentSessionId: state.activePersistentSessionId,
         autonomyMode: state.autonomyMode,
       });
       state.termEntries.splice(pendingIdx, 1);
+      if (res.persistentSessionId) {
+        state.activePersistentSessionId = res.persistentSessionId;
+      }
       const kind = res.blockedByGuardrail
         ? "guardrail"
         : !res.ok
@@ -646,6 +700,58 @@ document.addEventListener("DOMContentLoaded", () => {
         state.termHistoryIdx = state.termHistory.length;
         e.target.value = "";
       }
+    }
+  });
+
+  window.__ultronLoadSession = async (sid) => {
+    try {
+      const ctx = await api(`/api/sessions/${encodeURIComponent(sid)}`);
+      state.activePersistentSessionId = ctx.session.id;
+      state.termEntries = [];
+      state.termActiveAgent = "all";
+      switchView("terminal");
+      appendTermBlock(
+        null,
+        `◆ Sessão retomada: ${ctx.session.title} (${ctx.session.id} · ${ctx.total_messages} msgs)`,
+        "normal"
+      );
+      if (ctx.summary) {
+        appendTermBlock(null, `[Resumo Compactado]\n${ctx.summary}`, "guardrail");
+      }
+      for (const m of ctx.recent_messages || []) {
+        if (m.role === "user") {
+          appendTermBlock(m.content, null, "normal");
+        } else {
+          appendTermBlock(null, m.content, "chat");
+        }
+      }
+      refresh();
+      showToast(`Sessão "${ctx.session.title}" carregada!`);
+    } catch (err) {
+      showToast(`Erro ao carregar sessão: ${err.message}`);
+    }
+  };
+
+  $("newSessionBtn").addEventListener("click", () => {
+    state.activePersistentSessionId = null;
+    state.termEntries = [];
+    state.termAgents = {};
+    state.termActiveAgent = "all";
+    switchView("terminal");
+    appendTermBlock(null, "◆ Nova sessão iniciada (auto-save ativo).", "normal");
+    refresh();
+  });
+
+  $("compactSessionBtn").addEventListener("click", async () => {
+    if (!state.activePersistentSessionId) {
+      return showToast("Nenhuma sessão persistida ativa para compactar.");
+    }
+    try {
+      const res = await api(`/api/sessions/${encodeURIComponent(state.activePersistentSessionId)}/compact`, "POST");
+      showToast(`Sessão compactada (${res.compacted_messages} turnos antigos condensados).`);
+      refresh();
+    } catch (err) {
+      showToast(`Erro ao compactar: ${err.message}`);
     }
   });
 

@@ -23,6 +23,7 @@ import {
   ProviderRunner,
   resolveModelForProvider,
   saveUltronConfig,
+  SessionManager,
   TaskRouter,
 } from "@ultron/harness";
 
@@ -138,11 +139,15 @@ function expandAtFileMentions(
   };
 }
 
-export async function runUltronTui(projectRoot: string): Promise<void> {
+export async function runUltronTui(
+  projectRoot: string,
+  options: { resumeSessionId?: string } = {}
+): Promise<void> {
   const router = new TaskRouter();
   const runner = new ProviderRunner();
   const evaluator = new EvaluatorClient();
   const memory = new McpMemoryClient(projectRoot);
+  const sessions = new SessionManager(projectRoot, memory);
 
   const initialCfg = loadUltronConfig(projectRoot);
   let autonomyMode: AutonomyMode = initialCfg.autonomyMode;
@@ -155,6 +160,44 @@ export async function runUltronTui(projectRoot: string): Promise<void> {
   const subagentOrder: string[] = [];
   let chatHistory: ChatTurn[] = [];
   const forks: SessionFork[] = [];
+
+  // Persistent session state (auto-saved on every turn)
+  let currentSessionId: string | null = null;
+  let currentSessionTitle = "Nova Sessão";
+  let currentSessionSummary = "";
+
+  function loadSessionIntoTui(sessionId: string): boolean {
+    try {
+      const ctx = sessions.getContext(sessionId, 6, false);
+      currentSessionId = ctx.session.id;
+      currentSessionTitle = ctx.session.title;
+      currentSessionSummary = ctx.summary;
+      if (ctx.session.last_provider && ["claude", "codex", "gemini"].includes(ctx.session.last_provider)) {
+        activeProvider = ctx.session.last_provider as ProviderId;
+      }
+      if (ctx.session.last_model) {
+        activeModel = ctx.session.last_model;
+      }
+      chatHistory = ctx.recent_messages.map((m) => ({
+        role: m.role === "assistant" ? "assistant" : "user",
+        content: m.content,
+        provider: (m.provider as ProviderId | undefined) ?? undefined,
+        timestamp: m.created_at,
+      }));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  if (options.resumeSessionId) {
+    if (options.resumeSessionId === "latest") {
+      const list = sessions.list(1);
+      if (list[0]) loadSessionIntoTui(list[0].id);
+    } else {
+      loadSessionIntoTui(options.resumeSessionId);
+    }
+  }
 
   const getGuardrails = () => new GuardrailsEngine({ autonomyMode });
 
@@ -191,10 +234,11 @@ export async function runUltronTui(projectRoot: string): Promise<void> {
 
   function renderStatusLine(): void {
     const modeTag = planMode ? `${C.gold}plan${C.reset}` : `${C.cyan}${autonomyMode}${C.reset}`;
+    const sessTag = currentSessionId ? `${C.green}${currentSessionId}${C.dim}` : "nova";
     const agentsTag = `${subagentOrder.length} subagent(s)`;
     const turnsTag = `${chatHistory.length} turno(s)`;
     console.log(
-      `${C.dim}── [mode: ${modeTag}${C.dim}] [style: ${C.gold}${interactionStyle}${C.dim}] [provider: ${C.sky}${activeProvider}${C.dim}] [model: ${activeModel ?? "auto"}] [${agentsTag}] [${turnsTag}] ──${C.reset}`
+      `${C.dim}── [sess: ${sessTag}] [mode: ${modeTag}${C.dim}] [style: ${C.gold}${interactionStyle}${C.dim}] [provider: ${C.sky}${activeProvider}${C.dim}] [${agentsTag}] [${turnsTag}] ──${C.reset}`
     );
   }
 
@@ -210,6 +254,11 @@ export async function runUltronTui(projectRoot: string): Promise<void> {
       `  /ask <pergunta>    Consulta rápida one-shot sem entrar em modo execução`,
       `  /btw <pergunta>    Consulta lateral (sidechain) sem poluir o histórico principal`,
       `${C.cyan}Sessão & Contexto:${C.reset}`,
+      `  /resume [id]       Lista sessões anteriores ou retoma uma sessão salva`,
+      `  /new [título]      Inicia uma nova sessão limpa (anterior fica salva)`,
+      `  /rename <título>   Renomeia a sessão atual`,
+      `  /compact           Compacta turnos antigos no resumo p/ evitar context rot`,
+      `  /rm-session <id>   Remove permanentemente uma sessão salva`,
       `  /handoff [prov]    Gera Context Pack sanitizado (DLP+RAG) e copia p/ clipboard`,
       `  /fork              Cria snapshot da sessão atual para explorar alternativas`,
       `  /revert            Volta a conversa para um turno anterior`,
@@ -316,7 +365,10 @@ export async function runUltronTui(projectRoot: string): Promise<void> {
     const transcript = tempHistory
       .map((t) => (t.role === "user" ? `Usuário: ${t.content}` : `Ultron: ${t.content}`))
       .join("\n\n");
-    const fullPrompt = `${systemDirective}\n\n${transcript}\n\nUltron:`;
+    const summarySection = currentSessionSummary
+      ? `## Resumo Compactado de Turnos Anteriores\n${currentSessionSummary}\n\n`
+      : "";
+    const fullPrompt = `${systemDirective}\n\n${summarySection}${transcript}\n\nUltron:`;
 
     const providersToTry: ProviderId[] = [
       activeProvider,
@@ -347,6 +399,41 @@ export async function runUltronTui(projectRoot: string): Promise<void> {
             provider: prov,
             timestamp: new Date().toISOString(),
           });
+          // Auto-save persistent session to SQLite MCP
+          try {
+            if (!currentSessionId) {
+              const created = sessions.create(userInput.slice(0, 80), prov, model);
+              currentSessionId = created.id;
+              currentSessionTitle = created.title;
+            }
+            sessions.appendMessage({
+              sessionId: currentSessionId,
+              role: "user",
+              content: userInput,
+              provider: prov,
+              model,
+            });
+            const savedReply = sessions.appendMessage({
+              sessionId: currentSessionId,
+              role: "assistant",
+              content: res.output,
+              provider: prov,
+              model,
+            });
+            if (savedReply.auto_compacted) {
+              const refreshed = sessions.getContext(currentSessionId, 6, false);
+              currentSessionSummary = refreshed.summary;
+              chatHistory = refreshed.recent_messages.map((m) => ({
+                role: m.role === "assistant" ? "assistant" : "user",
+                content: m.content,
+                provider: (m.provider as ProviderId | undefined) ?? undefined,
+                timestamp: m.created_at,
+              }));
+              console.log(`${C.gold}  ⚡ Auto-compactação executada para manter a janela de contexto fresca.${C.reset}`);
+            }
+          } catch {
+            // Non-fatal if DB write fails
+          }
         }
         const elapsed = ((Date.now() - start) / 1000).toFixed(1);
         console.log("");
@@ -370,6 +457,13 @@ export async function runUltronTui(projectRoot: string): Promise<void> {
   }
 
   renderHeader();
+  if (currentSessionId) {
+    drawCard(`SESSÃO RETOMADA · ${currentSessionId}`, [
+      `${C.white}Título:${C.reset} ${currentSessionTitle}`,
+      currentSessionSummary ? `${C.gray}Resumo compactado ativo (${currentSessionSummary.length} chars)${C.reset}` : `${C.gray}${chatHistory.length} mensagens recentes carregadas.${C.reset}`,
+    ], C.green);
+    console.log("");
+  }
 
   try {
     while (true) {
@@ -398,6 +492,13 @@ export async function runUltronTui(projectRoot: string): Promise<void> {
       if (trimmed === "/clear") {
         console.clear();
         renderHeader();
+  if (currentSessionId) {
+    drawCard(`SESSÃO RETOMADA · ${currentSessionId}`, [
+      `${C.white}Título:${C.reset} ${currentSessionTitle}`,
+      currentSessionSummary ? `${C.gray}Resumo compactado ativo (${currentSessionSummary.length} chars)${C.reset}` : `${C.gray}${chatHistory.length} mensagens recentes carregadas.${C.reset}`,
+    ], C.green);
+    console.log("");
+  }
         continue;
       }
 
@@ -481,6 +582,95 @@ export async function runUltronTui(projectRoot: string): Promise<void> {
 
       if (trimmed.startsWith("/btw ")) {
         await executeModelTurn(trimmed.slice(5).trim(), { sidechain: true });
+        continue;
+      }
+
+      if (trimmed === "/resume" || trimmed.startsWith("/resume ")) {
+        const arg = trimmed.slice(7).trim();
+        const list = sessions.list(12);
+        if (!arg) {
+          if (list.length === 0) {
+            console.log(`${C.gray}Nenhuma sessão salva ainda.${C.reset}\n`);
+            continue;
+          }
+          const lines = list.map(
+            (s, i) =>
+              `[${i + 1}] ${C.cyan}${s.id}${C.reset} · ${s.title.slice(0, 48)} ${C.gray}(${s.message_count} msgs · ${s.last_provider ?? "?"})${C.reset}`
+          );
+          lines.push(`${C.gray}Use: /resume <id ou número>${C.reset}`);
+          drawCard("SESSÕES ANTERIORES", lines, C.cyan);
+          console.log("");
+          continue;
+        }
+        const byIdx = Number(arg) - 1;
+        const targetId = !Number.isNaN(byIdx) && list[byIdx] ? list[byIdx].id : arg;
+        if (loadSessionIntoTui(targetId)) {
+          drawCard(`SESSÃO RETOMADA · ${currentSessionId}`, [
+            `${C.white}Título:${C.reset} ${currentSessionTitle}`,
+            `${C.gray}Turnos recentes carregados: ${chatHistory.length}${currentSessionSummary ? " · resumo compactado ativo" : ""}${C.reset}`,
+          ], C.green);
+          console.log("");
+        } else {
+          console.log(`${C.red}Sessão não encontrada: ${arg}${C.reset}\n`);
+        }
+        continue;
+      }
+
+      if (trimmed === "/new" || trimmed.startsWith("/new ")) {
+        const title = trimmed.slice(4).trim() || "Nova Sessão";
+        const created = sessions.create(title, activeProvider, activeModel);
+        currentSessionId = created.id;
+        currentSessionTitle = created.title;
+        currentSessionSummary = "";
+        chatHistory = [];
+        console.log(`${C.green}✓ Nova sessão iniciada: ${created.id} (${created.title})${C.reset}\n`);
+        continue;
+      }
+
+      if (trimmed.startsWith("/rename ")) {
+        const title = trimmed.slice(8).trim();
+        if (!currentSessionId || !title) {
+          console.log(`${C.gold}Inicie ou retome uma sessão primeiro. Uso: /rename <novo título>${C.reset}\n`);
+          continue;
+        }
+        const updated = sessions.rename(currentSessionId, title);
+        currentSessionTitle = updated.title;
+        console.log(`${C.green}✓ Sessão renomeada para: ${updated.title}${C.reset}\n`);
+        continue;
+      }
+
+      if (trimmed === "/compact") {
+        if (!currentSessionId) {
+          console.log(`${C.gold}Nenhuma sessão ativa para compactar.${C.reset}\n`);
+          continue;
+        }
+        const res = sessions.compact(currentSessionId, 6);
+        currentSessionSummary = res.summary;
+        const ctx = sessions.getContext(currentSessionId, 6, false);
+        chatHistory = ctx.recent_messages.map((m) => ({
+          role: m.role === "assistant" ? "assistant" : "user",
+          content: m.content,
+          provider: (m.provider as ProviderId | undefined) ?? undefined,
+          timestamp: m.created_at,
+        }));
+        console.log(`${C.green}✓ Sessão compactada (${res.compacted_messages} turnos antigos condensados no resumo; últimos ${chatHistory.length} mantidos íntegros).${C.reset}\n`);
+        continue;
+      }
+
+      if (trimmed.startsWith("/rm-session ")) {
+        const targetId = trimmed.slice(12).trim();
+        const del = sessions.delete(targetId);
+        if (del.deleted) {
+          if (currentSessionId === targetId) {
+            currentSessionId = null;
+            currentSessionTitle = "Nova Sessão";
+            currentSessionSummary = "";
+            chatHistory = [];
+          }
+          console.log(`${C.green}✓ Sessão removida: ${targetId}${C.reset}\n`);
+        } else {
+          console.log(`${C.gold}Sessão não encontrada: ${targetId}${C.reset}\n`);
+        }
         continue;
       }
 

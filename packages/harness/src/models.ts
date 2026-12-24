@@ -188,7 +188,22 @@ export function resolveModelForProvider(
   if (cfgModel && cfgModel.trim()) {
     return cfgModel.trim();
   }
-  return readLocalCliDefaultModel(provider);
+  const localDefault = readLocalCliDefaultModel(provider);
+  if (provider === "codex") {
+    const liveModels = readCodexLiveCachedModels();
+    if (liveModels.length > 0) {
+      if (localDefault && liveModels.some((m) => m.id === localDefault)) {
+        return localDefault;
+      }
+      // Prefer balanced fast coding model if config.toml points to an unsupported legacy slug
+      const preferred =
+        liveModels.find((m) => m.id.includes("sol")) ??
+        liveModels.find((m) => m.tier === "flagship") ??
+        liveModels[0];
+      return preferred?.id;
+    }
+  }
+  return localDefault;
 }
 
 export interface ListModelsOptions {

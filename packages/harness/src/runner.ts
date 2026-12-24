@@ -104,9 +104,11 @@ export class ProviderRunner {
     const durationMs = Date.now() - start;
     const stdout = (proc.stdout ?? "").trim();
     const stderr = (proc.stderr ?? "").trim();
-    const combined = `${stdout}\n${stderr}`;
-    const quotaExceeded = isQuotaError(combined);
-    const ok = proc.status === 0 && !quotaExceeded;
+    const failedExit = proc.status !== 0;
+    const quotaExceeded =
+      (failedExit && isQuotaError(`${stdout}\n${stderr}`)) ||
+      (!stdout && isQuotaError(stderr));
+    const ok = !failedExit && !quotaExceeded && stdout.length > 0;
 
     return {
       provider,
@@ -208,11 +210,14 @@ export class ProviderRunner {
           clearTimeout(timer);
           const outTrim = stdout.trim();
           const errTrim = stderr.trim();
-          const quotaExceeded = isQuotaError(`${outTrim}\n${errTrim}`);
+          const failedExit = code !== 0;
+          const quotaExceeded =
+            (failedExit && isQuotaError(`${outTrim}\n${errTrim}`)) ||
+            (!outTrim && isQuotaError(errTrim));
           resolve({
             provider,
             cliName: status.cliName,
-            ok: code === 0 && !quotaExceeded,
+            ok: !failedExit && !quotaExceeded && outTrim.length > 0,
             quotaExceeded,
             output: outTrim,
             stderr: errTrim,

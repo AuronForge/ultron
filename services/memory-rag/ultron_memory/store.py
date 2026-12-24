@@ -70,6 +70,41 @@ class MemoryStore:
                 title,
                 content
             );
+
+            CREATE TABLE IF NOT EXISTS sessions (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'active',
+                last_provider TEXT,
+                last_model TEXT,
+                summary TEXT NOT NULL DEFAULT '',
+                compacted_until_turn INTEGER NOT NULL DEFAULT 0,
+                message_count INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS session_messages (
+                id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                turn_index INTEGER NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                provider TEXT,
+                model TEXT,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(session_id) REFERENCES sessions(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_session_messages_sid
+                ON session_messages(session_id, turn_index);
+
+            CREATE VIRTUAL TABLE IF NOT EXISTS session_fts USING fts5(
+                session_id,
+                message_id,
+                role,
+                content
+            );
             """
         )
         self.conn.commit()
@@ -299,3 +334,212 @@ class MemoryStore:
             "dlp_redactions_count": dlp.redactions_count,
             "markdown": dlp.sanitized,
         }
+
+    # --- Persistent Multi-Day Chat Sessions ---
+
+    def create_session(
+        self,
+        title: str = "Nova Sessão",
+        provider: str | None = None,
+        model: str | None = None,
+    ) -> dict[str, Any]:
+        sid = f"sess_{datetime.now(timezone.utc).strftime('%Y%m%d')}_{uuid.uuid4().hex[:6]}"
+        now = _utc_now()
+        clean_title = redact_secrets(title.strip() or "Nova Sessão").sanitized[:120]
+        self.conn.execute(
+            """
+            INSERT INTO sessions (id, title, status, last_provider, last_model, summary, compacted_until_turn, message_count, created_at, updated_at)
+            VALUES (?, ?, 'active', ?, ?, '', 0, 0, ?, ?)
+            """,
+            (sid, clean_title, provider, model, now, now),
+        )
+        self.conn.commit()
+        return self.get_session_meta(sid)
+
+    def get_session_meta(self, session_id: str) -> dict[str, Any]:
+        row = self.conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
+        if not row:
+            raise ValueError(f"Sessão não encontrada: {session_id}")
+        return dict(row)
+
+    def list_sessions(self, limit: int = 20) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            "SELECT * FROM sessions ORDER BY updated_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def rename_session(self, session_id: str, title: str) -> dict[str, Any]:
+        clean_title = redact_secrets(title.strip() or "Sessão").sanitized[:120]
+        self.conn.execute(
+            "UPDATE sessions SET title = ?, updated_at = ? WHERE id = ?",
+            (clean_title, _utc_now(), session_id),
+        )
+        self.conn.commit()
+        return self.get_session_meta(session_id)
+
+    def delete_session(self, session_id: str) -> dict[str, Any]:
+        self.conn.execute("DELETE FROM session_fts WHERE session_id = ?", (session_id,))
+        self.conn.execute("DELETE FROM session_messages WHERE session_id = ?", (session_id,))
+        cur = self.conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+        self.conn.commit()
+        return {"deleted": cur.rowcount > 0, "session_id": session_id}
+
+    def append_session_message(
+        self,
+        session_id: str,
+        role: str,
+        content: str,
+        provider: str | None = None,
+        model: str | None = None,
+        auto_compact_threshold: int = 12,
+        keep_recent: int = 6,
+    ) -> dict[str, Any]:
+        sess = self.get_session_meta(session_id)
+        next_turn = int(sess["message_count"]) + 1
+        msg_id = f"msg_{uuid.uuid4().hex[:8]}"
+        now = _utc_now()
+        clean_content = redact_secrets(content).sanitized
+
+        self.conn.execute(
+            """
+            INSERT INTO session_messages (id, session_id, turn_index, role, content, provider, model, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (msg_id, session_id, next_turn, role, clean_content, provider, model, now),
+        )
+        self.conn.execute(
+            "INSERT INTO session_fts (session_id, message_id, role, content) VALUES (?, ?, ?, ?)",
+            (session_id, msg_id, role, clean_content),
+        )
+
+        # Auto-title from first user message if still default
+        new_title = sess["title"]
+        if next_turn == 1 and role == "user" and sess["title"] in ("Nova Sessão", "Sessão"):
+            new_title = clean_content.splitlines()[0][:80]
+
+        self.conn.execute(
+            """
+            UPDATE sessions
+            SET title = ?,
+                last_provider = COALESCE(?, last_provider),
+                last_model = COALESCE(?, last_model),
+                message_count = ?,
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (new_title, provider, model, next_turn, now, session_id),
+        )
+        self.conn.commit()
+
+        # Hybrid auto-compaction when crossing threshold (every 4 messages thereafter)
+        compacted = False
+        if next_turn >= auto_compact_threshold and (next_turn - auto_compact_threshold) % 4 == 0:
+            self.compact_session(session_id, keep_recent=keep_recent)
+            compacted = True
+
+        return {
+            "id": msg_id,
+            "session_id": session_id,
+            "turn_index": next_turn,
+            "role": role,
+            "content": clean_content,
+            "provider": provider,
+            "model": model,
+            "created_at": now,
+            "auto_compacted": compacted,
+        }
+
+    def compact_session(
+        self,
+        session_id: str,
+        keep_recent: int = 6,
+        custom_summary: str | None = None,
+    ) -> dict[str, Any]:
+        sess = self.get_session_meta(session_id)
+        rows = self.conn.execute(
+            "SELECT * FROM session_messages WHERE session_id = ? ORDER BY turn_index ASC",
+            (session_id,),
+        ).fetchall()
+
+        if len(rows) <= keep_recent and not custom_summary:
+            return {
+                "session_id": session_id,
+                "compacted_messages": 0,
+                "summary": sess["summary"],
+            }
+
+        older = rows[:-keep_recent] if keep_recent > 0 else rows
+        compacted_until = int(older[-1]["turn_index"]) if older else int(sess["compacted_until_turn"])
+
+        if custom_summary:
+            new_summary = redact_secrets(custom_summary).sanitized
+        else:
+            bullets: list[str] = []
+            for r in older:
+                prefix = "Pedido" if r["role"] == "user" else f"Resposta ({r['provider'] or 'IA'})"
+                snippet = " ".join(r["content"].split())[:180]
+                bullets.append(f"- [{prefix} #{r['turn_index']}] {snippet}")
+            new_summary = "\n".join(bullets[-14:])[:2400]
+
+        self.conn.execute(
+            "UPDATE sessions SET summary = ?, compacted_until_turn = ?, updated_at = ? WHERE id = ?",
+            (new_summary, compacted_until, _utc_now(), session_id),
+        )
+        self.conn.commit()
+        return {
+            "session_id": session_id,
+            "compacted_messages": len(older),
+            "compacted_until_turn": compacted_until,
+            "summary": new_summary,
+        }
+
+    def get_session_context(self, session_id: str, recent_window: int = 6, include_all: bool = False) -> dict[str, Any]:
+        sess = self.get_session_meta(session_id)
+        if include_all:
+            msgs = [
+                dict(r)
+                for r in self.conn.execute(
+                    "SELECT * FROM session_messages WHERE session_id = ? ORDER BY turn_index ASC",
+                    (session_id,),
+                ).fetchall()
+            ]
+        else:
+            msgs = [
+                dict(r)
+                for r in self.conn.execute(
+                    """
+                    SELECT * FROM (
+                        SELECT * FROM session_messages
+                        WHERE session_id = ?
+                        ORDER BY turn_index DESC
+                        LIMIT ?
+                    ) ORDER BY turn_index ASC
+                    """,
+                    (session_id, recent_window),
+                ).fetchall()
+            ]
+
+        return {
+            "session": sess,
+            "summary": sess["summary"],
+            "recent_messages": msgs,
+            "total_messages": int(sess["message_count"]),
+        }
+
+    def search_sessions(self, query: str, limit: int = 8) -> list[dict[str, Any]]:
+        safe_query = " ".join(w for w in query.replace('"', "").split() if w)
+        if not safe_query:
+            return []
+        rows = self.conn.execute(
+            """
+            SELECT sf.session_id, s.title, sf.message_id, sf.role, sf.content
+            FROM session_fts sf
+            JOIN sessions s ON s.id = sf.session_id
+            WHERE session_fts MATCH ?
+            ORDER BY rank
+            LIMIT ?
+            """,
+            (safe_query, limit),
+        ).fetchall()
+        return [dict(r) for r in rows]

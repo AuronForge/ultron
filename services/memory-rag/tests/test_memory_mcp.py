@@ -72,6 +72,30 @@ class TestMemoryStoreAndMcp(unittest.TestCase):
         self.assertEqual(len(hits), 1)
         self.assertEqual(hits[0]["file_path"], "router.ts")
 
+    def test_persistent_sessions_auto_compaction_and_search(self) -> None:
+        sess = self.store.create_session(title="Nova Sessão", provider="claude")
+        sid = sess["id"]
+
+        for i in range(12):
+            role = "user" if i % 2 == 0 else "assistant"
+            self.store.append_session_message(
+                session_id=sid,
+                role=role,
+                content=f"Mensagem turno {i + 1} sobre autenticacao JWT e refresh tokens",
+                provider="claude" if role == "assistant" else None,
+            )
+
+        ctx = self.store.get_session_context(sid, recent_window=6)
+        self.assertEqual(ctx["total_messages"], 12)
+        self.assertEqual(len(ctx["recent_messages"]), 6)
+        self.assertTrue(len(ctx["summary"]) > 0)
+
+        hits = self.store.search_sessions("JWT")
+        self.assertGreaterEqual(len(hits), 1)
+
+        deleted = self.store.delete_session(sid)
+        self.assertTrue(deleted["deleted"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -585,6 +585,64 @@ html, body {
   padding: 0 4px;
 }
 
+.session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.session-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 9px;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+
+.session-item:hover {
+  border-color: var(--border-bright);
+}
+
+.session-item.active {
+  border-color: var(--primary);
+  background: rgba(11, 58, 80, 0.45);
+}
+
+.session-item-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.session-item-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--paper);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-item-meta {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.session-del-btn {
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+  padding: 0 4px;
+}
+.session-del-btn:hover { color: var(--fail); }
+
 .checkpoint-item {
   border-left: 2px solid var(--border-bright);
   padding-left: 10px;
