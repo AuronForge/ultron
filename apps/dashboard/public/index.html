@@ -52,7 +52,7 @@
     <div class="main-grid">
       <!-- LEFT SIDEBAR -->
       <aside class="sidebar">
-        <div class="sidebar-section">
+        <div class="sidebar-section flex-grow">
           <div class="section-label-row">
             <span class="section-label" style="margin:0;padding:0">SESSÕES RECENTES</span>
             <button class="link-btn" id="newSessionBtn">+ Nova</button>
@@ -67,38 +67,6 @@
               <div class="skeleton-row short"></div>
             </div>
           </div>
-        </div>
-
-        <div class="sidebar-section">
-          <div class="section-label">AMBIENTE</div>
-          <nav class="nav-list" id="navList">
-            <button class="nav-item active" data-view="terminal">
-              <span class="nav-glyph">&gt;_</span> Terminal
-            </button>
-            <button class="nav-item" data-view="workspace">
-              <span class="nav-glyph">◆</span> Workspace
-            </button>
-            <button class="nav-item" data-view="dag">
-              <span class="nav-glyph">◎</span> Orquestração (DAG)
-            </button>
-            <button class="nav-item" data-view="memory">
-              <span class="nav-glyph">❖</span> Memória &amp; RAG (MCP)
-            </button>
-            <button class="nav-item" data-view="quality">
-              <span class="nav-glyph">✓</span> Quality Gate &amp; Scores
-            </button>
-            <button class="nav-item" data-view="meta">
-              <span class="nav-glyph">⚡</span> Meta-Harness
-            </button>
-            <button class="nav-item" data-view="providers">
-              <span class="nav-glyph">⚙</span> Provedores &amp; Auth
-            </button>
-          </nav>
-        </div>
-
-        <div class="sidebar-section flex-grow">
-          <div class="section-label">CHECKPOINTS</div>
-          <div id="checkpointList" class="checkpoint-list"></div>
         </div>
 
         <footer class="sidebar-footer">

@@ -162,7 +162,7 @@ function renderOverview(data) {
     savedSessions.length === 0
       ? `<div class="muted" style="font-size:11.5px;padding:0 4px">Nenhuma sessão salva ainda.</div>`
       : savedSessions
-          .slice(0, 6)
+          .slice(0, 25)
           .map(
             (s) => `
           <div class="session-item ${state.activePersistentSessionId === s.id ? "active" : ""}" data-open-session="${s.id}">
@@ -232,22 +232,24 @@ function renderOverview(data) {
     });
   });
 
-  // Checkpoints
+  // Checkpoints (optional if present in sidebar)
   const cpList = $("checkpointList");
-  const checkpoints = data.memory.checkpoints || [];
-  cpList.innerHTML =
-    checkpoints.length === 0
-      ? `<div class="muted" style="font-size:12px">Nenhum checkpoint salvo.</div>`
-      : checkpoints
-          .slice(0, 4)
-          .map(
-            (cp) => `
+  if (cpList) {
+    const checkpoints = data.memory.checkpoints || [];
+    cpList.innerHTML =
+      checkpoints.length === 0
+        ? `<div class="muted" style="font-size:12px">Nenhum checkpoint salvo.</div>`
+        : checkpoints
+            .slice(0, 4)
+            .map(
+              (cp) => `
           <div class="checkpoint-item">
             <div class="checkpoint-title">${cp.summary.slice(0, 42)}${cp.summary.length > 42 ? "…" : ""}</div>
             <div class="checkpoint-sub">${cp.provider} · ${formatTime(cp.created_at)}</div>
           </div>`
-          )
-          .join("");
+            )
+            .join("");
+  }
 
   // DAG Workers
   const dagWorkers = $("dagWorkers");
@@ -568,11 +570,14 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  $("navList").addEventListener("click", (e) => {
-    const btn = e.target.closest("button[data-view]");
-    if (!btn) return;
-    switchView(btn.dataset.view);
-  });
+  const navListEl = $("navList");
+  if (navListEl) {
+    navListEl.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-view]");
+      if (!btn) return;
+      switchView(btn.dataset.view);
+    });
+  }
 
   $("backToWorkspaceBtn").addEventListener("click", () => switchView("terminal"));
   if ($("openProvidersSetupBtn")) {
