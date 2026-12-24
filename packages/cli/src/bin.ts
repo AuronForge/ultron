@@ -18,10 +18,12 @@ import {
   GuardrailsEngine,
   LeadOrchestrator,
   listAvailableModels,
+  loadUltronConfig,
   McpMemoryClient,
   OrchestratorPlan,
   ProviderRunner,
   resolveModelForProvider,
+  saveUltronConfig,
   TaskRouter,
 } from "@ultron/harness";
 
@@ -60,8 +62,11 @@ function printHelp(): void {
 Ultron CLI v0.1.0 — Multi-Provider AI Harness & MCP Memory
 
 Comandos:
-  ultron "<sua instrução>" [--provider claude|codex|gemini] [--model <id>] [--context]
-      Modo conversacional direto! O Ultron pode fazer perguntas de clarificação antes de entregar a resposta final.
+  ultron "<sua instrução>" [--direct | --chat] [--provider claude|codex|gemini] [--model <id>] [--context]
+      Executa no estilo configurado (direct = resposta imediata; conversational = perguntas de clarificação).
+
+  ultron config show | set <interaction|autonomy|provider> <valor> [--global|--project]
+      Exibe ou persiste preferências do Ultron (ex: ultron config set interaction direct).
 
   ultron chat ["<instrução inicial>"] [--provider claude|codex|gemini] [--model <id>]
       Inicia uma sessão interativa multi-provedor com troca via /trocar sem perder contexto.
@@ -143,6 +148,7 @@ const KNOWN_COMMANDS = new Set([
   "run",
   "status",
   "mcp-config",
+  "config",
   "ui",
   "tui",
   "chat",
@@ -169,12 +175,18 @@ function main(): void {
   if (!KNOWN_COMMANDS.has(command) && !command.startsWith("-")) {
     const { positional, flags } = parseFlags(rawArgs);
     const projectRoot = typeof flags.project === "string" ? path.resolve(flags.project) : process.cwd();
+    const interactionStyle = flags.direct
+      ? "direct"
+      : flags.chat
+        ? "conversational"
+        : undefined;
     void runInteractiveChat({
       initialPrompt: positional.join(" ").trim(),
       projectRoot,
       provider: typeof flags.provider === "string" ? (flags.provider as ProviderId) : undefined,
       model: typeof flags.model === "string" ? flags.model : undefined,
       includeProjectContext: Boolean(flags.context),
+      interactionStyle,
     });
     return;
   }
@@ -606,6 +618,38 @@ function main(): void {
 
     case "mcp-config": {
       console.log(JSON.stringify(memory.getMcpServerConfig(), null, 2));
+      break;
+    }
+
+    case "config": {
+      const sub = positional[0] ?? "show";
+      if (sub === "show") {
+        console.log(JSON.stringify(loadUltronConfig(projectRoot), null, 2));
+        break;
+      }
+      if (sub === "set") {
+        const key = positional[1];
+        const value = positional[2];
+        const scope = flags.project ? "project" : "global";
+        if (key === "interaction" && (value === "direct" || value === "conversational")) {
+          const saved = saveUltronConfig({ interactionStyle: value }, { scope, projectRoot });
+          console.log(`Configuração salva em ${saved.path}: interactionStyle = ${value}`);
+        } else if (key === "autonomy" && (value === "safe" || value === "assisted" || value === "autonomous")) {
+          const saved = saveUltronConfig({ autonomyMode: value }, { scope, projectRoot });
+          console.log(`Configuração salva em ${saved.path}: autonomyMode = ${value}`);
+        } else if (key === "provider" && (value === "claude" || value === "codex" || value === "gemini")) {
+          const saved = saveUltronConfig({ defaultProvider: value }, { scope, projectRoot });
+          console.log(`Configuração salva em ${saved.path}: defaultProvider = ${value}`);
+        } else {
+          console.error(
+            "Uso:\n  ultron config set interaction direct|conversational [--project]\n  ultron config set autonomy safe|assisted|autonomous [--project]\n  ultron config set provider claude|codex|gemini [--project]"
+          );
+          process.exitCode = 1;
+        }
+        break;
+      }
+      console.error("Uso: ultron config show | set <interaction|autonomy|provider> <valor>");
+      process.exitCode = 1;
       break;
     }
 

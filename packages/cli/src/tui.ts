@@ -6,6 +6,7 @@ import readline from "node:readline/promises";
 import {
   AutonomyMode,
   DEFAULT_GUARDRAIL_CONFIG,
+  InteractionStyle,
   isSensitiveFilePath,
   ProviderId,
   redactSecrets,
@@ -17,9 +18,11 @@ import {
   GuardrailsEngine,
   LeadOrchestrator,
   listAvailableModels,
+  loadUltronConfig,
   McpMemoryClient,
   ProviderRunner,
   resolveModelForProvider,
+  saveUltronConfig,
   TaskRouter,
 } from "@ultron/harness";
 
@@ -141,9 +144,11 @@ export async function runUltronTui(projectRoot: string): Promise<void> {
   const evaluator = new EvaluatorClient();
   const memory = new McpMemoryClient(projectRoot);
 
-  let autonomyMode: AutonomyMode = "assisted";
+  const initialCfg = loadUltronConfig(projectRoot);
+  let autonomyMode: AutonomyMode = initialCfg.autonomyMode;
+  let interactionStyle: InteractionStyle = initialCfg.interactionStyle;
   let planMode = false;
-  let activeProvider: ProviderId = "claude";
+  let activeProvider: ProviderId = initialCfg.defaultProvider ?? "claude";
   let activeModel = resolveModelForProvider(activeProvider, undefined, projectRoot);
   const workspaceDirs: string[] = [path.resolve(projectRoot)];
   const subagents = new Map<string, SubagentRecord>();
@@ -189,7 +194,7 @@ export async function runUltronTui(projectRoot: string): Promise<void> {
     const agentsTag = `${subagentOrder.length} subagent(s)`;
     const turnsTag = `${chatHistory.length} turno(s)`;
     console.log(
-      `${C.dim}── [mode: ${modeTag}${C.dim}] [provider: ${C.sky}${activeProvider}${C.dim}] [model: ${activeModel ?? "auto"}] [${agentsTag}] [${turnsTag}] ──${C.reset}`
+      `${C.dim}── [mode: ${modeTag}${C.dim}] [style: ${C.gold}${interactionStyle}${C.dim}] [provider: ${C.sky}${activeProvider}${C.dim}] [model: ${activeModel ?? "auto"}] [${agentsTag}] [${turnsTag}] ──${C.reset}`
     );
   }
 
@@ -200,6 +205,8 @@ export async function runUltronTui(projectRoot: string): Promise<void> {
       `  /provider <id>     Troca provedor (claude | codex | gemini) mantendo contexto`,
       `  /plan              Alterna modo de planejamento (arquitetura antes do código)`,
       `  /mode <m>          Altera autonomia: safe | assisted | autonomous`,
+      `  /direct /conv      Alterna resposta direta (sem perguntas) vs conversacional`,
+      `  /config            Exibe configuração persistida (.ultron/config.json)`,
       `  /ask <pergunta>    Consulta rápida one-shot sem entrar em modo execução`,
       `  /btw <pergunta>    Consulta lateral (sidechain) sem poluir o histórico principal`,
       `${C.cyan}Sessão & Contexto:${C.reset}`,
@@ -296,7 +303,9 @@ export async function runUltronTui(projectRoot: string): Promise<void> {
       "Você é o Ultron CLI (estilo Devin CLI), assistente multi-provedor no terminal.",
       planMode
         ? "MODO PLAN ATIVO: produza um plano estruturado (objetivo, etapas, riscos, arquivos afetados) antes de qualquer implementação."
-        : "Se faltarem detalhes importantes (nome, tom, requisitos), faça de 1 a 3 perguntas curtas antes da resposta final.",
+        : interactionStyle === "direct"
+          ? "MODO DIRETO ATIVO: entregue imediatamente a resposta final pronta para uso, sem fazer perguntas de clarificação."
+          : "Se faltarem detalhes importantes (nome, tom, requisitos), faça de 1 a 3 perguntas curtas antes da resposta final.",
       opts.sidechain
         ? "Esta é uma pergunta lateral (/btw): responda de forma curta e objetiva sem mudar o rumo principal."
         : "",
@@ -389,6 +398,24 @@ export async function runUltronTui(projectRoot: string): Promise<void> {
       if (trimmed === "/clear") {
         console.clear();
         renderHeader();
+        continue;
+      }
+
+      if (trimmed === "/direct" || trimmed === "/conversational" || trimmed === "/conv") {
+        interactionStyle = trimmed === "/direct" ? "direct" : "conversational";
+        saveUltronConfig({ interactionStyle }, { scope: "global", projectRoot });
+        console.log(`${C.green}✓ Estilo de interação salvo como: ${interactionStyle}${C.reset}\n`);
+        continue;
+      }
+
+      if (trimmed === "/config") {
+        const cfg = loadUltronConfig(projectRoot);
+        drawCard("CONFIGURAÇÃO ATIVA DO ULTRON", [
+          `interactionStyle: ${C.gold}${cfg.interactionStyle}${C.reset}  (use /direct ou /conversational)`,
+          `autonomyMode:     ${C.cyan}${cfg.autonomyMode}${C.reset}  (use /mode safe|assisted|autonomous)`,
+          `defaultProvider:  ${C.sky}${cfg.defaultProvider ?? "auto (router)"}${C.reset}`,
+        ], C.cyan);
+        console.log("");
         continue;
       }
 

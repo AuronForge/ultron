@@ -1,3 +1,4 @@
+export * from "./config.js";
 export * from "./events.js";
 export * from "./guardrails.js";
 export * from "./router.js";
