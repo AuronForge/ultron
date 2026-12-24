@@ -3,7 +3,15 @@ const state = {
   autonomyMode: "assisted",
   autoRoute: true,
   parallel: false,
-  activeView: "workspace",
+  activeView: "terminal",
+  termSessionId: `web_${Math.random().toString(36).slice(2, 8)}`,
+  termHistory: [],
+  termHistoryIdx: -1,
+  termChatActive: false,
+  termChatProvider: null,
+  termActiveAgent: "all",
+  termAgents: {},
+  termEntries: [],
 };
 
 const $ = (id) => document.getElementById(id);
@@ -372,7 +380,7 @@ async function refresh() {
   try {
     const data = await api("/api/overview");
     renderOverview(data);
-    if (state.activeView !== "workspace") {
+    if (state.activeView !== "workspace" && state.activeView !== "terminal") {
       renderSecondaryView(state.activeView);
     }
   } catch (err) {
@@ -382,7 +390,12 @@ async function refresh() {
 
 // Event Wiring
 document.addEventListener("DOMContentLoaded", () => {
+  let termInitialized = false;
+  let termEventSource = null;
+
   refresh();
+  initTerminalWelcome();
+  setTimeout(() => $("terminalInput").focus(), 50);
 
   // Autonomy Mode Switch
   $("autonomySwitch").addEventListener("click", (e) => {
@@ -397,32 +410,256 @@ document.addEventListener("DOMContentLoaded", () => {
       autonomous: "Modo auto: auto-merge se N1 OK e Score >= 85",
     };
     $("guardrailModeFoot").textContent = labels[state.autonomyMode];
+    $("terminalTitle").textContent = `ultron-cli · ${state.autonomyMode} mode`;
     showToast(`Autonomia alterada para: ${state.autonomyMode}`);
   });
 
   // Sidebar Navigation
+  function switchView(view) {
+    state.activeView = view;
+    document.querySelectorAll("#navList .nav-item").forEach((b) => {
+      b.classList.toggle("active", b.dataset.view === view);
+    });
+    $("view-workspace").classList.toggle("hidden", view !== "workspace");
+    $("view-terminal").classList.toggle("hidden", view !== "terminal");
+    $("view-secondary").classList.toggle("hidden", view === "workspace" || view === "terminal");
+
+    if (view === "terminal") {
+      initTerminalWelcome();
+      setTimeout(() => $("terminalInput").focus(), 30);
+    } else if (view !== "workspace") {
+      renderSecondaryView(view);
+    }
+  }
+
   $("navList").addEventListener("click", (e) => {
     const btn = e.target.closest("button[data-view]");
     if (!btn) return;
-    state.activeView = btn.dataset.view;
-    document.querySelectorAll("#navList .nav-item").forEach((b) => b.classList.remove("active"));
-    btn.classList.add("active");
-    if (state.activeView === "workspace") {
-      $("view-workspace").classList.remove("hidden");
-      $("view-secondary").classList.add("hidden");
+    switchView(btn.dataset.view);
+  });
+
+  $("backToWorkspaceBtn").addEventListener("click", () => switchView("terminal"));
+  $("openProvidersSetupBtn").addEventListener("click", () => switchView("providers"));
+  $("openTerminalQuickBtn").addEventListener("click", () => switchView("terminal"));
+
+  // Web Terminal Engine (Live SSE + Subagent Switcher)
+
+  function renderSubagentTabs() {
+    const bar = $("subagentTabs");
+    const agentIds = Object.keys(state.termAgents);
+    const tabs = [
+      `<button class="subagent-tab ${state.termActiveAgent === "all" ? "active" : ""}" data-agent="all">
+        <span class="status-dot pass"></span> All Feed
+      </button>`,
+      ...agentIds.map((id) => {
+        const a = state.termAgents[id];
+        const dot = a.status === "running" ? "gold" : a.status === "error" ? "fail" : "pass";
+        const scoreTag = typeof a.score === "number" ? ` · ${a.score}` : "";
+        return `<button class="subagent-tab ${state.termActiveAgent === id ? "active" : ""}" data-agent="${id}">
+          <span class="status-dot ${dot}"></span> ${a.title || id}${scoreTag}
+        </button>`;
+      }),
+    ];
+    bar.innerHTML = tabs.join("");
+    bar.querySelectorAll(".subagent-tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.termActiveAgent = btn.getAttribute("data-agent") || "all";
+        renderSubagentTabs();
+        renderTerminalEntries();
+      });
+    });
+  }
+
+  function renderTerminalEntries() {
+    const screen = $("terminalScreen");
+    screen.innerHTML = "";
+    const filtered =
+      state.termActiveAgent === "all"
+        ? state.termEntries
+        : state.termEntries.filter((e) => e.agentId === state.termActiveAgent);
+
+    for (const entry of filtered) {
+      if (entry.isEvent) {
+        const row = document.createElement("div");
+        row.className = "term-event-line";
+        const badgeClass =
+          entry.status === "done" ? "done" : entry.status === "warn" ? "warn" : entry.status === "error" ? "error" : "";
+        row.innerHTML = `<span class="term-event-badge ${badgeClass}">${entry.badge}</span><div class="term-entry-out">${entry.text}</div>`;
+        screen.appendChild(row);
+        if (entry.output) {
+          const outEl = document.createElement("div");
+          outEl.className = "term-entry-out chat";
+          outEl.textContent = entry.output;
+          screen.appendChild(outEl);
+        }
+      } else {
+        if (entry.cmdText) {
+          const cmdEl = document.createElement("div");
+          cmdEl.className = "term-entry-cmd";
+          cmdEl.textContent = entry.cmdText;
+          screen.appendChild(cmdEl);
+        }
+        if (entry.outText) {
+          const outEl = document.createElement("div");
+          outEl.className = `term-entry-out ${entry.kind || "normal"}`;
+          outEl.textContent = entry.outText;
+          screen.appendChild(outEl);
+        }
+      }
+    }
+    screen.scrollTop = screen.scrollHeight;
+  }
+
+  function appendTermBlock(cmdText, outText, kind = "normal", agentId = "main") {
+    state.termEntries.push({
+      isEvent: false,
+      agentId,
+      cmdText: cmdText ? `${$("terminalPrompt").textContent} ${cmdText}` : null,
+      outText,
+      kind,
+    });
+    renderTerminalEntries();
+  }
+
+  function connectTerminalStream() {
+    if (termEventSource) return;
+    termEventSource = new EventSource(`/api/terminal/stream?sessionId=${encodeURIComponent(state.termSessionId)}`);
+    termEventSource.onmessage = (msg) => {
+      try {
+        const ev = JSON.parse(msg.data);
+        if (ev.agentId && ev.agentId !== "main") {
+          state.termAgents[ev.agentId] = {
+            title: ev.title || state.termAgents[ev.agentId]?.title || ev.agentId,
+            provider: ev.provider || state.termAgents[ev.agentId]?.provider,
+            status: ev.status || "running",
+            score: ev.score ?? state.termAgents[ev.agentId]?.score,
+          };
+          renderSubagentTabs();
+        }
+        state.termEntries.push({
+          isEvent: true,
+          agentId: ev.agentId || "main",
+          badge: ev.agentId && ev.agentId !== "main" ? ev.agentId : ev.type || "event",
+          status: ev.status || "running",
+          text: ev.text || "",
+          output: ev.output || "",
+        });
+        renderTerminalEntries();
+      } catch {
+        // Ignore malformed SSE event
+      }
+    };
+  }
+
+  function initTerminalWelcome() {
+    if (termInitialized) return;
+    termInitialized = true;
+    connectTerminalStream();
+    renderSubagentTabs();
+    appendTermBlock(
+      null,
+      [
+        "ULTRON  v0.4.0 | by AuronForge · providers: claude · codex · gemini",
+        "Stream ao vivo ativo. Clique em '▶ orchestrate --demo' para ver subagentes paralelos e navegar entre suas abas,",
+        "ou digite 'ultron \"sua instrução\"' para conversar com perguntas de clarificação.",
+      ].join("\n"),
+      "normal"
+    );
+  }
+
+  function updateTerminalPrompt() {
+    const promptEl = $("terminalPrompt");
+    if (state.termChatActive) {
+      promptEl.textContent = `Você (${(state.termChatProvider || "ULTRON").toUpperCase()}) >`;
+      promptEl.classList.add("chat-mode");
     } else {
-      $("view-workspace").classList.add("hidden");
-      $("view-secondary").classList.remove("hidden");
-      renderSecondaryView(state.activeView);
+      promptEl.textContent = "ultron $";
+      promptEl.classList.remove("chat-mode");
+    }
+  }
+
+  async function runTerminalCommand(cmd) {
+    const trimmed = cmd.trim();
+    if (!trimmed) return;
+
+    if (trimmed === "clear" || trimmed === "cls") {
+      state.termEntries = [];
+      state.termAgents = {};
+      state.termActiveAgent = "all";
+      renderSubagentTabs();
+      renderTerminalEntries();
+      return;
+    }
+
+    state.termHistory.push(trimmed);
+    state.termHistoryIdx = state.termHistory.length;
+
+    const inputEl = $("terminalInput");
+    inputEl.value = "";
+    inputEl.disabled = true;
+    appendTermBlock(trimmed, "executando...", "muted");
+    const pendingIdx = state.termEntries.length - 1;
+
+    try {
+      const res = await api("/api/terminal/exec", "POST", {
+        command: trimmed,
+        sessionId: state.termSessionId,
+        autonomyMode: state.autonomyMode,
+      });
+      state.termEntries.splice(pendingIdx, 1);
+      const kind = res.blockedByGuardrail
+        ? "guardrail"
+        : !res.ok
+          ? "error"
+          : res.chatActive
+            ? "chat"
+            : "normal";
+      appendTermBlock(null, res.output, kind);
+      state.termChatActive = Boolean(res.chatActive);
+      state.termChatProvider = res.chatProvider || null;
+      updateTerminalPrompt();
+      refresh();
+    } catch (err) {
+      state.termEntries.splice(pendingIdx, 1);
+      appendTermBlock(null, `Erro: ${err.message}`, "error");
+    } finally {
+      inputEl.disabled = false;
+      inputEl.focus();
+    }
+  }
+
+  $("terminalInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      runTerminalCommand(e.target.value);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (state.termHistoryIdx > 0) {
+        state.termHistoryIdx--;
+        e.target.value = state.termHistory[state.termHistoryIdx] || "";
+      }
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (state.termHistoryIdx < state.termHistory.length - 1) {
+        state.termHistoryIdx++;
+        e.target.value = state.termHistory[state.termHistoryIdx] || "";
+      } else {
+        state.termHistoryIdx = state.termHistory.length;
+        e.target.value = "";
+      }
     }
   });
 
-  $("backToWorkspaceBtn").addEventListener("click", () => {
-    document.querySelector('#navList button[data-view="workspace"]').click();
+  document.querySelectorAll(".term-chip[data-term-cmd]").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      runTerminalCommand(chip.getAttribute("data-term-cmd"));
+    });
   });
 
-  $("openProvidersSetupBtn").addEventListener("click", () => {
-    document.querySelector('#navList button[data-view="providers"]').click();
+  document.addEventListener("keydown", (e) => {
+    if (e.ctrlKey && e.key === "`") {
+      e.preventDefault();
+      switchView(state.activeView === "terminal" ? "workspace" : "terminal");
+    }
   });
 
   // Inspector Tabs
