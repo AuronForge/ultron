@@ -9,6 +9,13 @@ import {
   runInteractiveAuthSetup,
   runOAuthLoginCommand,
 } from "./auth-setup.js";
+import {
+  installClaudeBridge,
+  launchSmartClaude,
+  printBridgeStatus,
+  runBridgeHook,
+  uninstallClaudeBridge,
+} from "./bridge.js";
 import { runInteractiveChat } from "./interactive.js";
 import { runUltronTui } from "./tui.js";
 import { startDashboardServer } from "@ultron/dashboard";
@@ -123,6 +130,12 @@ Comandos:
   ultron mcp-config
       Exibe o JSON de configuração do servidor MCP para plugar no Claude CLI / IDEs.
 
+  ultron bridge install [claude] | status | uninstall
+      Integra o cérebro do Ultron (MCP + Meta-Harness + hooks de sessão) diretamente dentro do Claude CLI.
+
+  ultron claude ["<tarefa>"] [--model auto|haiku|sonnet|opus|<id>] [--no-context]
+      Abre o Claude CLI nativo já plugado no MCP do Ultron, escolhendo o modelo mais econômico via Meta-Harness.
+
   ultron sessions
       Lista todas as sessões de chat salvas (auto-save multi-dia) com ID, título e último provedor.
 
@@ -158,6 +171,8 @@ const KNOWN_COMMANDS = new Set([
   "run",
   "status",
   "mcp-config",
+  "bridge",
+  "claude",
   "config",
   "sessions",
   "resume",
@@ -630,7 +645,35 @@ function main(): void {
     }
 
     case "mcp-config": {
-      console.log(JSON.stringify(memory.getMcpServerConfig(), null, 2));
+      console.log(JSON.stringify(memory.getMcpServerConfig(projectRoot), null, 2));
+      break;
+    }
+
+    case "bridge": {
+      const sub = positional[0] ?? "status";
+      if (sub === "install") {
+        installClaudeBridge(projectRoot);
+      } else if (sub === "uninstall") {
+        uninstallClaudeBridge(projectRoot);
+      } else if (sub === "status") {
+        printBridgeStatus(projectRoot);
+      } else if (sub === "hook") {
+        const hookEvent = positional[1] ?? "";
+        runBridgeHook(hookEvent, projectRoot);
+      } else {
+        console.error(`Subcomando desconhecido: bridge ${sub}. Use: install | status | uninstall.`);
+        process.exitCode = 1;
+      }
+      break;
+    }
+
+    case "claude": {
+      launchSmartClaude({
+        projectRoot,
+        task: positional.join(" ").trim() || undefined,
+        model: typeof flags.model === "string" ? flags.model : undefined,
+        noContext: Boolean(flags["no-context"]),
+      });
       break;
     }
 

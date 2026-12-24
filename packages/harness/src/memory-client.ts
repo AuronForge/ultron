@@ -19,14 +19,19 @@ export class McpMemoryClient {
     return this.dbPath;
   }
 
-  getMcpServerConfig(): Record<string, unknown> {
+  getMcpServerConfig(projectRoot?: string): Record<string, unknown> {
+    const resolvedRoot = projectRoot ?? path.dirname(path.dirname(this.dbPath));
+    const cliBin = path.join(ULTRON_ROOT, "packages", "cli", "dist", "bin.js");
     return {
       mcpServers: {
         "ultron-memory-rag": {
           command: this.pythonBin,
-          args: ["-m", "ultron_memory.mcp_server", "--db", this.dbPath],
+          args: ["-m", "ultron_memory.mcp_server", "--db", this.dbPath, "--project-root", resolvedRoot],
           env: {
             PYTHONPATH: MEMORY_SERVICE_DIR,
+            PYTHONIOENCODING: "utf-8",
+            ULTRON_CLI_BIN: cliBin,
+            ULTRON_PROJECT_ROOT: resolvedRoot,
           },
         },
       },
