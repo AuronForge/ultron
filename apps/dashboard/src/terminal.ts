@@ -151,6 +151,76 @@ const KNOWN_SHELL_BINARIES = new Set([
   "where.exe",
 ]);
 
+export interface TerminalCompleteResponse {
+  completedInput: string;
+  candidates: string[];
+}
+
+function longestCommonPrefix(items: string[]): string {
+  if (items.length === 0) return "";
+  let prefix = items[0];
+  for (let i = 1; i < items.length; i++) {
+    while (!items[i].toLowerCase().startsWith(prefix.toLowerCase()) && prefix.length > 0) {
+      prefix = prefix.slice(0, -1);
+    }
+  }
+  return prefix;
+}
+
+const SHELL_COMMAND_COMPLETIONS = [
+  "ultron",
+  "cd",
+  "ls",
+  "git",
+  "cat",
+  "grep",
+  "find",
+  "head",
+  "tail",
+  "pwd",
+  "mkdir",
+  "rm",
+  "cp",
+  "mv",
+  "echo",
+  "npm",
+  "node",
+  "python",
+  "clear",
+];
+
+const ULTRON_SLASH_COMPLETIONS = [
+  "/help",
+  "/direct",
+  "/conversational",
+  "/trocar",
+  "/modelo",
+  "/exit",
+  "/sair",
+];
+
+const ULTRON_SUBCOMMAND_COMPLETIONS = [
+  "auth",
+  "models",
+  "route",
+  "run",
+  "orchestrate",
+  "index",
+  "rag",
+  "validate",
+  "telemetry",
+  "calibrate",
+  "sessions",
+  "resume",
+  "rm-session",
+  "handoff",
+  "checkpoint",
+  "decision",
+  "config",
+  "status",
+  "mcp-config",
+];
+
 export type StreamListener = (event: AgentStreamEvent) => void;
 
 export class WebTerminalEngine {
@@ -676,5 +746,107 @@ export class WebTerminalEngine {
       persistentSessionId: session.persistentSessionId,
       durationMs: Date.now() - start,
     };
+  }
+
+  complete(params: {
+    input: string;
+    sessionId: string;
+    projectRoot: string;
+    ultronActive?: boolean;
+  }): TerminalCompleteResponse {
+    const raw = params.input;
+    const session = this.getSession(params.sessionId || "default", params.projectRoot);
+    const inUltron = typeof params.ultronActive === "boolean" ? params.ultronActive : session.ultronActive;
+
+    // 1. Ultron slash commands completion
+    if (inUltron && raw.startsWith("/") && !raw.includes(" ")) {
+      const matches = ULTRON_SLASH_COMPLETIONS.filter((c) => c.startsWith(raw.toLowerCase()));
+      if (matches.length === 1) {
+        return { completedInput: `${matches[0]} `, candidates: matches };
+      }
+      const lcp = longestCommonPrefix(matches);
+      return { completedInput: lcp || raw, candidates: matches };
+    }
+
+    // Split preserving prefix before last space
+    const lastSpace = raw.lastIndexOf(" ");
+    const beforeToken = lastSpace === -1 ? "" : raw.slice(0, lastSpace + 1);
+    const currentToken = lastSpace === -1 ? raw : raw.slice(lastSpace + 1);
+    const firstWord = raw.trim().split(/\s+/)[0]?.toLowerCase() ?? "";
+
+    // 2. First token in shell -> complete common POSIX/Ultron commands
+    if (!inUltron && lastSpace === -1) {
+      const matches = SHELL_COMMAND_COMPLETIONS.filter((c) =>
+        c.toLowerCase().startsWith(currentToken.toLowerCase())
+      );
+      if (matches.length === 1) {
+        return { completedInput: `${matches[0]} `, candidates: matches };
+      }
+      if (matches.length > 1) {
+        return { completedInput: longestCommonPrefix(matches) || raw, candidates: matches };
+      }
+      return { completedInput: raw, candidates: [] };
+    }
+
+    // 3. `ultron <subcommand>` completion
+    if (!inUltron && (firstWord === "ultron" || firstWord === "ultron.cmd") && raw.trim().split(/\s+/).length <= 2 && !raw.endsWith(" ")) {
+      const matches = ULTRON_SUBCOMMAND_COMPLETIONS.filter((c) =>
+        c.toLowerCase().startsWith(currentToken.toLowerCase())
+      );
+      if (matches.length === 1) {
+        return { completedInput: `${beforeToken}${matches[0]} `, candidates: matches };
+      }
+      if (matches.length > 1) {
+        return { completedInput: `${beforeToken}${longestCommonPrefix(matches) || currentToken}`, candidates: matches };
+      }
+    }
+
+    // 4. Filesystem path completion (Git Bash style, dirs-only for `cd`)
+    const dirsOnly = firstWord === "cd";
+    const normToken = currentToken.replace(/\\/g, "/");
+    const lastSlash = normToken.lastIndexOf("/");
+    const dirPart = lastSlash === -1 ? "" : normToken.slice(0, lastSlash + 1);
+    const namePrefix = lastSlash === -1 ? normToken : normToken.slice(lastSlash + 1);
+
+    // Support POSIX drive prefix `/d/...` -> `D:/...`
+    let searchDir = session.cwd;
+    if (dirPart) {
+      const posixDrive = dirPart.match(/^\/([a-zA-Z])\/(.*)$/);
+      const resolvedPart = posixDrive ? `${posixDrive[1].toUpperCase()}:/${posixDrive[2]}` : dirPart;
+      searchDir = path.resolve(session.cwd, resolvedPart);
+    }
+
+    if (!fs.existsSync(searchDir) || !fs.statSync(searchDir).isDirectory()) {
+      return { completedInput: raw, candidates: [] };
+    }
+
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(searchDir, { withFileTypes: true });
+    } catch {
+      return { completedInput: raw, candidates: [] };
+    }
+
+    const candidates = entries
+      .filter((e) => {
+        if (dirsOnly && !e.isDirectory()) return false;
+        if (!namePrefix && e.name.startsWith(".")) return false;
+        return e.name.toLowerCase().startsWith(namePrefix.toLowerCase());
+      })
+      .map((e) => (e.isDirectory() ? `${e.name}/` : e.name))
+      .sort((a, b) => a.localeCompare(b));
+
+    if (candidates.length === 0) {
+      return { completedInput: raw, candidates: [] };
+    }
+
+    if (candidates.length === 1) {
+      const completed = `${beforeToken}${dirPart}${candidates[0]}`;
+      return { completedInput: completed, candidates };
+    }
+
+    const lcp = longestCommonPrefix(candidates);
+    const completed = lcp.length > namePrefix.length ? `${beforeToken}${dirPart}${lcp}` : raw;
+    return { completedInput: completed, candidates };
   }
 }

@@ -760,8 +760,30 @@ document.addEventListener("DOMContentLoaded", () => {
         inputEl.autocomplete = "off";
         inputEl.spellcheck = false;
         inputEl.value = prevDraft;
-        inputEl.addEventListener("keydown", (e) => {
-          if (e.key === "Enter") {
+        inputEl.addEventListener("keydown", async (e) => {
+          if (e.key === "Tab") {
+            e.preventDefault();
+            const currentVal = inputEl.value;
+            try {
+              const res = await api("/api/terminal/complete", "POST", {
+                input: currentVal,
+                sessionId: term.sessionId,
+                ultronActive: term.ultronActive,
+              });
+              if (res.completedInput && res.completedInput !== currentVal) {
+                inputEl.value = res.completedInput;
+              } else if (res.candidates && res.candidates.length > 1) {
+                appendTermBlock(term, currentVal, res.candidates.join("   "), "muted");
+                const refreshedInput = $("terminalInput");
+                if (refreshedInput) {
+                  refreshedInput.value = currentVal;
+                  refreshedInput.focus();
+                }
+              }
+            } catch {
+              // Ignore completion errors
+            }
+          } else if (e.key === "Enter") {
             runTerminalCommand(inputEl.value);
           } else if (e.key === "ArrowUp") {
             e.preventDefault();

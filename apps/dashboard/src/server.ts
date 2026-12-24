@@ -185,6 +185,18 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
         return;
       }
 
+      if (pathname === "/api/terminal/complete" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const result = terminalEngine.complete({
+          input: String(body.input ?? ""),
+          sessionId: String(body.sessionId ?? "default"),
+          projectRoot,
+          ultronActive: typeof body.ultronActive === "boolean" ? body.ultronActive : undefined,
+        });
+        sendJson(res, 200, result);
+        return;
+      }
+
       if (pathname === "/api/terminal/exec" && req.method === "POST") {
         const body = await readJsonBody(req);
         const result = await terminalEngine.execute({
