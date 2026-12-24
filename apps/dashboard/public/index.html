@@ -57,7 +57,16 @@
             <span class="section-label" style="margin:0;padding:0">SESSÕES RECENTES</span>
             <button class="link-btn" id="newSessionBtn">+ Nova</button>
           </div>
-          <div id="sessionList" class="session-list"></div>
+          <div id="sessionList" class="session-list">
+            <div class="session-loading" role="status" aria-live="polite">
+              <div class="session-loading-head">
+                <span class="ultron-spinner"></span>
+                <span>Carregando sessões...</span>
+              </div>
+              <div class="skeleton-row"></div>
+              <div class="skeleton-row short"></div>
+            </div>
+          </div>
         </div>
 
         <div class="sidebar-section">

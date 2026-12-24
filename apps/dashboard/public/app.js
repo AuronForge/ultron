@@ -370,7 +370,24 @@ function renderSecondaryView(view) {
   }
 }
 
-async function refresh() {
+function renderSessionsLoading() {
+  const sessList = $("sessionList");
+  if (!sessList) return;
+  sessList.innerHTML = `
+    <div class="session-loading" role="status" aria-live="polite">
+      <div class="session-loading-head">
+        <span class="ultron-spinner"></span>
+        <span>Carregando sessões...</span>
+      </div>
+      <div class="skeleton-row"></div>
+      <div class="skeleton-row short"></div>
+    </div>`;
+}
+
+async function refresh(showLoading = false) {
+  if (showLoading || !state.overview) {
+    renderSessionsLoading();
+  }
   try {
     const data = await api("/api/overview");
     renderOverview(data);
@@ -378,6 +395,9 @@ async function refresh() {
       renderSecondaryView(state.activeView);
     }
   } catch (err) {
+    if (!state.overview && $("sessionList")) {
+      $("sessionList").innerHTML = `<div class="muted" style="font-size:11.5px;padding:4px">Erro ao carregar sessões.</div>`;
+    }
     showToast(`Erro ao carregar dados: ${err.message}`);
   }
 }
