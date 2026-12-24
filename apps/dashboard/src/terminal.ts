@@ -491,6 +491,7 @@ export class WebTerminalEngine {
       ...(["claude", "gemini", "codex"] as ProviderId[]).filter((p) => p !== session.provider),
     ];
 
+    const errors: string[] = [];
     for (const prov of providersToTry) {
       const model =
         prov === session.provider
@@ -551,11 +552,13 @@ export class WebTerminalEngine {
           durationMs: Date.now() - start,
         };
       }
+      const reason = (res.stderr || res.output || "sem saída").split(/\r?\n/)[0].slice(0, 140);
+      errors.push(`${prov.toUpperCase()}: ${reason}`);
     }
 
     return {
       ok: false,
-      output: "[Ultron Erro] Nenhum provedor respondeu ao turno.",
+      output: `[Ultron Erro] Nenhum provedor respondeu ao turno.\nDetalhes:\n- ${errors.join("\n- ")}`,
       chatActive: session.active,
       chatProvider: session.provider,
       persistentSessionId: session.persistentSessionId,
