@@ -677,7 +677,7 @@ document.addEventListener("DOMContentLoaded", () => {
   function getPromptText(term) {
     return term.ultronActive
       ? `ultron (${(term.chatProvider || "claude").toUpperCase()}) ❯`
-      : `bash ${term.cwdLabel || "Ultron"} $`;
+      : `~/${term.cwdLabel || "workspace"} $`;
   }
 
   function renderTerminalEntries() {
