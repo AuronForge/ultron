@@ -4,14 +4,9 @@ const state = {
   autoRoute: true,
   parallel: false,
   activeView: "terminal",
-  termSessionId: `web_${Math.random().toString(36).slice(2, 8)}`,
-  termHistory: [],
-  termHistoryIdx: -1,
-  termChatActive: false,
-  termChatProvider: null,
-  termActiveAgent: "all",
-  termAgents: {},
-  termEntries: [],
+  terminals: [],
+  activeTerminalId: null,
+  terminalCounter: 0,
   activePersistentSessionId: null,
 };
 
@@ -437,11 +432,8 @@ async function refresh() {
 
 // Event Wiring
 document.addEventListener("DOMContentLoaded", () => {
-  let termInitialized = false;
-  let termEventSource = null;
-
   refresh();
-  initTerminalWelcome();
+  ensureAtLeastOneTerminal();
   setTimeout(() => $("terminalInput").focus(), 50);
 
   // Autonomy Mode Switch
@@ -472,7 +464,8 @@ document.addEventListener("DOMContentLoaded", () => {
     $("view-secondary").classList.toggle("hidden", view === "workspace" || view === "terminal");
 
     if (view === "terminal") {
-      initTerminalWelcome();
+      ensureAtLeastOneTerminal();
+      renderActiveTerminal();
       setTimeout(() => $("terminalInput").focus(), 30);
     } else if (view !== "workspace") {
       renderSecondaryView(view);
@@ -491,20 +484,173 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   $("openTerminalQuickBtn").addEventListener("click", () => switchView("terminal"));
 
-  // Web Terminal Engine (Live SSE + Subagent Switcher)
+  // Multi-Terminal Instance Manager (Independent SSE + Sessions + Subagents)
+
+  function getActiveTerminal() {
+    return state.terminals.find((t) => t.id === state.activeTerminalId) || state.terminals[0] || null;
+  }
+
+  function createTerminalInstance(customTitle) {
+    state.terminalCounter += 1;
+    const id = `term_${state.terminalCounter}_${Math.random().toString(36).slice(2, 5)}`;
+    const sessionId = `web_${Date.now().toString(36)}_${state.terminalCounter}`;
+    const inst = {
+      id,
+      title: customTitle || `Terminal ${state.terminalCounter}`,
+      sessionId,
+      eventSource: null,
+      persistentSessionId: null,
+      history: [],
+      historyIdx: -1,
+      chatActive: false,
+      chatProvider: null,
+      activeAgent: "all",
+      agents: {},
+      entries: [
+        {
+          isEvent: false,
+          agentId: "main",
+          cmdText: null,
+          outText: [
+            `ULTRON  v0.4.0 | ${customTitle || `Terminal ${state.terminalCounter}`} · providers: claude · codex · gemini`,
+            "Digite qualquer instrução em linguagem natural, 'ultron orchestrate --demo', ou '!<cmd>' para shell com guardrails.",
+          ].join("\n"),
+          kind: "normal",
+        },
+      ],
+      busy: false,
+    };
+
+    const es = new EventSource(`/api/terminal/stream?sessionId=${encodeURIComponent(sessionId)}`);
+    es.onmessage = (msg) => {
+      try {
+        const ev = JSON.parse(msg.data);
+        if (ev.agentId && ev.agentId !== "main") {
+          inst.agents[ev.agentId] = {
+            title: ev.title || inst.agents[ev.agentId]?.title || ev.agentId,
+            provider: ev.provider || inst.agents[ev.agentId]?.provider,
+            status: ev.status || "running",
+            score: ev.score ?? inst.agents[ev.agentId]?.score,
+          };
+        }
+        inst.entries.push({
+          isEvent: true,
+          agentId: ev.agentId || "main",
+          badge: ev.agentId && ev.agentId !== "main" ? ev.agentId : ev.type || "event",
+          status: ev.status || "running",
+          text: ev.text || "",
+          output: ev.output || "",
+        });
+        if (state.activeTerminalId === inst.id) {
+          renderSubagentTabs();
+          renderTerminalEntries();
+        }
+      } catch {
+        // Ignore malformed SSE event
+      }
+    };
+    inst.eventSource = es;
+
+    state.terminals.push(inst);
+    state.activeTerminalId = inst.id;
+    state.activePersistentSessionId = inst.persistentSessionId;
+    renderActiveTerminal();
+    return inst;
+  }
+
+  function closeTerminalInstance(id) {
+    if (state.terminals.length <= 1) {
+      showToast("Pelo menos 1 terminal deve permanecer aberto.");
+      return;
+    }
+    const idx = state.terminals.findIndex((t) => t.id === id);
+    if (idx === -1) return;
+    const [removed] = state.terminals.splice(idx, 1);
+    if (removed.eventSource) {
+      try {
+        removed.eventSource.close();
+      } catch {
+        // Ignore
+      }
+    }
+    if (state.activeTerminalId === id) {
+      const next = state.terminals[Math.max(0, idx - 1)] || state.terminals[0];
+      state.activeTerminalId = next.id;
+      state.activePersistentSessionId = next.persistentSessionId;
+    }
+    renderActiveTerminal();
+  }
+
+  function ensureAtLeastOneTerminal() {
+    if (state.terminals.length === 0) {
+      createTerminalInstance();
+    }
+  }
+
+  function renderTerminalInstanceTabs() {
+    const bar = $("terminalInstancesBar");
+    if (!bar) return;
+    const tabsHtml = state.terminals
+      .map((t) => {
+        const isActive = t.id === state.activeTerminalId;
+        const dotClass = t.busy ? "gold" : t.chatActive ? "cyan" : "pass";
+        const closeBtn =
+          state.terminals.length > 1
+            ? `<button class="term-instance-close" data-close-term="${t.id}" title="Fechar terminal">×</button>`
+            : "";
+        return `
+          <div class="term-instance-tab ${isActive ? "active" : ""}" data-select-term="${t.id}">
+            <span class="status-dot ${dotClass}"></span>
+            <span class="term-instance-title">${t.title}</span>
+            ${closeBtn}
+          </div>`;
+      })
+      .join("");
+
+    bar.innerHTML = `${tabsHtml}<button class="term-instance-add" id="addTerminalBtn" title="Novo Terminal (+)">+ Novo Terminal</button>`;
+
+    bar.querySelectorAll("[data-select-term]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        if (e.target.closest("[data-close-term]")) return;
+        const tid = el.getAttribute("data-select-term");
+        state.activeTerminalId = tid;
+        const active = getActiveTerminal();
+        state.activePersistentSessionId = active ? active.persistentSessionId : null;
+        renderActiveTerminal();
+        setTimeout(() => $("terminalInput").focus(), 20);
+      });
+    });
+
+    bar.querySelectorAll("[data-close-term]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        closeTerminalInstance(btn.getAttribute("data-close-term"));
+      });
+    });
+
+    const addBtn = $("addTerminalBtn");
+    if (addBtn) {
+      addBtn.addEventListener("click", () => {
+        createTerminalInstance();
+        setTimeout(() => $("terminalInput").focus(), 20);
+      });
+    }
+  }
 
   function renderSubagentTabs() {
+    const term = getActiveTerminal();
+    if (!term) return;
     const bar = $("subagentTabs");
-    const agentIds = Object.keys(state.termAgents);
+    const agentIds = Object.keys(term.agents);
     const tabs = [
-      `<button class="subagent-tab ${state.termActiveAgent === "all" ? "active" : ""}" data-agent="all">
+      `<button class="subagent-tab ${term.activeAgent === "all" ? "active" : ""}" data-agent="all">
         <span class="status-dot pass"></span> All Feed
       </button>`,
       ...agentIds.map((id) => {
-        const a = state.termAgents[id];
+        const a = term.agents[id];
         const dot = a.status === "running" ? "gold" : a.status === "error" ? "fail" : "pass";
         const scoreTag = typeof a.score === "number" ? ` · ${a.score}` : "";
-        return `<button class="subagent-tab ${state.termActiveAgent === id ? "active" : ""}" data-agent="${id}">
+        return `<button class="subagent-tab ${term.activeAgent === id ? "active" : ""}" data-agent="${id}">
           <span class="status-dot ${dot}"></span> ${a.title || id}${scoreTag}
         </button>`;
       }),
@@ -512,7 +658,7 @@ document.addEventListener("DOMContentLoaded", () => {
     bar.innerHTML = tabs.join("");
     bar.querySelectorAll(".subagent-tab").forEach((btn) => {
       btn.addEventListener("click", () => {
-        state.termActiveAgent = btn.getAttribute("data-agent") || "all";
+        term.activeAgent = btn.getAttribute("data-agent") || "all";
         renderSubagentTabs();
         renderTerminalEntries();
       });
@@ -520,12 +666,14 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function renderTerminalEntries() {
+    const term = getActiveTerminal();
+    if (!term) return;
     const screen = $("terminalScreen");
     screen.innerHTML = "";
     const filtered =
-      state.termActiveAgent === "all"
-        ? state.termEntries
-        : state.termEntries.filter((e) => e.agentId === state.termActiveAgent);
+      term.activeAgent === "all"
+        ? term.entries
+        : term.entries.filter((e) => e.agentId === term.activeAgent);
 
     for (const entry of filtered) {
       if (entry.isEvent) {
@@ -559,106 +707,84 @@ document.addEventListener("DOMContentLoaded", () => {
     screen.scrollTop = screen.scrollHeight;
   }
 
-  function appendTermBlock(cmdText, outText, kind = "normal", agentId = "main") {
-    state.termEntries.push({
-      isEvent: false,
-      agentId,
-      cmdText: cmdText ? `${$("terminalPrompt").textContent} ${cmdText}` : null,
-      outText,
-      kind,
-    });
-    renderTerminalEntries();
-  }
-
-  function connectTerminalStream() {
-    if (termEventSource) return;
-    termEventSource = new EventSource(`/api/terminal/stream?sessionId=${encodeURIComponent(state.termSessionId)}`);
-    termEventSource.onmessage = (msg) => {
-      try {
-        const ev = JSON.parse(msg.data);
-        if (ev.agentId && ev.agentId !== "main") {
-          state.termAgents[ev.agentId] = {
-            title: ev.title || state.termAgents[ev.agentId]?.title || ev.agentId,
-            provider: ev.provider || state.termAgents[ev.agentId]?.provider,
-            status: ev.status || "running",
-            score: ev.score ?? state.termAgents[ev.agentId]?.score,
-          };
-          renderSubagentTabs();
-        }
-        state.termEntries.push({
-          isEvent: true,
-          agentId: ev.agentId || "main",
-          badge: ev.agentId && ev.agentId !== "main" ? ev.agentId : ev.type || "event",
-          status: ev.status || "running",
-          text: ev.text || "",
-          output: ev.output || "",
-        });
-        renderTerminalEntries();
-      } catch {
-        // Ignore malformed SSE event
-      }
-    };
-  }
-
-  function initTerminalWelcome() {
-    if (termInitialized) return;
-    termInitialized = true;
-    connectTerminalStream();
-    renderSubagentTabs();
-    appendTermBlock(
-      null,
-      [
-        "ULTRON  v0.4.0 | by AuronForge · providers: claude · codex · gemini",
-        "Stream ao vivo ativo. Clique em '▶ orchestrate --demo' para ver subagentes paralelos e navegar entre suas abas,",
-        "ou digite 'ultron \"sua instrução\"' para conversar com perguntas de clarificação.",
-      ].join("\n"),
-      "normal"
-    );
-  }
-
   function updateTerminalPrompt() {
+    const term = getActiveTerminal();
+    if (!term) return;
     const promptEl = $("terminalPrompt");
-    if (state.termChatActive) {
-      promptEl.textContent = `Você (${(state.termChatProvider || "ULTRON").toUpperCase()}) >`;
+    const inputEl = $("terminalInput");
+    if (term.chatActive) {
+      promptEl.textContent = `Você (${(term.chatProvider || "ULTRON").toUpperCase()}) >`;
       promptEl.classList.add("chat-mode");
     } else {
       promptEl.textContent = "ultron $";
       promptEl.classList.remove("chat-mode");
     }
+    inputEl.disabled = Boolean(term.busy);
+  }
+
+  function renderActiveTerminal() {
+    renderTerminalInstanceTabs();
+    renderSubagentTabs();
+    renderTerminalEntries();
+    updateTerminalPrompt();
+  }
+
+  function appendTermBlock(term, cmdText, outText, kind = "normal", agentId = "main") {
+    const promptPrefix = term.chatActive
+      ? `Você (${(term.chatProvider || "ULTRON").toUpperCase()}) >`
+      : "ultron $";
+    term.entries.push({
+      isEvent: false,
+      agentId,
+      cmdText: cmdText ? `${promptPrefix} ${cmdText}` : null,
+      outText,
+      kind,
+    });
+    if (state.activeTerminalId === term.id) {
+      renderTerminalEntries();
+    }
   }
 
   async function runTerminalCommand(cmd) {
+    const term = getActiveTerminal();
+    if (!term || term.busy) return;
     const trimmed = cmd.trim();
     if (!trimmed) return;
 
     if (trimmed === "clear" || trimmed === "cls") {
-      state.termEntries = [];
-      state.termAgents = {};
-      state.termActiveAgent = "all";
-      renderSubagentTabs();
-      renderTerminalEntries();
+      term.entries = [];
+      term.agents = {};
+      term.activeAgent = "all";
+      renderActiveTerminal();
       return;
     }
 
-    state.termHistory.push(trimmed);
-    state.termHistoryIdx = state.termHistory.length;
+    term.history.push(trimmed);
+    term.historyIdx = term.history.length;
+    term.busy = true;
 
     const inputEl = $("terminalInput");
     inputEl.value = "";
-    inputEl.disabled = true;
-    appendTermBlock(trimmed, "executando...", "muted");
-    const pendingIdx = state.termEntries.length - 1;
+    appendTermBlock(term, trimmed, "executando...", "muted");
+    const pendingEntry = term.entries[term.entries.length - 1];
+    renderTerminalInstanceTabs();
+    updateTerminalPrompt();
 
     try {
       const res = await api("/api/terminal/exec", "POST", {
         command: trimmed,
-        sessionId: state.termSessionId,
-        persistentSessionId: state.activePersistentSessionId,
+        sessionId: term.sessionId,
+        persistentSessionId: term.persistentSessionId,
         autonomyMode: state.autonomyMode,
       });
-      state.termEntries.splice(pendingIdx, 1);
+      const pIdx = term.entries.indexOf(pendingEntry);
+      if (pIdx !== -1) term.entries.splice(pIdx, 1);
+
       if (res.persistentSessionId) {
-        state.activePersistentSessionId = res.persistentSessionId;
+        term.persistentSessionId = res.persistentSessionId;
+        if (state.activeTerminalId === term.id) {
+          state.activePersistentSessionId = res.persistentSessionId;
+        }
       }
       const kind = res.blockedByGuardrail
         ? "guardrail"
@@ -667,36 +793,42 @@ document.addEventListener("DOMContentLoaded", () => {
           : res.chatActive
             ? "chat"
             : "normal";
-      appendTermBlock(null, res.output, kind);
-      state.termChatActive = Boolean(res.chatActive);
-      state.termChatProvider = res.chatProvider || null;
-      updateTerminalPrompt();
+      appendTermBlock(term, null, res.output, kind);
+      term.chatActive = Boolean(res.chatActive);
+      term.chatProvider = res.chatProvider || null;
       refresh();
     } catch (err) {
-      state.termEntries.splice(pendingIdx, 1);
-      appendTermBlock(null, `Erro: ${err.message}`, "error");
+      const pIdx = term.entries.indexOf(pendingEntry);
+      if (pIdx !== -1) term.entries.splice(pIdx, 1);
+      appendTermBlock(term, null, `Erro: ${err.message}`, "error");
     } finally {
-      inputEl.disabled = false;
-      inputEl.focus();
+      term.busy = false;
+      renderTerminalInstanceTabs();
+      if (state.activeTerminalId === term.id) {
+        updateTerminalPrompt();
+        $("terminalInput").focus();
+      }
     }
   }
 
   $("terminalInput").addEventListener("keydown", (e) => {
+    const term = getActiveTerminal();
+    if (!term) return;
     if (e.key === "Enter") {
       runTerminalCommand(e.target.value);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      if (state.termHistoryIdx > 0) {
-        state.termHistoryIdx--;
-        e.target.value = state.termHistory[state.termHistoryIdx] || "";
+      if (term.historyIdx > 0) {
+        term.historyIdx--;
+        e.target.value = term.history[term.historyIdx] || "";
       }
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
-      if (state.termHistoryIdx < state.termHistory.length - 1) {
-        state.termHistoryIdx++;
-        e.target.value = state.termHistory[state.termHistoryIdx] || "";
+      if (term.historyIdx < term.history.length - 1) {
+        term.historyIdx++;
+        e.target.value = term.history[term.historyIdx] || "";
       } else {
-        state.termHistoryIdx = state.termHistory.length;
+        term.historyIdx = term.history.length;
         e.target.value = "";
       }
     }
@@ -704,26 +836,41 @@ document.addEventListener("DOMContentLoaded", () => {
 
   window.__ultronLoadSession = async (sid) => {
     try {
+      // If session is already open in a terminal tab, switch directly to it
+      const existing = state.terminals.find((t) => t.persistentSessionId === sid);
+      if (existing) {
+        state.activeTerminalId = existing.id;
+        state.activePersistentSessionId = sid;
+        switchView("terminal");
+        renderActiveTerminal();
+        return;
+      }
+
       const ctx = await api(`/api/sessions/${encodeURIComponent(sid)}`);
+      const term = getActiveTerminal() || createTerminalInstance(ctx.session.title.slice(0, 22));
+      term.persistentSessionId = ctx.session.id;
+      term.title = ctx.session.title.slice(0, 22);
+      term.entries = [];
+      term.activeAgent = "all";
       state.activePersistentSessionId = ctx.session.id;
-      state.termEntries = [];
-      state.termActiveAgent = "all";
       switchView("terminal");
       appendTermBlock(
+        term,
         null,
         `◆ Sessão retomada: ${ctx.session.title} (${ctx.session.id} · ${ctx.total_messages} msgs)`,
         "normal"
       );
       if (ctx.summary) {
-        appendTermBlock(null, `[Resumo Compactado]\n${ctx.summary}`, "guardrail");
+        appendTermBlock(term, null, `[Resumo Compactado]\n${ctx.summary}`, "guardrail");
       }
       for (const m of ctx.recent_messages || []) {
         if (m.role === "user") {
-          appendTermBlock(m.content, null, "normal");
+          appendTermBlock(term, m.content, null, "normal");
         } else {
-          appendTermBlock(null, m.content, "chat");
+          appendTermBlock(term, null, m.content, "chat");
         }
       }
+      renderActiveTerminal();
       refresh();
       showToast(`Sessão "${ctx.session.title}" carregada!`);
     } catch (err) {
@@ -732,21 +879,18 @@ document.addEventListener("DOMContentLoaded", () => {
   };
 
   $("newSessionBtn").addEventListener("click", () => {
-    state.activePersistentSessionId = null;
-    state.termEntries = [];
-    state.termAgents = {};
-    state.termActiveAgent = "all";
+    createTerminalInstance();
     switchView("terminal");
-    appendTermBlock(null, "◆ Nova sessão iniciada (auto-save ativo).", "normal");
     refresh();
   });
 
   $("compactSessionBtn").addEventListener("click", async () => {
-    if (!state.activePersistentSessionId) {
-      return showToast("Nenhuma sessão persistida ativa para compactar.");
+    const term = getActiveTerminal();
+    if (!term || !term.persistentSessionId) {
+      return showToast("Nenhuma sessão persistida ativa neste terminal para compactar.");
     }
     try {
-      const res = await api(`/api/sessions/${encodeURIComponent(state.activePersistentSessionId)}/compact`, "POST");
+      const res = await api(`/api/sessions/${encodeURIComponent(term.persistentSessionId)}/compact`, "POST");
       showToast(`Sessão compactada (${res.compacted_messages} turnos antigos condensados).`);
       refresh();
     } catch (err) {
