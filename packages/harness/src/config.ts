@@ -4,7 +4,8 @@ import path from "node:path";
 import { UltronConfig } from "@ultron/shared";
 
 export const DEFAULT_ULTRON_CONFIG: UltronConfig = {
-  interactionStyle: "conversational",
+  // Default to direct responses; future "auto" mode will classify whether clarification is needed
+  interactionStyle: "direct",
   autonomyMode: "assisted",
 };
 
