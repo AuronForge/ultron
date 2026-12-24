@@ -5,8 +5,11 @@ const state = {
   parallel: false,
   activeView: "terminal",
   terminals: [],
+  terminalTabs: [],
+  activeTerminalTabId: null,
   activeTerminalId: null,
   terminalCounter: 0,
+  tabCounter: 0,
   activePersistentSessionId: null,
 };
 
@@ -484,10 +487,35 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   $("openTerminalQuickBtn").addEventListener("click", () => switchView("terminal"));
 
-  // Multi-Terminal Instance Manager (Independent SSE + Sessions + Subagents)
+  // Multi-Terminal Matrix Grid (1x1, 2-split, 3-grid, 2x2) + Auto-Tabs above 4
+
+  function getActiveTab() {
+    return state.terminalTabs.find((tab) => tab.id === state.activeTerminalTabId) || state.terminalTabs[0] || null;
+  }
 
   function getActiveTerminal() {
     return state.terminals.find((t) => t.id === state.activeTerminalId) || state.terminals[0] || null;
+  }
+
+  function getTerminalById(id) {
+    return state.terminals.find((t) => t.id === id) || null;
+  }
+
+  function getTabTerminals(tab) {
+    if (!tab) return [];
+    return tab.terminalIds.map((id) => getTerminalById(id)).filter(Boolean);
+  }
+
+  function createTerminalTab() {
+    state.tabCounter += 1;
+    const tab = {
+      id: `tab_${state.tabCounter}`,
+      name: `Aba ${state.tabCounter}`,
+      terminalIds: [],
+    };
+    state.terminalTabs.push(tab);
+    state.activeTerminalTabId = tab.id;
+    return tab;
   }
 
   function toGitBashPath(winPath) {
@@ -501,12 +529,18 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function createTerminalInstance(customTitle) {
+    let targetTab = getActiveTab();
+    if (!targetTab || targetTab.terminalIds.length >= 4) {
+      targetTab = createTerminalTab();
+    }
+
     state.terminalCounter += 1;
     const id = `term_${state.terminalCounter}_${Math.random().toString(36).slice(2, 5)}`;
     const sessionId = `web_${Date.now().toString(36)}_${state.terminalCounter}`;
     const initialCwd = toGitBashPath(state.overview?.project?.rootPath);
     const inst = {
       id,
+      tabId: targetTab.id,
       title: customTitle || `Terminal ${state.terminalCounter}`,
       sessionId,
       eventSource: null,
@@ -519,6 +553,7 @@ document.addEventListener("DOMContentLoaded", () => {
       chatProvider: null,
       activeAgent: "all",
       agents: {},
+      draft: "",
       entries: [
         {
           isEvent: false,
@@ -526,7 +561,7 @@ document.addEventListener("DOMContentLoaded", () => {
           cmdText: null,
           outText: [
             `Git Bash · ${customTitle || `Terminal ${state.terminalCounter}`}`,
-            "Digite comandos Bash normalmente (ls -la, git status, cd, grep, npm test) ou digite 'ultron' para entrar na ferramenta.",
+            "Digite comandos Bash (ls -la, cd + Tab, git status) ou 'ultron' para entrar na IA.",
           ].join("\n"),
           kind: "normal",
         },
@@ -554,9 +589,10 @@ document.addEventListener("DOMContentLoaded", () => {
           text: ev.text || "",
           output: ev.output || "",
         });
-        if (state.activeTerminalId === inst.id) {
-          renderSubagentTabs();
-          renderTerminalEntries();
+        const curTab = getActiveTab();
+        if (curTab && curTab.terminalIds.includes(inst.id)) {
+          if (state.activeTerminalId === inst.id) renderSubagentTabs();
+          renderPaneScreen(inst);
         }
       } catch {
         // Ignore malformed SSE event
@@ -565,6 +601,8 @@ document.addEventListener("DOMContentLoaded", () => {
     inst.eventSource = es;
 
     state.terminals.push(inst);
+    targetTab.terminalIds.push(inst.id);
+    state.activeTerminalTabId = targetTab.id;
     state.activeTerminalId = inst.id;
     state.activePersistentSessionId = inst.persistentSessionId;
     renderActiveTerminal();
@@ -586,10 +624,24 @@ document.addEventListener("DOMContentLoaded", () => {
         // Ignore
       }
     }
-    if (state.activeTerminalId === id) {
-      const next = state.terminals[Math.max(0, idx - 1)] || state.terminals[0];
-      state.activeTerminalId = next.id;
-      state.activePersistentSessionId = next.persistentSessionId;
+
+    const parentTab = state.terminalTabs.find((tab) => tab.terminalIds.includes(id));
+    if (parentTab) {
+      parentTab.terminalIds = parentTab.terminalIds.filter((tid) => tid !== id);
+      if (parentTab.terminalIds.length === 0 && state.terminalTabs.length > 1) {
+        const tabIdx = state.terminalTabs.findIndex((t) => t.id === parentTab.id);
+        state.terminalTabs.splice(tabIdx, 1);
+        const fallbackTab = state.terminalTabs[Math.max(0, tabIdx - 1)] || state.terminalTabs[0];
+        state.activeTerminalTabId = fallbackTab.id;
+      }
+    }
+
+    const activeTab = getActiveTab();
+    if (state.activeTerminalId === id && activeTab) {
+      const nextId = activeTab.terminalIds[activeTab.terminalIds.length - 1] || state.terminals[0]?.id;
+      state.activeTerminalId = nextId;
+      const nextTerm = getTerminalById(nextId);
+      state.activePersistentSessionId = nextTerm ? nextTerm.persistentSessionId : null;
     }
     renderActiveTerminal();
   }
@@ -603,41 +655,36 @@ document.addEventListener("DOMContentLoaded", () => {
   function renderTerminalInstanceTabs() {
     const bar = $("terminalInstancesBar");
     if (!bar) return;
-    const tabsHtml = state.terminals
-      .map((t) => {
-        const isActive = t.id === state.activeTerminalId;
-        const dotClass = t.busy ? "gold" : t.chatActive ? "cyan" : "pass";
-        const closeBtn =
-          state.terminals.length > 1
-            ? `<button class="term-instance-close" data-close-term="${t.id}" title="Fechar terminal">×</button>`
-            : "";
+    const tabsHtml = state.terminalTabs
+      .map((tab) => {
+        const isActive = tab.id === state.activeTerminalTabId;
+        const terms = getTabTerminals(tab);
+        const anyBusy = terms.some((t) => t.busy);
+        const dotClass = anyBusy ? "gold" : "pass";
+        const gridHint =
+          terms.length === 4 ? "2×2" : terms.length === 2 ? "1×2" : terms.length === 3 ? "3x" : "1×1";
         return `
-          <div class="term-instance-tab ${isActive ? "active" : ""}" data-select-term="${t.id}">
+          <div class="term-instance-tab ${isActive ? "active" : ""}" data-select-tab="${tab.id}">
             <span class="status-dot ${dotClass}"></span>
-            <span class="term-instance-title">${t.title}</span>
-            ${closeBtn}
+            <span class="term-instance-title">${tab.name} (${terms.length}/4 · ${gridHint})</span>
           </div>`;
       })
       .join("");
 
-    bar.innerHTML = `${tabsHtml}<button class="term-instance-add" id="addTerminalBtn" title="Novo Terminal (+)">+ Novo Terminal</button>`;
+    bar.innerHTML = `${tabsHtml}<button class="term-instance-add" id="addTerminalBtn" title="Novo Terminal (divide até 2×2; acima de 4 cria nova aba)">+ Novo Terminal</button>`;
 
-    bar.querySelectorAll("[data-select-term]").forEach((el) => {
-      el.addEventListener("click", (e) => {
-        if (e.target.closest("[data-close-term]")) return;
-        const tid = el.getAttribute("data-select-term");
-        state.activeTerminalId = tid;
+    bar.querySelectorAll("[data-select-tab]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const tabId = el.getAttribute("data-select-tab");
+        state.activeTerminalTabId = tabId;
+        const tab = getActiveTab();
+        if (tab && !tab.terminalIds.includes(state.activeTerminalId)) {
+          state.activeTerminalId = tab.terminalIds[0] || state.activeTerminalId;
+        }
         const active = getActiveTerminal();
         state.activePersistentSessionId = active ? active.persistentSessionId : null;
         renderActiveTerminal();
         setTimeout(() => focusInlineTerminalInput(), 20);
-      });
-    });
-
-    bar.querySelectorAll("[data-close-term]").forEach((btn) => {
-      btn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        closeTerminalInstance(btn.getAttribute("data-close-term"));
       });
     });
 
@@ -657,7 +704,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const agentIds = Object.keys(term.agents);
     const tabs = [
       `<button class="subagent-tab ${term.activeAgent === "all" ? "active" : ""}" data-agent="all">
-        <span class="status-dot pass"></span> All Feed
+        <span class="status-dot pass"></span> All Feed (${term.title})
       </button>`,
       ...agentIds.map((id) => {
         const a = term.agents[id];
@@ -673,13 +720,14 @@ document.addEventListener("DOMContentLoaded", () => {
       btn.addEventListener("click", () => {
         term.activeAgent = btn.getAttribute("data-agent") || "all";
         renderSubagentTabs();
-        renderTerminalEntries();
+        renderPaneScreen(term);
       });
     });
   }
 
-  function focusInlineTerminalInput() {
-    const el = $("terminalInput");
+  function focusInlineTerminalInput(targetTermId) {
+    const tid = targetTermId || state.activeTerminalId;
+    const el = document.querySelector(`input[data-term-input="${tid}"]`);
     if (el && !el.disabled) {
       el.focus();
     }
@@ -691,11 +739,23 @@ document.addEventListener("DOMContentLoaded", () => {
       : `${term.cwdDisplay || "/d/workspace/git/projetos/Ultron"} $`;
   }
 
-  function renderTerminalEntries() {
-    const term = getActiveTerminal();
-    if (!term) return;
-    const screen = $("terminalScreen");
-    const prevDraft = $("terminalInput") ? $("terminalInput").value : "";
+  function setActiveTerminal(termId) {
+    if (state.activeTerminalId === termId) return;
+    state.activeTerminalId = termId;
+    const term = getTerminalById(termId);
+    state.activePersistentSessionId = term ? term.persistentSessionId : null;
+    document.querySelectorAll(".terminal-pane").forEach((p) => {
+      p.classList.toggle("active", p.getAttribute("data-pane-id") === termId);
+    });
+    renderSubagentTabs();
+  }
+
+  function renderPaneScreen(term) {
+    const screen = document.querySelector(`.terminal-screen[data-screen-id="${term.id}"]`);
+    if (!screen) return;
+    const existingInput = screen.querySelector(`input[data-term-input="${term.id}"]`);
+    if (existingInput) term.draft = existingInput.value;
+
     screen.innerHTML = "";
     const filtered =
       term.activeAgent === "all"
@@ -732,7 +792,6 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
 
-    // Inline active prompt row directly below the last line (real terminal behavior)
     if (term.activeAgent === "all") {
       const promptRow = document.createElement("div");
       promptRow.className = "term-inline-prompt-row";
@@ -749,17 +808,20 @@ document.addEventListener("DOMContentLoaded", () => {
           busySpan.textContent = "⠋ pensando...";
           promptRow.appendChild(busySpan);
         } else {
-          // Real terminal stays quiet while running shell commands
           promptRow.innerHTML = "";
         }
       } else {
         const inputEl = document.createElement("input");
         inputEl.type = "text";
-        inputEl.id = "terminalInput";
+        inputEl.setAttribute("data-term-input", term.id);
         inputEl.className = "term-inline-input";
         inputEl.autocomplete = "off";
         inputEl.spellcheck = false;
-        inputEl.value = prevDraft;
+        inputEl.value = term.draft || "";
+        inputEl.addEventListener("focus", () => setActiveTerminal(term.id));
+        inputEl.addEventListener("input", () => {
+          term.draft = inputEl.value;
+        });
         inputEl.addEventListener("keydown", async (e) => {
           if (e.key === "Tab") {
             e.preventDefault();
@@ -772,33 +834,36 @@ document.addEventListener("DOMContentLoaded", () => {
               });
               if (res.completedInput && res.completedInput !== currentVal) {
                 inputEl.value = res.completedInput;
+                term.draft = res.completedInput;
               } else if (res.candidates && res.candidates.length > 1) {
+                term.draft = currentVal;
                 appendTermBlock(term, currentVal, res.candidates.join("   "), "muted");
-                const refreshedInput = $("terminalInput");
-                if (refreshedInput) {
-                  refreshedInput.value = currentVal;
-                  refreshedInput.focus();
-                }
+                focusInlineTerminalInput(term.id);
               }
             } catch {
               // Ignore completion errors
             }
           } else if (e.key === "Enter") {
-            runTerminalCommand(inputEl.value);
+            const val = inputEl.value;
+            term.draft = "";
+            runTerminalCommand(val, term.id);
           } else if (e.key === "ArrowUp") {
             e.preventDefault();
             if (term.historyIdx > 0) {
               term.historyIdx--;
               inputEl.value = term.history[term.historyIdx] || "";
+              term.draft = inputEl.value;
             }
           } else if (e.key === "ArrowDown") {
             e.preventDefault();
             if (term.historyIdx < term.history.length - 1) {
               term.historyIdx++;
               inputEl.value = term.history[term.historyIdx] || "";
+              term.draft = inputEl.value;
             } else {
               term.historyIdx = term.history.length;
               inputEl.value = "";
+              term.draft = "";
             }
           }
         });
@@ -810,22 +875,64 @@ document.addEventListener("DOMContentLoaded", () => {
     screen.scrollTop = screen.scrollHeight;
   }
 
-  function updateTerminalPrompt() {
-    renderTerminalEntries();
+  function renderTerminalGrid() {
+    const grid = $("terminalGrid");
+    const activeTab = getActiveTab();
+    if (!grid || !activeTab) return;
+    const terms = getTabTerminals(activeTab);
+
+    grid.className = `terminal-grid grid-${Math.min(4, Math.max(1, terms.length))}`;
+    grid.innerHTML = "";
+
+    for (const term of terms) {
+      const pane = document.createElement("div");
+      pane.className = `terminal-pane ${term.id === state.activeTerminalId ? "active" : ""}`;
+      pane.setAttribute("data-pane-id", term.id);
+
+      const dotClass = term.busy ? "gold" : term.ultronActive ? "cyan" : "pass";
+      const closeBtn =
+        state.terminals.length > 1
+          ? `<button class="term-instance-close" data-close-pane="${term.id}" title="Fechar painel">×</button>`
+          : "";
+
+      pane.innerHTML = `
+        <div class="terminal-pane-header">
+          <div class="terminal-pane-left">
+            <span class="status-dot ${dotClass}"></span>
+            <span>${term.title}</span>
+            <span class="muted">${term.ultronActive ? "· ultron" : "· bash"}</span>
+          </div>
+          ${closeBtn}
+        </div>
+        <div class="terminal-screen" data-screen-id="${term.id}"></div>
+      `;
+
+      pane.addEventListener("click", (e) => {
+        if (e.target.closest("[data-close-pane]")) return;
+        setActiveTerminal(term.id);
+        const sel = window.getSelection();
+        if (sel && sel.toString().length > 0) return;
+        focusInlineTerminalInput(term.id);
+      });
+
+      const closeEl = pane.querySelector("[data-close-pane]");
+      if (closeEl) {
+        closeEl.addEventListener("click", (e) => {
+          e.stopPropagation();
+          closeTerminalInstance(term.id);
+        });
+      }
+
+      grid.appendChild(pane);
+      renderPaneScreen(term);
+    }
   }
 
   function renderActiveTerminal() {
     renderTerminalInstanceTabs();
     renderSubagentTabs();
-    renderTerminalEntries();
+    renderTerminalGrid();
   }
-
-  // Clicking anywhere on the terminal screen focuses the inline prompt
-  $("terminalScreen").addEventListener("click", () => {
-    const sel = window.getSelection();
-    if (sel && sel.toString().length > 0) return;
-    focusInlineTerminalInput();
-  });
 
   function appendTermBlock(term, cmdText, outText, kind = "normal", agentId = "main") {
     const promptPrefix = getPromptText(term);
@@ -836,13 +943,11 @@ document.addEventListener("DOMContentLoaded", () => {
       outText,
       kind,
     });
-    if (state.activeTerminalId === term.id) {
-      renderTerminalEntries();
-    }
+    renderPaneScreen(term);
   }
 
-  async function runTerminalCommand(cmd) {
-    const term = getActiveTerminal();
+  async function runTerminalCommand(cmd, targetTermId) {
+    const term = targetTermId ? getTerminalById(targetTermId) : getActiveTerminal();
     if (!term || term.busy) return;
     const trimmed = cmd.trim();
     if (!trimmed) return;
@@ -851,20 +956,21 @@ document.addEventListener("DOMContentLoaded", () => {
       term.entries = [];
       term.agents = {};
       term.activeAgent = "all";
-      renderActiveTerminal();
-      focusInlineTerminalInput();
+      term.draft = "";
+      renderPaneScreen(term);
+      if (state.activeTerminalId === term.id) renderSubagentTabs();
+      focusInlineTerminalInput(term.id);
       return;
     }
 
     term.history.push(trimmed);
     term.historyIdx = term.history.length;
     term.busy = true;
+    term.draft = "";
 
-    const inputEl = $("terminalInput");
-    if (inputEl) inputEl.value = "";
     appendTermBlock(term, trimmed, null, "normal");
     renderTerminalInstanceTabs();
-    renderTerminalEntries();
+    renderPaneScreen(term);
 
     try {
       const res = await api("/api/terminal/exec", "POST", {
@@ -891,7 +997,9 @@ document.addEventListener("DOMContentLoaded", () => {
           : res.ultronActive
             ? "chat"
             : "normal";
-      appendTermBlock(term, null, res.output, kind);
+      if (res.output) {
+        appendTermBlock(term, null, res.output, kind);
+      }
       term.ultronActive = Boolean(res.ultronActive);
       term.chatActive = Boolean(res.ultronActive);
       term.chatProvider = res.chatProvider || term.chatProvider;
@@ -901,22 +1009,31 @@ document.addEventListener("DOMContentLoaded", () => {
     } finally {
       term.busy = false;
       renderTerminalInstanceTabs();
+      // Update pane header dot/mode without rebuilding other panes
+      const paneEl = document.querySelector(`.terminal-pane[data-pane-id="${term.id}"]`);
+      if (paneEl) {
+        const dotEl = paneEl.querySelector(".terminal-pane-header .status-dot");
+        if (dotEl) dotEl.className = `status-dot ${term.ultronActive ? "cyan" : "pass"}`;
+        const modeEl = paneEl.querySelector(".terminal-pane-header .muted");
+        if (modeEl) modeEl.textContent = term.ultronActive ? "· ultron" : "· bash";
+      }
+      renderPaneScreen(term);
       if (state.activeTerminalId === term.id) {
-        renderTerminalEntries();
-        focusInlineTerminalInput();
+        focusInlineTerminalInput(term.id);
       }
     }
   }
 
   window.__ultronLoadSession = async (sid) => {
     try {
-      // If session is already open in a terminal tab, switch directly to it
       const existing = state.terminals.find((t) => t.persistentSessionId === sid);
       if (existing) {
+        state.activeTerminalTabId = existing.tabId;
         state.activeTerminalId = existing.id;
         state.activePersistentSessionId = sid;
         switchView("terminal");
         renderActiveTerminal();
+        focusInlineTerminalInput(existing.id);
         return;
       }
 
@@ -948,6 +1065,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
       }
       renderActiveTerminal();
+      focusInlineTerminalInput(term.id);
       refresh();
       showToast(`Sessão "${ctx.session.title}" carregada!`);
     } catch (err) {
