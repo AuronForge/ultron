@@ -390,6 +390,9 @@ async function refresh() {
 
 // Event Wiring
 document.addEventListener("DOMContentLoaded", () => {
+  let termInitialized = false;
+  let termEventSource = null;
+
   refresh();
   initTerminalWelcome();
   setTimeout(() => $("terminalInput").focus(), 50);
@@ -440,8 +443,6 @@ document.addEventListener("DOMContentLoaded", () => {
   $("openTerminalQuickBtn").addEventListener("click", () => switchView("terminal"));
 
   // Web Terminal Engine (Live SSE + Subagent Switcher)
-  let termInitialized = false;
-  let termEventSource = null;
 
   function renderSubagentTabs() {
     const bar = $("subagentTabs");
