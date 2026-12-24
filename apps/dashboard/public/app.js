@@ -469,8 +469,25 @@ function renderSessionsLoading() {
     </div>`;
 }
 
+function setFullScreenLoading(visible) {
+  const overlay = $("appLoadingOverlay");
+  if (!overlay) return;
+  if (visible) {
+    overlay.classList.remove("hidden", "fade-out");
+  } else {
+    overlay.classList.add("fade-out");
+    setTimeout(() => {
+      if (overlay.classList.contains("fade-out")) {
+        overlay.classList.add("hidden");
+      }
+    }, 240);
+  }
+}
+
 async function refresh(showLoading = false) {
-  if (showLoading || !state.overview) {
+  const useFullLoading = showLoading || !state.overview;
+  if (useFullLoading) {
+    setFullScreenLoading(true);
     renderSessionsLoading();
   }
   try {
@@ -484,6 +501,10 @@ async function refresh(showLoading = false) {
       $("sessionList").innerHTML = `<div class="muted" style="font-size:11.5px;padding:4px">Erro ao carregar sessões.</div>`;
     }
     showToast(`Erro ao carregar dados: ${err.message}`);
+  } finally {
+    if (useFullLoading) {
+      setFullScreenLoading(false);
+    }
   }
 }
 
