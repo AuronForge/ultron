@@ -95,18 +95,23 @@ export function installClaudeBridge(projectRoot: string): void {
   writeJsonPretty(settingsPath, existingSettings);
 
   console.log("\nUltron ↔ Claude MCP Bridge instalada com sucesso!\n");
-  console.log(`  [OK] MCP Server:  ${mcpJsonPath} (ultron-memory-rag)`);
+  console.log(`  [OK] MCP Servers: ${mcpJsonPath}`);
+  console.log("       • ultron-memory-rag   (Memória compartilhada, Sessões & RAG híbrido)");
+  console.log("       • ultron-meta-harness (Router, Quality Gate N1+N2, Telemetria, Calibração & Delegação)");
   console.log(`  [OK] Hooks:       ${settingsPath} (SessionStart + SessionEnd)`);
   console.log(`  [OK] Memória DB:  ${memory.getDbPath()}`);
-  console.log("\nTools disponíveis dentro do Claude CLI:");
+  console.log("\nTools principais disponíveis dentro do Claude CLI:");
   console.log("  • ultron_compact_brief    — resumo DLP compacto (~300 tokens) da sessão/projeto");
-  console.log("  • ultron_recommend_model  — recomenda modelo ideal (Haiku/Sonnet/Opus) via Meta-Harness");
-  console.log("  • ultron_delegate         — delega subtarefas para Codex ou Gemini poupando quota do Claude");
+  console.log("  • ultron_route            — escolhe melhor provedor e modelo Claude (Haiku/Sonnet/Opus)");
+  console.log("  • ultron_evaluate         — roda o Quality Gate (0-100) e grava telemetria");
+  console.log("  • ultron_telemetry        — histórico de scores por provedor");
+  console.log("  • ultron_calibrate        — recalcula pesos aprendidos do Meta-Harness");
+  console.log("  • ultron_delegate         — delega subtarefas para Codex ou Gemini poupando quota");
   console.log("  • search_memory / search_codebase_rag / save_checkpoint / log_decision\n");
   console.log("Como usar agora:");
-  console.log('  • ultron claude                         (abre Claude com Meta-Harness + MCP + contexto compacto)');
+  console.log("  • ultron claude                         (abre Claude com Meta-Harness + 2 MCPs + contexto compacto)");
   console.log('  • ultron claude "corrigir typo no doc"  (seleciona Haiku automaticamente p/ economizar tokens)');
-  console.log("  • claude                                (já carrega .mcp.json e hooks SessionStart/SessionEnd)\n");
+  console.log("  • claude                                (carrega .mcp.json e hooks; digite /mcp para conferir)\n");
 }
 
 export function uninstallClaudeBridge(projectRoot: string): void {
@@ -115,6 +120,7 @@ export function uninstallClaudeBridge(projectRoot: string): void {
     const existingMcp = readJsonSafe(mcpJsonPath);
     if (existingMcp.mcpServers && typeof existingMcp.mcpServers === "object") {
       delete (existingMcp.mcpServers as Record<string, unknown>)["ultron-memory-rag"];
+      delete (existingMcp.mcpServers as Record<string, unknown>)["ultron-meta-harness"];
       writeJsonPretty(mcpJsonPath, existingMcp);
     }
   }
@@ -147,11 +153,12 @@ export function printBridgeStatus(projectRoot: string): void {
   const settingsPath = path.join(projectRoot, ".claude", "settings.local.json");
 
   const mcpData = readJsonSafe(mcpJsonPath);
-  const hasMcp = Boolean(
-    mcpData.mcpServers &&
-      typeof mcpData.mcpServers === "object" &&
-      (mcpData.mcpServers as Record<string, unknown>)["ultron-memory-rag"]
-  );
+  const servers =
+    mcpData.mcpServers && typeof mcpData.mcpServers === "object"
+      ? (mcpData.mcpServers as Record<string, unknown>)
+      : {};
+  const hasMemoryMcp = Boolean(servers["ultron-memory-rag"]);
+  const hasMetaMcp = Boolean(servers["ultron-meta-harness"]);
 
   const settingsData = readJsonSafe(settingsPath);
   const hooksJson = JSON.stringify(settingsData.hooks ?? {});
@@ -160,15 +167,16 @@ export function printBridgeStatus(projectRoot: string): void {
   const hasDb = fs.existsSync(memory.getDbPath());
 
   console.log("\nStatus da Bridge Ultron ↔ Claude CLI:\n");
-  console.log(`  Projeto:            ${projectRoot}`);
-  console.log(`  .mcp.json (MCP):    ${hasMcp ? "ATIVO (ultron-memory-rag)" : "não configurado"}`);
-  console.log(`  Hook SessionStart:  ${hasStartHook ? "ATIVO" : "não configurado"}`);
-  console.log(`  Hook SessionEnd:    ${hasEndHook ? "ATIVO" : "não configurado"}`);
-  console.log(`  Memória SQLite:     ${hasDb ? memory.getDbPath() : "ainda não inicializada"}`);
-  if (!hasMcp || !hasStartHook) {
-    console.log("\nPara ativar: ultron bridge install claude\n");
+  console.log(`  Projeto:                 ${projectRoot}`);
+  console.log(`  MCP ultron-memory-rag:   ${hasMemoryMcp ? "ATIVO" : "não configurado"}`);
+  console.log(`  MCP ultron-meta-harness: ${hasMetaMcp ? "ATIVO" : "não configurado"}`);
+  console.log(`  Hook SessionStart:       ${hasStartHook ? "ATIVO" : "não configurado"}`);
+  console.log(`  Hook SessionEnd:         ${hasEndHook ? "ATIVO" : "não configurado"}`);
+  console.log(`  Memória SQLite:          ${hasDb ? memory.getDbPath() : "ainda não inicializada"}`);
+  if (!hasMemoryMcp || !hasMetaMcp || !hasStartHook) {
+    console.log("\nPara ativar/atualizar: ultron bridge install claude\n");
   } else {
-    console.log("\nTudo pronto! Rode `ultron claude` ou `claude` neste diretório.\n");
+    console.log("\nTudo pronto! Rode `ultron claude` ou `claude` neste diretório (digite `/mcp` para ver ambos).\n");
   }
 }
 

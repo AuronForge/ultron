@@ -258,7 +258,7 @@ def _load_telemetry_boosts(project_root: Path) -> dict[str, float]:
     try:
         conn = sqlite3.connect(str(db_path))
         cur = conn.execute(
-            "SELECT provider, AVG(composite_score), COUNT(*) FROM evaluations GROUP BY provider"
+            "SELECT provider, AVG(total_score), COUNT(*) FROM telemetry_events GROUP BY provider"
         )
         rows = cur.fetchall()
         conn.close()

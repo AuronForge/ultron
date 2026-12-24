@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ULTRON_ROOT = path.resolve(__dirname, "..", "..", "..");
 const MEMORY_SERVICE_DIR = path.join(ULTRON_ROOT, "services", "memory-rag");
+const EVALUATOR_SERVICE_DIR = path.join(ULTRON_ROOT, "services", "evaluator-meta");
 
 export class McpMemoryClient {
   private readonly dbPath: string;
@@ -29,6 +30,16 @@ export class McpMemoryClient {
           args: ["-m", "ultron_memory.mcp_server", "--db", this.dbPath, "--project-root", resolvedRoot],
           env: {
             PYTHONPATH: MEMORY_SERVICE_DIR,
+            PYTHONIOENCODING: "utf-8",
+            ULTRON_CLI_BIN: cliBin,
+            ULTRON_PROJECT_ROOT: resolvedRoot,
+          },
+        },
+        "ultron-meta-harness": {
+          command: this.pythonBin,
+          args: ["-m", "ultron_eval.mcp_server", "--project-root", resolvedRoot],
+          env: {
+            PYTHONPATH: EVALUATOR_SERVICE_DIR,
             PYTHONIOENCODING: "utf-8",
             ULTRON_CLI_BIN: cliBin,
             ULTRON_PROJECT_ROOT: resolvedRoot,
