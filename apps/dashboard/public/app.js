@@ -55,34 +55,36 @@ function renderOverview(data) {
   // Telemetry stats map
   const statsByProv = new Map((data.telemetry.by_provider || []).map((s) => [s.provider, s]));
 
-  // Sidebar Provider Cards
+  // Sidebar Provider Cards (optional if section exists)
   const provContainer = $("providerCards");
-  provContainer.innerHTML = "";
-  for (const p of data.providers) {
-    const stat = statsByProv.get(p.provider);
-    const modelGroup = data.models.find((m) => m.provider === p.provider);
-    const pct = stat ? Math.round(stat.avg_score) : p.installed ? 100 : 0;
-    const color =
-      p.provider === "gemini" ? "var(--endorse)" : p.provider === "claude" ? "var(--accent)" : "var(--primary)";
-    const dotClass = p.installed ? (p.provider === "gemini" ? "gold" : "cyan") : "fail";
-    const activeModel = modelGroup?.activeModel || modelGroup?.models?.[0]?.id || p.cliName;
+  if (provContainer) {
+    provContainer.innerHTML = "";
+    for (const p of data.providers) {
+      const stat = statsByProv.get(p.provider);
+      const modelGroup = data.models.find((m) => m.provider === p.provider);
+      const pct = stat ? Math.round(stat.avg_score) : p.installed ? 100 : 0;
+      const color =
+        p.provider === "gemini" ? "var(--endorse)" : p.provider === "claude" ? "var(--accent)" : "var(--primary)";
+      const dotClass = p.installed ? (p.provider === "gemini" ? "gold" : "cyan") : "fail";
+      const activeModel = modelGroup?.activeModel || modelGroup?.models?.[0]?.id || p.cliName;
 
-    const el = document.createElement("div");
-    el.className = "provider-card";
-    el.innerHTML = `
-      <div class="provider-head">
-        <span class="provider-name-wrap">
-          <span class="status-dot ${dotClass}"></span>
-          <span>${p.provider.charAt(0).toUpperCase() + p.provider.slice(1)}</span>
-        </span>
-        <span class="mono" style="color:${color}">${pct}%</span>
-      </div>
-      <div class="provider-bar">
-        <div class="provider-bar-fill" style="width:${pct}%; background:${color}"></div>
-      </div>
-      <div class="provider-meta">${p.installed ? `CLI ${p.cliName} · ${activeModel}` : "Não instalada"}</div>
-    `;
-    provContainer.appendChild(el);
+      const el = document.createElement("div");
+      el.className = "provider-card";
+      el.innerHTML = `
+        <div class="provider-head">
+          <span class="provider-name-wrap">
+            <span class="status-dot ${dotClass}"></span>
+            <span>${p.provider.charAt(0).toUpperCase() + p.provider.slice(1)}</span>
+          </span>
+          <span class="mono" style="color:${color}">${pct}%</span>
+        </div>
+        <div class="provider-bar">
+          <div class="provider-bar-fill" style="width:${pct}%; background:${color}"></div>
+        </div>
+        <div class="provider-meta">${p.installed ? `CLI ${p.cliName} · ${activeModel}` : "Não instalada"}</div>
+      `;
+      provContainer.appendChild(el);
+    }
   }
 
   // Model selector dropdown
@@ -485,7 +487,9 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   $("backToWorkspaceBtn").addEventListener("click", () => switchView("terminal"));
-  $("openProvidersSetupBtn").addEventListener("click", () => switchView("providers"));
+  if ($("openProvidersSetupBtn")) {
+    $("openProvidersSetupBtn").addEventListener("click", () => switchView("providers"));
+  }
   $("openTerminalQuickBtn").addEventListener("click", () => switchView("terminal"));
 
   // Web Terminal Engine (Live SSE + Subagent Switcher)
