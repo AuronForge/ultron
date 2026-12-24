@@ -194,6 +194,7 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
             typeof body.persistentSessionId === "string" && body.persistentSessionId
               ? body.persistentSessionId
               : undefined,
+          ultronActive: typeof body.ultronActive === "boolean" ? body.ultronActive : undefined,
           projectRoot,
           autonomyMode: (body.autonomyMode as AutonomyMode) ?? "assisted",
         });

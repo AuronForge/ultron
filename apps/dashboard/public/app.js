@@ -500,6 +500,8 @@ document.addEventListener("DOMContentLoaded", () => {
       sessionId,
       eventSource: null,
       persistentSessionId: null,
+      ultronActive: false,
+      cwdLabel: "Ultron",
       history: [],
       historyIdx: -1,
       chatActive: false,
@@ -512,8 +514,8 @@ document.addEventListener("DOMContentLoaded", () => {
           agentId: "main",
           cmdText: null,
           outText: [
-            `ULTRON  v0.4.0 | ${customTitle || `Terminal ${state.terminalCounter}`} · providers: claude · codex · gemini`,
-            "Digite qualquer instrução em linguagem natural, 'ultron orchestrate --demo', ou '!<cmd>' para shell com guardrails.",
+            `PowerShell · ${customTitle || `Terminal ${state.terminalCounter}`}`,
+            "Digite comandos de terminal normalmente (dir, git status, cd, npm.cmd test) ou digite 'ultron' para entrar na ferramenta.",
           ].join("\n"),
           kind: "normal",
         },
@@ -712,12 +714,14 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!term) return;
     const promptEl = $("terminalPrompt");
     const inputEl = $("terminalInput");
-    if (term.chatActive) {
-      promptEl.textContent = `Você (${(term.chatProvider || "ULTRON").toUpperCase()}) >`;
+    if (term.ultronActive) {
+      promptEl.textContent = `ultron (${(term.chatProvider || "claude").toUpperCase()}) ❯`;
       promptEl.classList.add("chat-mode");
+      inputEl.placeholder = "Digite sua instrução para o Ultron, /help, !<cmd> ou 'sair' para voltar ao shell...";
     } else {
-      promptEl.textContent = "ultron $";
+      promptEl.textContent = `PS ${term.cwdLabel || "Ultron"} >`;
       promptEl.classList.remove("chat-mode");
+      inputEl.placeholder = "Digite um comando de terminal (git status, dir, cd...) ou 'ultron' para entrar na IA...";
     }
     inputEl.disabled = Boolean(term.busy);
   }
@@ -730,9 +734,9 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function appendTermBlock(term, cmdText, outText, kind = "normal", agentId = "main") {
-    const promptPrefix = term.chatActive
-      ? `Você (${(term.chatProvider || "ULTRON").toUpperCase()}) >`
-      : "ultron $";
+    const promptPrefix = term.ultronActive
+      ? `ultron (${(term.chatProvider || "claude").toUpperCase()}) ❯`
+      : `PS ${term.cwdLabel || "Ultron"} >`;
     term.entries.push({
       isEvent: false,
       agentId,
@@ -775,6 +779,7 @@ document.addEventListener("DOMContentLoaded", () => {
         command: trimmed,
         sessionId: term.sessionId,
         persistentSessionId: term.persistentSessionId,
+        ultronActive: term.ultronActive,
         autonomyMode: state.autonomyMode,
       });
       const pIdx = term.entries.indexOf(pendingEntry);
@@ -786,16 +791,21 @@ document.addEventListener("DOMContentLoaded", () => {
           state.activePersistentSessionId = res.persistentSessionId;
         }
       }
+      if (res.cwd) {
+        const parts = res.cwd.replace(/\\/g, "/").split("/").filter(Boolean);
+        term.cwdLabel = parts[parts.length - 1] || "Ultron";
+      }
       const kind = res.blockedByGuardrail
         ? "guardrail"
         : !res.ok
           ? "error"
-          : res.chatActive
+          : res.ultronActive
             ? "chat"
             : "normal";
       appendTermBlock(term, null, res.output, kind);
-      term.chatActive = Boolean(res.chatActive);
-      term.chatProvider = res.chatProvider || null;
+      term.ultronActive = Boolean(res.ultronActive);
+      term.chatActive = Boolean(res.ultronActive);
+      term.chatProvider = res.chatProvider || term.chatProvider;
       refresh();
     } catch (err) {
       const pIdx = term.entries.indexOf(pendingEntry);
@@ -849,6 +859,9 @@ document.addEventListener("DOMContentLoaded", () => {
       const ctx = await api(`/api/sessions/${encodeURIComponent(sid)}`);
       const term = getActiveTerminal() || createTerminalInstance(ctx.session.title.slice(0, 22));
       term.persistentSessionId = ctx.session.id;
+      term.ultronActive = true;
+      term.chatActive = true;
+      term.chatProvider = ctx.session.last_provider || "claude";
       term.title = ctx.session.title.slice(0, 22);
       term.entries = [];
       term.activeAgent = "all";

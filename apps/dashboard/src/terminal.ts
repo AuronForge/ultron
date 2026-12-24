@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { AutonomyMode, ProviderId } from "@ultron/shared";
@@ -49,7 +50,8 @@ interface ChatTurn {
 }
 
 interface TerminalChatSession {
-  active: boolean;
+  ultronActive: boolean;
+  cwd: string;
   provider: ProviderId;
   model?: string;
   history: ChatTurn[];
@@ -61,6 +63,7 @@ export interface TerminalExecRequest {
   command: string;
   sessionId: string;
   persistentSessionId?: string;
+  ultronActive?: boolean;
   projectRoot: string;
   autonomyMode?: AutonomyMode;
 }
@@ -70,9 +73,11 @@ export interface TerminalExecResponse {
   output: string;
   stderr?: string;
   blockedByGuardrail?: boolean;
+  ultronActive: boolean;
   chatActive: boolean;
   chatProvider?: ProviderId;
   chatModel?: string;
+  cwd: string;
   persistentSessionId?: string;
   durationMs: number;
 }
@@ -164,10 +169,10 @@ export class WebTerminalEngine {
     }
   }
 
-  private getSession(sessionId: string): TerminalChatSession {
+  private getSession(sessionId: string, projectRoot: string): TerminalChatSession {
     let s = this.sessions.get(sessionId);
     if (!s) {
-      s = { active: false, provider: "claude", history: [] };
+      s = { ultronActive: false, cwd: path.resolve(projectRoot), provider: "claude", history: [] };
       this.sessions.set(sessionId, s);
     }
     return s;
@@ -176,13 +181,17 @@ export class WebTerminalEngine {
   async execute(req: TerminalExecRequest): Promise<TerminalExecResponse> {
     const start = Date.now();
     const raw = req.command.trim();
-    const session = this.getSession(req.sessionId || "default");
+    const session = this.getSession(req.sessionId || "default", req.projectRoot);
+    if (typeof req.ultronActive === "boolean") {
+      session.ultronActive = req.ultronActive;
+    }
     if (req.persistentSessionId && session.persistentSessionId !== req.persistentSessionId) {
       try {
         const sm = new SessionManager(req.projectRoot);
         const ctx = sm.getContext(req.persistentSessionId, 6, false);
         session.persistentSessionId = ctx.session.id;
         session.summary = ctx.summary;
+        session.ultronActive = true;
         session.history = ctx.recent_messages.map((m) => ({
           role: m.role === "assistant" ? "assistant" : "user",
           content: m.content,
@@ -199,22 +208,62 @@ export class WebTerminalEngine {
       return {
         ok: true,
         output: "",
-        chatActive: session.active,
+        ultronActive: session.ultronActive,
+        chatActive: session.ultronActive,
         chatProvider: session.provider,
         chatModel: session.model,
+        cwd: session.cwd,
+        persistentSessionId: session.persistentSessionId,
         durationMs: 0,
       };
     }
 
-    // Active conversational chat session handling
-    if (session.active) {
+    // --- MODE A: INSIDE ULTRON TOOL ---
+    if (session.ultronActive) {
       if (/^\/?(?:sair|encerrar|fechar|tchau|exit|quit)[!.\s]*$/i.test(raw)) {
-        session.active = false;
-        session.history = [];
+        session.ultronActive = false;
         return {
           ok: true,
-          output: "Sessão conversacional encerrada. Voltando ao prompt do terminal.",
+          output: "Saindo do Ultron. Voltando ao terminal shell.",
+          ultronActive: false,
           chatActive: false,
+          cwd: session.cwd,
+          persistentSessionId: session.persistentSessionId,
+          durationMs: Date.now() - start,
+        };
+      }
+      if (raw === "/help" || raw === "help") {
+        return {
+          ok: true,
+          output: [
+            "Ultron Interativo — Comandos dentro da ferramenta:",
+            "  <qualquer texto>              Envia direto para a IA (auto-save na sessão)",
+            "  /direct  |  /conversational   Alterna estilo de resposta",
+            "  /trocar <claude|codex|gemini> Troca provedor mantendo contexto",
+            "  /modelo <id>                  Define modelo específico",
+            "  !<comando>                    Executa comando de shell sem sair do Ultron",
+            "  sair  |  /exit                Sai do Ultron e volta ao shell",
+          ].join("\n"),
+          ultronActive: true,
+          chatActive: true,
+          chatProvider: session.provider,
+          chatModel: session.model,
+          cwd: session.cwd,
+          persistentSessionId: session.persistentSessionId,
+          durationMs: Date.now() - start,
+        };
+      }
+      if (raw === "/direct" || raw === "/conversational" || raw === "/conv") {
+        const style = raw === "/direct" ? "direct" : "conversational";
+        saveUltronConfig({ interactionStyle: style }, { scope: "global", projectRoot: req.projectRoot });
+        return {
+          ok: true,
+          output: `Estilo de interação salvo como: ${style}`,
+          ultronActive: true,
+          chatActive: true,
+          chatProvider: session.provider,
+          cwd: session.cwd,
+          persistentSessionId: session.persistentSessionId,
           durationMs: Date.now() - start,
         };
       }
@@ -226,17 +275,22 @@ export class WebTerminalEngine {
           return {
             ok: true,
             output: `Provedor alterado para ${nextProv.toUpperCase()}${session.model ? ` (${session.model})` : ""} (histórico preservado).`,
+            ultronActive: true,
             chatActive: true,
             chatProvider: session.provider,
             chatModel: session.model,
+            cwd: session.cwd,
+            persistentSessionId: session.persistentSessionId,
             durationMs: Date.now() - start,
           };
         }
         return {
           ok: false,
           output: "Use: /trocar claude | codex | gemini",
+          ultronActive: true,
           chatActive: true,
           chatProvider: session.provider,
+          cwd: session.cwd,
           durationMs: Date.now() - start,
         };
       }
@@ -245,88 +299,131 @@ export class WebTerminalEngine {
         return {
           ok: true,
           output: `Modelo ativo alterado para: ${session.model ?? "auto"}`,
+          ultronActive: true,
           chatActive: true,
           chatProvider: session.provider,
           chatModel: session.model,
+          cwd: session.cwd,
+          persistentSessionId: session.persistentSessionId,
           durationMs: Date.now() - start,
         };
       }
+      if (raw.startsWith("!")) {
+        return this.runShellCommand(raw.slice(1).trim(), session, req.sessionId || "default", guardrails, start);
+      }
 
-      return this.runChatTurn(session, raw, req.projectRoot, guardrails, start);
+      const cfg = loadUltronConfig(req.projectRoot);
+      const cal = this.evaluator.getRouterCalibration(req.projectRoot);
+      const cat = this.router.classify(raw);
+      const rec = this.router.route(raw, {
+        learnedBoosts: cal.boosts_by_category[cat] as Partial<Record<ProviderId, number>> | undefined,
+      });
+      if (!session.provider) {
+        session.provider = cfg.defaultProvider ?? rec.primary.provider;
+      }
+      this.emit(
+        req.sessionId || "default",
+        createAgentEvent({
+          type: "router",
+          agentId: "main",
+          provider: session.provider,
+          status: "running",
+          text: `Ultron (${session.provider.toUpperCase()}) · categoria: ${cat} · estilo: ${cfg.interactionStyle}`,
+        })
+      );
+      return this.runChatTurn(session, raw, req.projectRoot, guardrails, start, cfg.interactionStyle);
     }
 
-    // Built-in help & slash commands
-    if (raw === "help" || raw === "/help") {
-      return {
-        ok: true,
-        output: [
-          "Ultron Web Terminal — Comandos disponíveis:",
-          "  <qualquer texto>           Envia direto para a IA (estilo configurado: direct/conversational)",
-          "  /direct  |  /conversational Alterna e salva o estilo de resposta",
-          "  /trocar <claude|codex|gemini> Troca provedor ativo",
-          "  ultron orchestrate --demo  Dispara subagentes paralelos com abas ao vivo",
-          "  ultron auth status|env     Status OAuth + Variáveis de Ambiente",
-          "  ultron models              Lista modelos dos provedores configurados",
-          '  ultron route "<tarefa>"    Simula roteamento calibrado pelo Meta-Harness',
-          "  !<comando> ou git status   Executa shell protegido pelo GuardrailsEngine",
-          "  clear                      Limpa a tela do terminal",
-        ].join("\n"),
-        chatActive: false,
-        durationMs: Date.now() - start,
-      };
-    }
-
-    if (raw === "/direct" || raw === "/conversational" || raw === "/conv") {
-      const style = raw === "/direct" ? "direct" : "conversational";
-      saveUltronConfig({ interactionStyle: style }, { scope: "global", projectRoot: req.projectRoot });
-      return {
-        ok: true,
-        output: `Estilo de interação salvo como: ${style}`,
-        chatActive: session.active,
-        chatProvider: session.provider,
-        durationMs: Date.now() - start,
-      };
-    }
-
-    // Parse Ultron commands
+    // --- MODE B: REAL SHELL TERMINAL (DEFAULT) ---
     const tokens = tokenizeArgs(raw);
     const first = tokens[0]?.toLowerCase();
+
+    if (first === "cd") {
+      const target = tokens.slice(1).join(" ").trim();
+      if (!target) {
+        return {
+          ok: true,
+          output: session.cwd,
+          ultronActive: false,
+          chatActive: false,
+          cwd: session.cwd,
+          durationMs: Date.now() - start,
+        };
+      }
+      const nextDir = path.resolve(session.cwd, target);
+      if (fs.existsSync(nextDir) && fs.statSync(nextDir).isDirectory()) {
+        session.cwd = nextDir;
+        return {
+          ok: true,
+          output: session.cwd,
+          ultronActive: false,
+          chatActive: false,
+          cwd: session.cwd,
+          durationMs: Date.now() - start,
+        };
+      }
+      return {
+        ok: false,
+        output: `Diretório não encontrado: ${nextDir}`,
+        ultronActive: false,
+        chatActive: false,
+        cwd: session.cwd,
+        durationMs: Date.now() - start,
+      };
+    }
 
     if (first === "ultron" || first === "ultron.cmd") {
       const subArgs = tokens.slice(1);
       const sub = subArgs[0];
 
-      // Interactive chat shorthand: `ultron "Crie uma mensagem..."` or `ultron chat ...`
-      if (!sub || sub === "chat" || (!ULTRON_SUBCOMMANDS.has(sub) && !sub.startsWith("-"))) {
-        const promptText = sub === "chat" ? subArgs.slice(1).join(" ").trim() : subArgs.join(" ").trim();
+      // Bare `ultron` or `ultron tui` or `ultron chat` -> enter Ultron interactive tool!
+      if (!sub || sub === "tui" || sub === "chat") {
+        const cfg = loadUltronConfig(req.projectRoot);
+        session.ultronActive = true;
+        session.provider = cfg.defaultProvider ?? "claude";
+        session.model = resolveModelForProvider(session.provider, undefined, req.projectRoot);
+        const promptText = sub === "chat" ? subArgs.slice(1).join(" ").trim() : "";
+        if (promptText) {
+          return this.runChatTurn(session, promptText, req.projectRoot, guardrails, start, cfg.interactionStyle);
+        }
+        return {
+          ok: true,
+          output: [
+            `◆ ULTRON v0.4.0 ativado neste terminal (${session.provider.toUpperCase()} · estilo: ${cfg.interactionStyle}).`,
+            `Digite sua instrução normalmente, /help para comandos ou 'sair' para voltar ao shell.`,
+          ].join("\n"),
+          ultronActive: true,
+          chatActive: true,
+          chatProvider: session.provider,
+          chatModel: session.model,
+          cwd: session.cwd,
+          persistentSessionId: session.persistentSessionId,
+          durationMs: Date.now() - start,
+        };
+      }
+
+      // Direct shorthand `ultron "sua pergunta"`
+      if (!ULTRON_SUBCOMMANDS.has(sub) && !sub.startsWith("-")) {
+        const promptText = subArgs.join(" ").trim();
+        const cfg = loadUltronConfig(req.projectRoot);
         const cal = this.evaluator.getRouterCalibration(req.projectRoot);
-        const cat = this.router.classify(promptText || "conversa geral");
-        const rec = this.router.route(promptText || "conversa geral", {
+        const cat = this.router.classify(promptText);
+        const rec = this.router.route(promptText, {
           learnedBoosts: cal.boosts_by_category[cat] as Partial<Record<ProviderId, number>> | undefined,
         });
-        session.active = true;
-        session.provider = rec.primary.provider;
+        session.provider = cfg.defaultProvider ?? rec.primary.provider;
         session.model = resolveModelForProvider(session.provider, undefined, req.projectRoot);
-        session.history = [];
-
-        if (!promptText) {
-          return {
-            ok: true,
-            output: `Chat interativo iniciado (${session.provider.toUpperCase()}). Digite sua mensagem ou 'sair' para encerrar.`,
-            chatActive: true,
-            chatProvider: session.provider,
-            chatModel: session.model,
-            durationMs: Date.now() - start,
-          };
-        }
-        return this.runChatTurn(session, promptText, req.projectRoot, guardrails, start);
+        session.ultronActive = cfg.interactionStyle === "conversational";
+        return this.runChatTurn(session, promptText, req.projectRoot, guardrails, start, cfg.interactionStyle);
       }
 
       if (sub === "ui") {
         return {
           ok: true,
           output: "O Ultron Dashboard já está ativo nesta interface web!",
+          ultronActive: false,
           chatActive: false,
+          cwd: session.cwd,
           durationMs: Date.now() - start,
         };
       }
@@ -361,7 +458,9 @@ export class WebTerminalEngine {
         return {
           ok: report.results.every((r) => r.ok),
           output: `Orchestrator Run ${report.runId} concluído (${report.results.length} subagentes em ${report.totalDurationMs}ms). Clique nas abas acima para inspecionar cada subagente!`,
+          ultronActive: false,
           chatActive: false,
+          cwd: session.cwd,
           durationMs: report.totalDurationMs,
         };
       }
@@ -376,9 +475,8 @@ export class WebTerminalEngine {
         })
       );
 
-      // Standard Ultron CLI subcommand
       const proc = spawnSync(process.execPath, [CLI_BIN_PATH, ...subArgs, "--project", req.projectRoot], {
-        cwd: req.projectRoot,
+        cwd: session.cwd,
         encoding: "utf8",
         timeout: 60_000,
         env: { ...process.env, NODE_OPTIONS: process.env.NODE_OPTIONS ?? "--use-system-ca" },
@@ -388,44 +486,28 @@ export class WebTerminalEngine {
       return {
         ok: proc.status === 0,
         output: out || "(sem saída)",
+        ultronActive: false,
         chatActive: false,
+        cwd: session.cwd,
         durationMs: Date.now() - start,
       };
     }
 
-    // Explicit shell command (!cmd) or known shell binary -> checked by GuardrailsEngine
-    const isExplicitShell = raw.startsWith("!");
-    const isKnownShell = KNOWN_SHELL_BINARIES.has(first ?? "");
+    // Any other command in shell mode -> execute in real shell (protected by GuardrailsEngine)
+    return this.runShellCommand(raw, session, req.sessionId || "default", guardrails, start);
+  }
 
-    if (!isExplicitShell && !isKnownShell) {
-      // Natural language prompt -> route directly to AI!
-      const cfg = loadUltronConfig(req.projectRoot);
-      const cal = this.evaluator.getRouterCalibration(req.projectRoot);
-      const cat = this.router.classify(raw);
-      const rec = this.router.route(raw, {
-        learnedBoosts: cal.boosts_by_category[cat] as Partial<Record<ProviderId, number>> | undefined,
-      });
-      session.provider = cfg.defaultProvider ?? rec.primary.provider;
-      session.model = resolveModelForProvider(session.provider, undefined, req.projectRoot);
-      session.active = cfg.interactionStyle === "conversational";
-      this.emit(
-        req.sessionId || "default",
-        createAgentEvent({
-          type: "router",
-          agentId: "main",
-          provider: session.provider,
-          status: "running",
-          text: `Roteado para ${session.provider.toUpperCase()} (categoria: ${cat} · estilo: ${cfg.interactionStyle})`,
-        })
-      );
-      return this.runChatTurn(session, raw, req.projectRoot, guardrails, start, cfg.interactionStyle);
-    }
-
-    const shellCmd = isExplicitShell ? raw.slice(1).trim() : raw;
+  private runShellCommand(
+    shellCmd: string,
+    session: TerminalChatSession,
+    sessionId: string,
+    guardrails: GuardrailsEngine,
+    start: number
+  ): TerminalExecResponse {
     const guardCheck = guardrails.checkCommand(shellCmd);
     if (!guardCheck.allowed || guardCheck.requiresApproval) {
       this.emit(
-        req.sessionId || "default",
+        sessionId,
         createAgentEvent({
           type: "error",
           agentId: "main",
@@ -437,13 +519,16 @@ export class WebTerminalEngine {
         ok: false,
         output: `[Guardrail Bloqueado] ${guardCheck.reason ?? "Comando não autorizado pelo modo de autonomia atual."}`,
         blockedByGuardrail: true,
-        chatActive: false,
+        ultronActive: session.ultronActive,
+        chatActive: session.ultronActive,
+        chatProvider: session.provider,
+        cwd: session.cwd,
         durationMs: Date.now() - start,
       };
     }
 
     this.emit(
-      req.sessionId || "default",
+      sessionId,
       createAgentEvent({
         type: "command",
         agentId: "main",
@@ -455,12 +540,12 @@ export class WebTerminalEngine {
     const shellProc =
       process.platform === "win32"
         ? spawnSync("powershell.exe", ["-NoProfile", "-Command", shellCmd], {
-            cwd: req.projectRoot,
+            cwd: session.cwd,
             encoding: "utf8",
             timeout: 30_000,
           })
         : spawnSync("sh", ["-c", shellCmd], {
-            cwd: req.projectRoot,
+            cwd: session.cwd,
             encoding: "utf8",
             timeout: 30_000,
           });
@@ -469,7 +554,10 @@ export class WebTerminalEngine {
     return {
       ok: shellProc.status === 0,
       output: combined || "(comando finalizado sem saída)",
-      chatActive: false,
+      ultronActive: session.ultronActive,
+      chatActive: session.ultronActive,
+      chatProvider: session.provider,
+      cwd: session.cwd,
       durationMs: Date.now() - start,
     };
   }
@@ -539,15 +627,14 @@ export class WebTerminalEngine {
           // Non-fatal
         }
 
-        if (style === "direct") {
-          session.active = false;
-        }
         return {
           ok: true,
           output: res.output,
-          chatActive: session.active,
+          ultronActive: session.ultronActive,
+          chatActive: session.ultronActive,
           chatProvider: prov,
           chatModel: model,
+          cwd: session.cwd,
           persistentSessionId: session.persistentSessionId,
           durationMs: Date.now() - start,
         };
@@ -559,8 +646,10 @@ export class WebTerminalEngine {
     return {
       ok: false,
       output: `[Ultron Erro] Nenhum provedor respondeu ao turno.\nDetalhes:\n- ${errors.join("\n- ")}`,
-      chatActive: session.active,
+      ultronActive: session.ultronActive,
+      chatActive: session.ultronActive,
       chatProvider: session.provider,
+      cwd: session.cwd,
       persistentSessionId: session.persistentSessionId,
       durationMs: Date.now() - start,
     };
