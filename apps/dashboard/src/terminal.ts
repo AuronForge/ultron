@@ -82,6 +82,21 @@ export interface TerminalExecResponse {
   durationMs: number;
 }
 
+function resolveGitBashPath(): string | null {
+  if (process.platform !== "win32") return "/bin/bash";
+  const candidates = [
+    "C:\\Program Files\\Git\\bin\\bash.exe",
+    "C:\\Program Files\\Git\\usr\\bin\\bash.exe",
+    "C:\\Program Files (x86)\\Git\\bin\\bash.exe",
+  ];
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  return null;
+}
+
+const GIT_BASH_BIN = resolveGitBashPath();
+
 function tokenizeArgs(input: string): string[] {
   const tokens: string[] = [];
   const regex = /"([^"]*)"|'([^']*)'|(\S+)/g;
@@ -537,8 +552,14 @@ export class WebTerminalEngine {
       })
     );
 
-    const shellProc =
-      process.platform === "win32"
+    const shellProc = GIT_BASH_BIN
+      ? spawnSync(GIT_BASH_BIN, ["-lc", shellCmd], {
+          cwd: session.cwd,
+          encoding: "utf8",
+          timeout: 30_000,
+          env: { ...process.env, MSYS_NO_PATHCONV: "1" },
+        })
+      : process.platform === "win32"
         ? spawnSync("powershell.exe", ["-NoProfile", "-Command", shellCmd], {
             cwd: session.cwd,
             encoding: "utf8",

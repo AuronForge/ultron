@@ -820,8 +820,13 @@ export async function runUltronTui(
           continue;
         }
         const start = Date.now();
-        const proc =
-          process.platform === "win32"
+        const gitBash =
+          process.platform === "win32" && fs.existsSync("C:\\Program Files\\Git\\bin\\bash.exe")
+            ? "C:\\Program Files\\Git\\bin\\bash.exe"
+            : null;
+        const proc = gitBash
+          ? spawnSync(gitBash, ["-lc", cmd], { cwd: projectRoot, encoding: "utf8" })
+          : process.platform === "win32"
             ? spawnSync("powershell.exe", ["-NoProfile", "-Command", cmd], { cwd: projectRoot, encoding: "utf8" })
             : spawnSync("sh", ["-c", cmd], { cwd: projectRoot, encoding: "utf8" });
         const out = (proc.stdout || proc.stderr || "(sem saída)").trim();

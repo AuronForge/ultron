@@ -514,8 +514,8 @@ document.addEventListener("DOMContentLoaded", () => {
           agentId: "main",
           cmdText: null,
           outText: [
-            `PowerShell · ${customTitle || `Terminal ${state.terminalCounter}`}`,
-            "Digite comandos de terminal normalmente (dir, git status, cd, npm.cmd test) ou digite 'ultron' para entrar na ferramenta.",
+            `Git Bash · ${customTitle || `Terminal ${state.terminalCounter}`}`,
+            "Digite comandos Bash normalmente (ls -la, git status, cd, grep, npm test) ou digite 'ultron' para entrar na ferramenta.",
           ].join("\n"),
           kind: "normal",
         },
@@ -719,9 +719,9 @@ document.addEventListener("DOMContentLoaded", () => {
       promptEl.classList.add("chat-mode");
       inputEl.placeholder = "Digite sua instrução para o Ultron, /help, !<cmd> ou 'sair' para voltar ao shell...";
     } else {
-      promptEl.textContent = `PS ${term.cwdLabel || "Ultron"} >`;
+      promptEl.textContent = `bash ${term.cwdLabel || "Ultron"} $`;
       promptEl.classList.remove("chat-mode");
-      inputEl.placeholder = "Digite um comando de terminal (git status, dir, cd...) ou 'ultron' para entrar na IA...";
+      inputEl.placeholder = "Digite um comando Git Bash (ls -la, git status, cd...) ou 'ultron' para entrar na IA...";
     }
     inputEl.disabled = Boolean(term.busy);
   }
@@ -736,7 +736,7 @@ document.addEventListener("DOMContentLoaded", () => {
   function appendTermBlock(term, cmdText, outText, kind = "normal", agentId = "main") {
     const promptPrefix = term.ultronActive
       ? `ultron (${(term.chatProvider || "claude").toUpperCase()}) ❯`
-      : `PS ${term.cwdLabel || "Ultron"} >`;
+      : `bash ${term.cwdLabel || "Ultron"} $`;
     term.entries.push({
       isEvent: false,
       agentId,
