@@ -113,6 +113,100 @@ TOOLS = [
             "required": ["query"],
         },
     },
+    {
+        "name": "create_session",
+        "description": "Create a persistent multi-day chat session.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string"},
+                "provider": {"type": "string"},
+                "model": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "list_sessions",
+        "description": "List recent persistent chat sessions.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"limit": {"type": "integer", "default": 20}},
+        },
+    },
+    {
+        "name": "get_session_context",
+        "description": "Retrieve session metadata, compacted rolling summary, and recent messages.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session_id": {"type": "string"},
+                "recent_window": {"type": "integer", "default": 6},
+                "include_all": {"type": "boolean", "default": False},
+            },
+            "required": ["session_id"],
+        },
+    },
+    {
+        "name": "append_session_message",
+        "description": "Append a DLP-sanitized message turn to a persistent session with automatic hybrid compaction.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session_id": {"type": "string"},
+                "role": {"type": "string", "enum": ["user", "assistant", "system"]},
+                "content": {"type": "string"},
+                "provider": {"type": "string"},
+                "model": {"type": "string"},
+            },
+            "required": ["session_id", "role", "content"],
+        },
+    },
+    {
+        "name": "compact_session",
+        "description": "Compact older messages of a session into its rolling summary while keeping recent turns fresh.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session_id": {"type": "string"},
+                "keep_recent": {"type": "integer", "default": 6},
+                "custom_summary": {"type": "string"},
+            },
+            "required": ["session_id"],
+        },
+    },
+    {
+        "name": "rename_session",
+        "description": "Rename an existing session.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session_id": {"type": "string"},
+                "title": {"type": "string"},
+            },
+            "required": ["session_id", "title"],
+        },
+    },
+    {
+        "name": "delete_session",
+        "description": "Permanently delete a session and its messages.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"session_id": {"type": "string"}},
+            "required": ["session_id"],
+        },
+    },
+    {
+        "name": "search_sessions",
+        "description": "Search across all past chat sessions using SQLite FTS5.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "limit": {"type": "integer", "default": 8},
+            },
+            "required": ["query"],
+        },
+    },
 ]
 
 
@@ -150,6 +244,40 @@ def _handle_tool_call(store: MemoryStore, name: str, args: dict[str, Any]) -> An
         return store.rag.index_codebase(root_dir=args["root_dir"])
     if name == "search_codebase_rag":
         return store.rag.search(query=args["query"], limit=int(args.get("limit", 6)))
+    if name == "create_session":
+        return store.create_session(
+            title=args.get("title", "Nova Sessão"),
+            provider=args.get("provider"),
+            model=args.get("model"),
+        )
+    if name == "list_sessions":
+        return store.list_sessions(limit=int(args.get("limit", 20)))
+    if name == "get_session_context":
+        return store.get_session_context(
+            session_id=args["session_id"],
+            recent_window=int(args.get("recent_window", 6)),
+            include_all=bool(args.get("include_all", False)),
+        )
+    if name == "append_session_message":
+        return store.append_session_message(
+            session_id=args["session_id"],
+            role=args["role"],
+            content=args["content"],
+            provider=args.get("provider"),
+            model=args.get("model"),
+        )
+    if name == "compact_session":
+        return store.compact_session(
+            session_id=args["session_id"],
+            keep_recent=int(args.get("keep_recent", 6)),
+            custom_summary=args.get("custom_summary"),
+        )
+    if name == "rename_session":
+        return store.rename_session(session_id=args["session_id"], title=args["title"])
+    if name == "delete_session":
+        return store.delete_session(session_id=args["session_id"])
+    if name == "search_sessions":
+        return store.search_sessions(query=args["query"], limit=int(args.get("limit", 8)))
     raise ValueError(f"Unknown tool: {name}")
 
 

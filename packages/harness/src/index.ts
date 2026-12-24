@@ -6,6 +6,7 @@ export * from "./providers.js";
 export * from "./provider-setup.js";
 export * from "./models.js";
 export * from "./memory-client.js";
+export * from "./sessions.js";
 export * from "./evaluator-client.js";
 export * from "./runner.js";
 export * from "./worktree.js";

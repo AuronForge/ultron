@@ -15,6 +15,7 @@ import {
   persistUserEnvVar,
   ProviderRunner,
   resolveModelForProvider,
+  SessionManager,
   TaskRouter,
 } from "@ultron/harness";
 import { WebTerminalEngine } from "./terminal.js";
@@ -98,6 +99,7 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
   const host = options.host ?? "127.0.0.1";
 
   const memory = new McpMemoryClient(projectRoot);
+  const sessions = new SessionManager(projectRoot, memory);
   const evaluator = new EvaluatorClient();
   const router = new TaskRouter();
   const guardrails = new GuardrailsEngine();
@@ -134,6 +136,13 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
           providerGuides: getProviderSetupGuides({ detectedStatuses: providers }),
           models,
           memory: memoryContext,
+          sessions: (() => {
+            try {
+              return sessions.list(15);
+            } catch {
+              return [];
+            }
+          })(),
           telemetry,
           calibration,
           guardrails: guardrails.getConfig(),
@@ -181,11 +190,52 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
         const result = await terminalEngine.execute({
           command: String(body.command ?? ""),
           sessionId: String(body.sessionId ?? "default"),
+          persistentSessionId:
+            typeof body.persistentSessionId === "string" && body.persistentSessionId
+              ? body.persistentSessionId
+              : undefined,
           projectRoot,
           autonomyMode: (body.autonomyMode as AutonomyMode) ?? "assisted",
         });
         sendJson(res, 200, result);
         return;
+      }
+
+      if (pathname === "/api/sessions" && req.method === "GET") {
+        sendJson(res, 200, { sessions: sessions.list(25) });
+        return;
+      }
+
+      if (pathname === "/api/sessions" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const created = sessions.create(
+          String(body.title ?? "Nova Sessão"),
+          body.provider as ProviderId | undefined,
+          typeof body.model === "string" ? body.model : undefined
+        );
+        sendJson(res, 200, created);
+        return;
+      }
+
+      const sessionMatch = pathname.match(/^\/api\/sessions\/([^/]+)(\/compact)?$/);
+      if (sessionMatch) {
+        const sid = decodeURIComponent(sessionMatch[1]);
+        const isCompact = Boolean(sessionMatch[2]);
+        if (isCompact && req.method === "POST") {
+          const result = sessions.compact(sid, 6);
+          sendJson(res, 200, result);
+          return;
+        }
+        if (!isCompact && req.method === "GET") {
+          const ctx = sessions.getContext(sid, 20, true);
+          sendJson(res, 200, ctx);
+          return;
+        }
+        if (!isCompact && req.method === "DELETE") {
+          const del = sessions.delete(sid);
+          sendJson(res, 200, del);
+          return;
+        }
       }
 
       if (pathname === "/api/route" && req.method === "POST") {

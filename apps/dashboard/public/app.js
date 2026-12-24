@@ -12,6 +12,7 @@ const state = {
   termActiveAgent: "all",
   termAgents: {},
   termEntries: [],
+  activePersistentSessionId: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -100,6 +101,51 @@ function renderOverview(data) {
     select.appendChild(optgroup);
   }
   if (prevVal) select.value = prevVal;
+
+  // Sessions List (Persistent Multi-Day Memory)
+  const sessList = $("sessionList");
+  const savedSessions = data.sessions || [];
+  sessList.innerHTML =
+    savedSessions.length === 0
+      ? `<div class="muted" style="font-size:11.5px;padding:0 4px">Nenhuma sessão salva ainda.</div>`
+      : savedSessions
+          .slice(0, 6)
+          .map(
+            (s) => `
+          <div class="session-item ${state.activePersistentSessionId === s.id ? "active" : ""}" data-open-session="${s.id}">
+            <div class="session-item-main">
+              <div class="session-item-title">${s.title}</div>
+              <div class="session-item-meta">${s.last_provider || "ia"} · ${s.message_count} msgs · ${formatTime(s.updated_at)}</div>
+            </div>
+            <button class="session-del-btn" data-del-session="${s.id}" title="Remover sessão">×</button>
+          </div>`
+          )
+          .join("");
+
+  sessList.querySelectorAll("[data-open-session]").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      if (e.target.closest("[data-del-session]")) return;
+      const sid = el.getAttribute("data-open-session");
+      if (sid && window.__ultronLoadSession) window.__ultronLoadSession(sid);
+    });
+  });
+
+  sessList.querySelectorAll("[data-del-session]").forEach((btn) => {
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const sid = btn.getAttribute("data-del-session");
+      try {
+        await api(`/api/sessions/${encodeURIComponent(sid)}`, "DELETE");
+        if (state.activePersistentSessionId === sid) {
+          state.activePersistentSessionId = null;
+        }
+        showToast(`Sessão removida: ${sid}`);
+        refresh();
+      } catch (err) {
+        showToast(`Erro ao remover sessão: ${err.message}`);
+      }
+    });
+  });
 
   // Checkpoints
   const cpList = $("checkpointList");
@@ -604,9 +650,13 @@ document.addEventListener("DOMContentLoaded", () => {
       const res = await api("/api/terminal/exec", "POST", {
         command: trimmed,
         sessionId: state.termSessionId,
+        persistentSessionId: state.activePersistentSessionId,
         autonomyMode: state.autonomyMode,
       });
       state.termEntries.splice(pendingIdx, 1);
+      if (res.persistentSessionId) {
+        state.activePersistentSessionId = res.persistentSessionId;
+      }
       const kind = res.blockedByGuardrail
         ? "guardrail"
         : !res.ok
@@ -646,6 +696,58 @@ document.addEventListener("DOMContentLoaded", () => {
         state.termHistoryIdx = state.termHistory.length;
         e.target.value = "";
       }
+    }
+  });
+
+  window.__ultronLoadSession = async (sid) => {
+    try {
+      const ctx = await api(`/api/sessions/${encodeURIComponent(sid)}`);
+      state.activePersistentSessionId = ctx.session.id;
+      state.termEntries = [];
+      state.termActiveAgent = "all";
+      switchView("terminal");
+      appendTermBlock(
+        null,
+        `◆ Sessão retomada: ${ctx.session.title} (${ctx.session.id} · ${ctx.total_messages} msgs)`,
+        "normal"
+      );
+      if (ctx.summary) {
+        appendTermBlock(null, `[Resumo Compactado]\n${ctx.summary}`, "guardrail");
+      }
+      for (const m of ctx.recent_messages || []) {
+        if (m.role === "user") {
+          appendTermBlock(m.content, null, "normal");
+        } else {
+          appendTermBlock(null, m.content, "chat");
+        }
+      }
+      refresh();
+      showToast(`Sessão "${ctx.session.title}" carregada!`);
+    } catch (err) {
+      showToast(`Erro ao carregar sessão: ${err.message}`);
+    }
+  };
+
+  $("newSessionBtn").addEventListener("click", () => {
+    state.activePersistentSessionId = null;
+    state.termEntries = [];
+    state.termAgents = {};
+    state.termActiveAgent = "all";
+    switchView("terminal");
+    appendTermBlock(null, "◆ Nova sessão iniciada (auto-save ativo).", "normal");
+    refresh();
+  });
+
+  $("compactSessionBtn").addEventListener("click", async () => {
+    if (!state.activePersistentSessionId) {
+      return showToast("Nenhuma sessão persistida ativa para compactar.");
+    }
+    try {
+      const res = await api(`/api/sessions/${encodeURIComponent(state.activePersistentSessionId)}/compact`, "POST");
+      showToast(`Sessão compactada (${res.compacted_messages} turnos antigos condensados).`);
+      refresh();
+    } catch (err) {
+      showToast(`Erro ao compactar: ${err.message}`);
     }
   });
 
