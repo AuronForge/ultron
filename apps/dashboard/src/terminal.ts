@@ -457,6 +457,37 @@ export class WebTerminalEngine {
       };
     }
 
+    // Bare provider CLI names (`claude`, `codex`, `gemini`, `agy`) -> enter Ultron pinned to that provider
+    const bareProviderMap: Record<string, ProviderId> = {
+      claude: "claude",
+      "claude.cmd": "claude",
+      codex: "codex",
+      "codex.cmd": "codex",
+      gemini: "gemini",
+      agy: "gemini",
+    };
+    if (tokens.length === 1 && first && bareProviderMap[first]) {
+      const chosen = bareProviderMap[first];
+      const cfg = loadUltronConfig(req.projectRoot);
+      session.ultronActive = true;
+      session.provider = chosen;
+      session.model = resolveModelForProvider(chosen, undefined, req.projectRoot);
+      return {
+        ok: true,
+        output: [
+          `◆ Sessão ${chosen.toUpperCase()} iniciada via Ultron${session.model ? ` (${session.model})` : ""} · estilo: ${cfg.interactionStyle}.`,
+          `Digite sua instrução, /trocar <claude|codex|gemini>, /help ou 'sair' para voltar ao Git Bash.`,
+        ].join("\n"),
+        ultronActive: true,
+        chatActive: true,
+        chatProvider: session.provider,
+        chatModel: session.model,
+        cwd: session.cwd,
+        persistentSessionId: session.persistentSessionId,
+        durationMs: Date.now() - start,
+      };
+    }
+
     if (first === "ultron" || first === "ultron.cmd") {
       const subArgs = tokens.slice(1);
       const sub = subArgs[0];
