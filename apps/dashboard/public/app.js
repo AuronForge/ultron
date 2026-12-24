@@ -871,6 +871,52 @@ document.addEventListener("DOMContentLoaded", () => {
     term.ws = ws;
   }
 
+  function startInlineTerminalRename(term, titleEl) {
+    if (!titleEl || titleEl.dataset.editing === "1") return;
+    titleEl.dataset.editing = "1";
+    const original = term.title;
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "terminal-rename-input";
+    input.value = original;
+    input.maxLength = 48;
+    input.setAttribute("aria-label", "Renomear terminal");
+
+    titleEl.textContent = "";
+    titleEl.appendChild(input);
+    input.focus();
+    input.select();
+
+    let finished = false;
+    const finish = (save) => {
+      if (finished) return;
+      finished = true;
+      delete titleEl.dataset.editing;
+      const next = input.value.trim();
+      if (save && next) {
+        term.title = next;
+      }
+      titleEl.textContent = term.title;
+      if (term.xterm) {
+        setTimeout(() => term.xterm.focus(), 20);
+      }
+    };
+
+    input.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") {
+        e.preventDefault();
+        finish(true);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        finish(false);
+      }
+    });
+    input.addEventListener("mousedown", (e) => e.stopPropagation());
+    input.addEventListener("blur", () => finish(true));
+  }
+
   function renderTerminalGrid() {
     const grid = $("terminalGrid");
     const activeTab = getActiveTab();
@@ -885,6 +931,8 @@ document.addEventListener("DOMContentLoaded", () => {
     grid.className = `terminal-grid grid-${Math.min(4, Math.max(1, terms.length))}`;
     grid.innerHTML = "";
 
+    const pencilSvg = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 2.5l2 2-8 8H3.5v-2l8-8z"/></svg>`;
+
     for (const term of terms) {
       const pane = document.createElement("div");
       pane.className = `terminal-pane ${term.id === state.activeTerminalId ? "active" : ""}`;
@@ -896,7 +944,8 @@ document.addEventListener("DOMContentLoaded", () => {
         <div class="terminal-pane-header">
           <div class="terminal-pane-left">
             <span class="status-dot pass"></span>
-            <span>${term.title}</span>
+            <span class="terminal-pane-title" data-title-pane="${term.id}" title="Clique duas vezes para renomear"></span>
+            <button class="terminal-rename-btn" data-rename-pane="${term.id}" title="Renomear terminal" aria-label="Renomear terminal">${pencilSvg}</button>
             <span class="muted">· git-bash (ConPTY)</span>
           </div>
           ${closeBtn}
@@ -904,8 +953,25 @@ document.addEventListener("DOMContentLoaded", () => {
         <div class="terminal-screen" data-screen-id="${term.id}"></div>
       `;
 
+      const titleEl = pane.querySelector("[data-title-pane]");
+      if (titleEl) {
+        titleEl.textContent = term.title;
+        titleEl.addEventListener("dblclick", (e) => {
+          e.stopPropagation();
+          startInlineTerminalRename(term, titleEl);
+        });
+      }
+
+      const renameBtn = pane.querySelector("[data-rename-pane]");
+      if (renameBtn && titleEl) {
+        renameBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          startInlineTerminalRename(term, titleEl);
+        });
+      }
+
       pane.addEventListener("mousedown", (e) => {
-        if (e.target.closest("[data-close-pane]")) return;
+        if (e.target.closest("[data-close-pane]") || e.target.closest("[data-rename-pane]") || e.target.closest(".terminal-rename-input")) return;
         setActiveTerminal(term.id);
       });
 
