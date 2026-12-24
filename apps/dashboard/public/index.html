@@ -230,15 +230,47 @@
             <div class="terminal-instances-bar" id="terminalInstancesBar"></div>
             <div class="terminal-chrome">
               <span class="mono terminal-title" id="terminalTitle">ultron-cli · assisted mode</span>
-              <div class="terminal-quick-bar">
-                <button class="term-chip chip-highlight" data-term-cmd="ultron claude">⚡ ultron claude</button>
-                <button class="term-chip" data-term-cmd="ultron orchestrate --demo">▶ orchestrate --demo</button>
-                <button class="term-chip" data-term-cmd="ultron bridge status">bridge status</button>
-                <button class="term-chip" data-term-cmd="ultron auth status">auth status</button>
-                <button class="term-chip" data-term-cmd="ultron models">models</button>
-                <button class="term-chip" data-term-cmd="git status --short">git status</button>
-                <button class="term-chip" id="compactSessionBtn">compactar</button>
-                <button class="term-chip" data-term-cmd="clear">clear</button>
+              <div class="quick-actions-dropdown" id="quickActionsDropdown">
+                <button class="quick-actions-trigger" id="quickActionsBtn" type="button" aria-haspopup="menu" aria-expanded="false">
+                  <span>⚡ Ações rápidas</span>
+                  <span class="quick-actions-caret">▾</span>
+                </button>
+                <div class="quick-actions-menu hidden" id="quickActionsMenu" role="menu">
+                  <button class="quick-action-item highlight" role="menuitem" data-term-cmd="ultron claude">
+                    <span>⚡ ultron claude</span>
+                    <span class="quick-action-hint">Meta-Harness + MCP</span>
+                  </button>
+                  <button class="quick-action-item" role="menuitem" data-term-cmd="ultron orchestrate --demo">
+                    <span>▶ orchestrate --demo</span>
+                    <span class="quick-action-hint">DAG paralelo</span>
+                  </button>
+                  <div class="quick-action-divider"></div>
+                  <button class="quick-action-item" role="menuitem" data-term-cmd="ultron bridge status">
+                    <span>bridge status</span>
+                    <span class="quick-action-hint">MCPs ativos</span>
+                  </button>
+                  <button class="quick-action-item" role="menuitem" data-term-cmd="ultron auth status">
+                    <span>auth status</span>
+                    <span class="quick-action-hint">Provedores</span>
+                  </button>
+                  <button class="quick-action-item" role="menuitem" data-term-cmd="ultron models">
+                    <span>models</span>
+                    <span class="quick-action-hint">Catálogo</span>
+                  </button>
+                  <button class="quick-action-item" role="menuitem" data-term-cmd="git status --short">
+                    <span>git status</span>
+                    <span class="quick-action-hint">Repositório</span>
+                  </button>
+                  <div class="quick-action-divider"></div>
+                  <button class="quick-action-item" role="menuitem" id="compactSessionBtn">
+                    <span>compactar</span>
+                    <span class="quick-action-hint">Condensar sessão</span>
+                  </button>
+                  <button class="quick-action-item" role="menuitem" data-term-cmd="clear">
+                    <span>clear</span>
+                    <span class="quick-action-hint">Limpar tela</span>
+                  </button>
+                </div>
               </div>
             </div>
             <div class="subagent-bar" id="subagentTabs">

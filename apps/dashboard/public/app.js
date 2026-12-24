@@ -1156,7 +1156,35 @@ document.addEventListener("DOMContentLoaded", () => {
     refresh();
   });
 
+  const quickActionsBtn = $("quickActionsBtn");
+  const quickActionsMenu = $("quickActionsMenu");
+  const closeQuickActionsMenu = () => {
+    if (!quickActionsMenu || !quickActionsBtn) return;
+    quickActionsMenu.classList.add("hidden");
+    quickActionsBtn.setAttribute("aria-expanded", "false");
+  };
+
+  if (quickActionsBtn && quickActionsMenu) {
+    quickActionsBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = quickActionsMenu.classList.contains("hidden");
+      quickActionsMenu.classList.toggle("hidden", !willOpen);
+      quickActionsBtn.setAttribute("aria-expanded", String(willOpen));
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest("#quickActionsDropdown")) {
+        closeQuickActionsMenu();
+      }
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeQuickActionsMenu();
+    });
+  }
+
   $("compactSessionBtn").addEventListener("click", async () => {
+    closeQuickActionsMenu();
     const term = getActiveTerminal();
     if (!term || !term.persistentSessionId) {
       return showToast("Nenhuma sessão persistida ativa neste terminal para compactar.");
@@ -1170,9 +1198,10 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  document.querySelectorAll(".term-chip[data-term-cmd]").forEach((chip) => {
-    chip.addEventListener("click", () => {
-      runTerminalCommand(chip.getAttribute("data-term-cmd"));
+  document.querySelectorAll("[data-term-cmd]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      closeQuickActionsMenu();
+      runTerminalCommand(btn.getAttribute("data-term-cmd"));
     });
   });
 
