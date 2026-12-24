@@ -228,12 +228,18 @@
               <div class="window-dots" aria-hidden="true"><span></span><span></span><span></span></div>
               <span class="mono terminal-title" id="terminalTitle">ultron-cli · assisted mode</span>
               <div class="terminal-quick-bar">
+                <button class="term-chip chip-highlight" data-term-cmd="ultron orchestrate --demo">▶ orchestrate --demo</button>
                 <button class="term-chip" data-term-cmd="ultron auth status">auth status</button>
                 <button class="term-chip" data-term-cmd="ultron models">models</button>
                 <button class="term-chip" data-term-cmd="ultron telemetry">telemetry</button>
                 <button class="term-chip" data-term-cmd="git status --short">git status</button>
                 <button class="term-chip" data-term-cmd="clear">clear</button>
               </div>
+            </div>
+            <div class="subagent-bar" id="subagentTabs">
+              <button class="subagent-tab active" data-agent="all">
+                <span class="status-dot pass"></span> All Feed
+              </button>
             </div>
             <div class="terminal-screen" id="terminalScreen"></div>
             <div class="terminal-input-bar">

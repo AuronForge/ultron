@@ -159,6 +159,23 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
         return;
       }
 
+      if (pathname === "/api/terminal/stream" && req.method === "GET") {
+        const sessionId = url.searchParams.get("sessionId") ?? "default";
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache",
+          Connection: "keep-alive",
+        });
+        res.write(`data: ${JSON.stringify({ type: "system", agentId: "main", text: "Live event stream conectado." })}\n\n`);
+        const unsubscribe = terminalEngine.subscribe(sessionId, (event) => {
+          res.write(`data: ${JSON.stringify(event)}\n\n`);
+        });
+        req.on("close", () => {
+          unsubscribe();
+        });
+        return;
+      }
+
       if (pathname === "/api/terminal/exec" && req.method === "POST") {
         const body = await readJsonBody(req);
         const result = await terminalEngine.execute({

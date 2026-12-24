@@ -357,6 +357,71 @@ html, body {
   color: var(--paper);
 }
 
+.term-chip.chip-highlight {
+  background: var(--petrol);
+  border-color: var(--primary);
+  color: var(--paper);
+  font-weight: 600;
+}
+
+.subagent-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  background: #121820;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+}
+
+.subagent-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--ink);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.subagent-tab:hover {
+  border-color: var(--border-bright);
+  color: var(--paper);
+}
+
+.subagent-tab.active {
+  background: var(--petrol);
+  border-color: var(--primary);
+  color: var(--paper);
+  font-weight: 600;
+}
+
+.term-event-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(23, 30, 38, 0.55);
+}
+
+.term-event-badge {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--petrol);
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.term-event-badge.done { background: rgba(16, 185, 129, 0.16); color: var(--pass); }
+.term-event-badge.warn { background: rgba(255, 196, 0, 0.16); color: var(--endorse); }
+.term-event-badge.error { background: rgba(239, 68, 68, 0.16); color: var(--fail); }
+
 .terminal-screen {
   flex: 1;
   padding: 16px;

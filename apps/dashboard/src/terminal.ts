@@ -3,8 +3,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { AutonomyMode, ProviderId } from "@ultron/shared";
 import {
+  AgentStreamEvent,
+  createAgentEvent,
   EvaluatorClient,
   GuardrailsEngine,
+  LeadOrchestrator,
   ProviderRunner,
   resolveModelForProvider,
   TaskRouter,
@@ -92,11 +95,38 @@ function buildWebChatPrompt(history: ChatTurn[]): string {
   return `${system}\n\n## Conversa Atual\n${transcript}\n\nUltron:`;
 }
 
+export type StreamListener = (event: AgentStreamEvent) => void;
+
 export class WebTerminalEngine {
   private readonly sessions = new Map<string, TerminalChatSession>();
+  private readonly listeners = new Map<string, Set<StreamListener>>();
   private readonly router = new TaskRouter();
   private readonly runner = new ProviderRunner();
   private readonly evaluator = new EvaluatorClient();
+
+  subscribe(sessionId: string, listener: StreamListener): () => void {
+    let set = this.listeners.get(sessionId);
+    if (!set) {
+      set = new Set();
+      this.listeners.set(sessionId, set);
+    }
+    set.add(listener);
+    return () => {
+      set?.delete(listener);
+    };
+  }
+
+  private emit(sessionId: string, event: AgentStreamEvent): void {
+    const set = this.listeners.get(sessionId);
+    if (!set) return;
+    for (const listener of set) {
+      try {
+        listener(event);
+      } catch {
+        // Ignore broken SSE client
+      }
+    }
+  }
 
   private getSession(sessionId: string): TerminalChatSession {
     let s = this.sessions.get(sessionId);
@@ -240,6 +270,51 @@ export class WebTerminalEngine {
         };
       }
 
+      if (sub === "orchestrate" && subArgs.includes("--demo")) {
+        const orchestrator = new LeadOrchestrator({
+          projectRoot: req.projectRoot,
+          autonomyMode: req.autonomyMode ?? "assisted",
+          maxParallelSubagents: 3,
+          onLog: () => {},
+          onEvent: (ev) => this.emit(req.sessionId || "default", ev),
+        });
+        const report = await orchestrator.execute({
+          goal: "Auditoria paralela multi-provedor ao vivo",
+          subtasks: [
+            {
+              id: "claude-arch",
+              title: "Claude · Arquitetura",
+              prompt: "Resuma em 2 bullets curtos os guardrails em packages/harness/src/guardrails.ts sem editar arquivos.",
+              mode: "read",
+              provider: "claude",
+            },
+            {
+              id: "gemini-router",
+              title: "Gemini · TaskRouter",
+              prompt: "Resuma em 2 bullets curtos como o TaskRouter decide o provedor em packages/harness/src/router.ts sem editar arquivos.",
+              mode: "read",
+              provider: "gemini",
+            },
+          ],
+        });
+        return {
+          ok: report.results.every((r) => r.ok),
+          output: `Orchestrator Run ${report.runId} concluído (${report.results.length} subagentes em ${report.totalDurationMs}ms). Clique nas abas acima para inspecionar cada subagente!`,
+          chatActive: false,
+          durationMs: report.totalDurationMs,
+        };
+      }
+
+      this.emit(
+        req.sessionId || "default",
+        createAgentEvent({
+          type: "command",
+          agentId: "main",
+          status: "running",
+          text: `$ ${raw}`,
+        })
+      );
+
       // Standard Ultron CLI subcommand
       const proc = spawnSync(process.execPath, [CLI_BIN_PATH, ...subArgs, "--project", req.projectRoot], {
         cwd: req.projectRoot,
@@ -260,6 +335,15 @@ export class WebTerminalEngine {
     // General shell command — strictly checked by GuardrailsEngine
     const guardCheck = guardrails.checkCommand(raw);
     if (!guardCheck.allowed || guardCheck.requiresApproval) {
+      this.emit(
+        req.sessionId || "default",
+        createAgentEvent({
+          type: "error",
+          agentId: "main",
+          status: "warn",
+          text: `[Guardrail] ${guardCheck.reason ?? "Bloqueado"}`,
+        })
+      );
       return {
         ok: false,
         output: `[Guardrail Bloqueado] ${guardCheck.reason ?? "Comando não autorizado pelo modo de autonomia atual."}`,
@@ -268,6 +352,16 @@ export class WebTerminalEngine {
         durationMs: Date.now() - start,
       };
     }
+
+    this.emit(
+      req.sessionId || "default",
+      createAgentEvent({
+        type: "command",
+        agentId: "main",
+        status: "running",
+        text: `$ ${raw}`,
+      })
+    );
 
     const shellProc =
       process.platform === "win32"

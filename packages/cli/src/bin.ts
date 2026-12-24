@@ -10,6 +10,7 @@ import {
   runOAuthLoginCommand,
 } from "./auth-setup.js";
 import { runInteractiveChat } from "./interactive.js";
+import { runUltronTui } from "./tui.js";
 import { startDashboardServer } from "@ultron/dashboard";
 import {
   detectProviders,
@@ -116,6 +117,9 @@ Comandos:
   ultron mcp-config
       Exibe o JSON de configuração do servidor MCP para plugar no Claude CLI / IDEs.
 
+  ultron tui
+      Abre a TUI interativa (estilo Claude/Devin CLI) com feed de comandos ao vivo e navegação entre subagentes.
+
   ultron ui [--port 4310]
       Inicia o Ultron Dashboard Web local (by AuronForge v0.4.0) consumindo o mesmo núcleo.
 `);
@@ -140,6 +144,7 @@ const KNOWN_COMMANDS = new Set([
   "status",
   "mcp-config",
   "ui",
+  "tui",
   "chat",
   "help",
   "--help",
@@ -602,6 +607,11 @@ function main(): void {
     case "ui": {
       const port = typeof flags.port === "string" ? Number(flags.port) : 4310;
       startDashboardServer({ projectRoot, port });
+      break;
+    }
+
+    case "tui": {
+      void runUltronTui(projectRoot);
       break;
     }
 

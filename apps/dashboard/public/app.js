@@ -9,6 +9,9 @@ const state = {
   termHistoryIdx: -1,
   termChatActive: false,
   termChatProvider: null,
+  termActiveAgent: "all",
+  termAgents: {},
+  termEntries: [],
 };
 
 const $ = (id) => document.getElementById(id);
@@ -436,34 +439,128 @@ document.addEventListener("DOMContentLoaded", () => {
   $("openProvidersSetupBtn").addEventListener("click", () => switchView("providers"));
   $("openTerminalQuickBtn").addEventListener("click", () => switchView("terminal"));
 
-  // Web Terminal Engine
+  // Web Terminal Engine (Live SSE + Subagent Switcher)
   let termInitialized = false;
-  function appendTermBlock(cmdText, outText, kind = "normal") {
+  let termEventSource = null;
+
+  function renderSubagentTabs() {
+    const bar = $("subagentTabs");
+    const agentIds = Object.keys(state.termAgents);
+    const tabs = [
+      `<button class="subagent-tab ${state.termActiveAgent === "all" ? "active" : ""}" data-agent="all">
+        <span class="status-dot pass"></span> All Feed
+      </button>`,
+      ...agentIds.map((id) => {
+        const a = state.termAgents[id];
+        const dot = a.status === "running" ? "gold" : a.status === "error" ? "fail" : "pass";
+        const scoreTag = typeof a.score === "number" ? ` · ${a.score}` : "";
+        return `<button class="subagent-tab ${state.termActiveAgent === id ? "active" : ""}" data-agent="${id}">
+          <span class="status-dot ${dot}"></span> ${a.title || id}${scoreTag}
+        </button>`;
+      }),
+    ];
+    bar.innerHTML = tabs.join("");
+    bar.querySelectorAll(".subagent-tab").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.termActiveAgent = btn.getAttribute("data-agent") || "all";
+        renderSubagentTabs();
+        renderTerminalEntries();
+      });
+    });
+  }
+
+  function renderTerminalEntries() {
     const screen = $("terminalScreen");
-    if (cmdText) {
-      const cmdEl = document.createElement("div");
-      cmdEl.className = "term-entry-cmd";
-      cmdEl.textContent = `${$("terminalPrompt").textContent} ${cmdText}`;
-      screen.appendChild(cmdEl);
-    }
-    if (outText) {
-      const outEl = document.createElement("div");
-      outEl.className = `term-entry-out ${kind}`;
-      outEl.textContent = outText;
-      screen.appendChild(outEl);
+    screen.innerHTML = "";
+    const filtered =
+      state.termActiveAgent === "all"
+        ? state.termEntries
+        : state.termEntries.filter((e) => e.agentId === state.termActiveAgent);
+
+    for (const entry of filtered) {
+      if (entry.isEvent) {
+        const row = document.createElement("div");
+        row.className = "term-event-line";
+        const badgeClass =
+          entry.status === "done" ? "done" : entry.status === "warn" ? "warn" : entry.status === "error" ? "error" : "";
+        row.innerHTML = `<span class="term-event-badge ${badgeClass}">${entry.badge}</span><div class="term-entry-out">${entry.text}</div>`;
+        screen.appendChild(row);
+        if (entry.output) {
+          const outEl = document.createElement("div");
+          outEl.className = "term-entry-out chat";
+          outEl.textContent = entry.output;
+          screen.appendChild(outEl);
+        }
+      } else {
+        if (entry.cmdText) {
+          const cmdEl = document.createElement("div");
+          cmdEl.className = "term-entry-cmd";
+          cmdEl.textContent = entry.cmdText;
+          screen.appendChild(cmdEl);
+        }
+        if (entry.outText) {
+          const outEl = document.createElement("div");
+          outEl.className = `term-entry-out ${entry.kind || "normal"}`;
+          outEl.textContent = entry.outText;
+          screen.appendChild(outEl);
+        }
+      }
     }
     screen.scrollTop = screen.scrollHeight;
+  }
+
+  function appendTermBlock(cmdText, outText, kind = "normal", agentId = "main") {
+    state.termEntries.push({
+      isEvent: false,
+      agentId,
+      cmdText: cmdText ? `${$("terminalPrompt").textContent} ${cmdText}` : null,
+      outText,
+      kind,
+    });
+    renderTerminalEntries();
+  }
+
+  function connectTerminalStream() {
+    if (termEventSource) return;
+    termEventSource = new EventSource(`/api/terminal/stream?sessionId=${encodeURIComponent(state.termSessionId)}`);
+    termEventSource.onmessage = (msg) => {
+      try {
+        const ev = JSON.parse(msg.data);
+        if (ev.agentId && ev.agentId !== "main") {
+          state.termAgents[ev.agentId] = {
+            title: ev.title || state.termAgents[ev.agentId]?.title || ev.agentId,
+            provider: ev.provider || state.termAgents[ev.agentId]?.provider,
+            status: ev.status || "running",
+            score: ev.score ?? state.termAgents[ev.agentId]?.score,
+          };
+          renderSubagentTabs();
+        }
+        state.termEntries.push({
+          isEvent: true,
+          agentId: ev.agentId || "main",
+          badge: ev.agentId && ev.agentId !== "main" ? ev.agentId : ev.type || "event",
+          status: ev.status || "running",
+          text: ev.text || "",
+          output: ev.output || "",
+        });
+        renderTerminalEntries();
+      } catch {
+        // Ignore malformed SSE event
+      }
+    };
   }
 
   function initTerminalWelcome() {
     if (termInitialized) return;
     termInitialized = true;
+    connectTerminalStream();
+    renderSubagentTabs();
     appendTermBlock(
       null,
       [
         "ULTRON  v0.4.0 | by AuronForge · providers: claude · codex · gemini",
-        "Digite 'help' para ver comandos, ou 'ultron \"sua instrução\"' para conversar com perguntas de clarificação.",
-        "Comandos de shell passam automaticamente pelo GuardrailsEngine.",
+        "Stream ao vivo ativo. Clique em '▶ orchestrate --demo' para ver subagentes paralelos e navegar entre suas abas,",
+        "ou digite 'ultron \"sua instrução\"' para conversar com perguntas de clarificação.",
       ].join("\n"),
       "normal"
     );
@@ -485,7 +582,11 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!trimmed) return;
 
     if (trimmed === "clear" || trimmed === "cls") {
-      $("terminalScreen").innerHTML = "";
+      state.termEntries = [];
+      state.termAgents = {};
+      state.termActiveAgent = "all";
+      renderSubagentTabs();
+      renderTerminalEntries();
       return;
     }
 
@@ -496,7 +597,7 @@ document.addEventListener("DOMContentLoaded", () => {
     inputEl.value = "";
     inputEl.disabled = true;
     appendTermBlock(trimmed, "executando...", "muted");
-    const pendingEl = $("terminalScreen").lastElementChild;
+    const pendingIdx = state.termEntries.length - 1;
 
     try {
       const res = await api("/api/terminal/exec", "POST", {
@@ -504,7 +605,7 @@ document.addEventListener("DOMContentLoaded", () => {
         sessionId: state.termSessionId,
         autonomyMode: state.autonomyMode,
       });
-      pendingEl.remove();
+      state.termEntries.splice(pendingIdx, 1);
       const kind = res.blockedByGuardrail
         ? "guardrail"
         : !res.ok
@@ -516,8 +617,9 @@ document.addEventListener("DOMContentLoaded", () => {
       state.termChatActive = Boolean(res.chatActive);
       state.termChatProvider = res.chatProvider || null;
       updateTerminalPrompt();
+      refresh();
     } catch (err) {
-      pendingEl.remove();
+      state.termEntries.splice(pendingIdx, 1);
       appendTermBlock(null, `Erro: ${err.message}`, "error");
     } finally {
       inputEl.disabled = false;
