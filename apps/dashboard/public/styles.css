@@ -95,19 +95,6 @@ html, body {
   letter-spacing: -0.03em;
 }
 
-.workspace-pill {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  padding: 5px 12px;
-  border-radius: 8px;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  color: var(--paper);
-}
-
 .topbar-center {
   flex: 1;
   max-width: 440px;

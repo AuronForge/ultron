@@ -47,7 +47,6 @@ function renderOverview(data) {
   state.overview = data;
 
   // Topbar
-  $("workspaceName").textContent = `auronforge / ${data.project.name}`;
   $("versionTag").textContent = `v${data.version}`;
   const installedCount = data.providers.filter((p) => p.installed).length;
   $("activeAisLabel").textContent = `${installedCount}/${data.providers.length} IAs ativas`;
