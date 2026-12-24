@@ -903,6 +903,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
           } else if (e.key === "Enter") {
             const val = inputEl.value;
+            inputEl.value = "";
             term.draft = "";
             runTerminalCommand(val, term.id);
           } else if (e.key === "ArrowUp") {
@@ -1025,6 +1026,8 @@ document.addEventListener("DOMContentLoaded", () => {
     term.historyIdx = term.history.length;
     term.busy = true;
     term.draft = "";
+    const curInput = document.querySelector(`input[data-term-input="${term.id}"]`);
+    if (curInput) curInput.value = "";
 
     appendTermBlock(term, trimmed, null, "normal");
     renderTerminalInstanceTabs();
