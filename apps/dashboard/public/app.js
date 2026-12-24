@@ -215,28 +215,13 @@ function renderOverview(data) {
   const recent = data.telemetry.recent_events || [];
   const latest = recent[0];
   const avgTotal = latest ? Math.round(latest.total_score) : 95;
-  const n1 = latest ? Math.round(latest.level1_score) : 100;
-  const n2 = latest ? Math.round(latest.level2_score) : 92;
 
   $("dagAvgScore").textContent = avgTotal;
-  $("heroScore").textContent = avgTotal;
-  $("n1Pct").textContent = `${n1}%`;
-  $("n1Bar").style.width = `${n1}%`;
-  $("n2Pct").textContent = `${n2}%`;
-  $("n2Bar").style.width = `${n2}%`;
-
-  const badge = $("heroDecision");
   if (avgTotal >= 80) {
-    badge.className = "score-badge pass";
-    badge.textContent = "✓ APTO P/ MERGE";
     $("dagAvgStatus").textContent = "Aprovado no Quality Gate";
   } else if (avgTotal >= 50) {
-    badge.className = "score-badge warn";
-    badge.textContent = "▲ REFINAR";
     $("dagAvgStatus").textContent = "Requer refinamento";
   } else {
-    badge.className = "score-badge fail";
-    badge.textContent = "✕ ESCALAR";
     $("dagAvgStatus").textContent = "Bloqueado pelo Gate";
   }
 
@@ -264,43 +249,6 @@ function renderOverview(data) {
               </div>`;
           })
           .join("");
-
-  // Meta-Harness Insight Card
-  const calStats = data.calibration.provider_stats || [];
-  if (calStats.length > 0) {
-    const top = [...calStats].sort((a, b) => b.recommended_boost - a.recommended_boost)[0];
-    $("metaHeadline").textContent = `${top.provider.toUpperCase()} lidera em "${top.category}" (${top.avg_score}/100 · boost +${top.recommended_boost}).`;
-    $("metaSub").textContent = `Pesos do Router calibrados com base em ${data.telemetry.total_events} execuções deste projeto.`;
-  }
-
-  // Inspector Memory Tab
-  const decisions = data.memory.decisions || [];
-  $("inspectorDecisions").innerHTML =
-    decisions.length === 0
-      ? `<div class="muted">Nenhuma decisão registrada.</div>`
-      : decisions
-          .map(
-            (d) => `<div class="inspector-item"><strong>${d.title}</strong><div class="muted">${d.rationale}</div></div>`
-          )
-          .join("");
-
-  const tasks = data.memory.tasks || [];
-  $("inspectorTasks").innerHTML =
-    tasks.length === 0
-      ? `<div class="muted">Nenhuma tarefa registrada.</div>`
-      : tasks
-          .map(
-            (t) => `<div class="inspector-item">[${t.status}] ${t.title}</div>`
-          )
-          .join("");
-
-  // Inspector Diffs Tab
-  $("gitBranchLabel").textContent = `branch: ${data.project.git.branch}`;
-  const changed = data.project.git.changedFiles || [];
-  $("gitDiffBox").textContent =
-    changed.length === 0
-      ? "Working tree limpa (nenhuma alteração pendente)."
-      : `${changed.join("\n")}\n\n${data.project.git.diffPreview || ""}`;
 }
 
 function renderSecondaryView(view) {
@@ -471,12 +419,6 @@ document.addEventListener("DOMContentLoaded", () => {
     state.autonomyMode = btn.dataset.mode;
     document.querySelectorAll("#autonomySwitch button").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
-    const labels = {
-      safe: "Modo safe: toda edição e comando pede aprovação",
-      assisted: "Modo assisted: merge aguarda aprovação humana",
-      autonomous: "Modo auto: auto-merge se N1 OK e Score >= 85",
-    };
-    $("guardrailModeFoot").textContent = labels[state.autonomyMode];
     $("terminalTitle").textContent = `ultron-cli · ${state.autonomyMode} mode`;
     showToast(`Autonomia alterada para: ${state.autonomyMode}`);
   });
@@ -938,18 +880,6 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  // Inspector Tabs
-  $("inspectorTabs").addEventListener("click", (e) => {
-    const btn = e.target.closest("button[data-tab]");
-    if (!btn) return;
-    const tab = btn.dataset.tab;
-    document.querySelectorAll("#inspectorTabs .tab-btn").forEach((b) => b.classList.remove("active"));
-    btn.classList.add("active");
-    ["quality", "memory", "diffs"].forEach((t) => {
-      $(`tab-${t}`).classList.toggle("hidden", t !== tab);
-    });
-  });
-
   // Global Search (Enter or Ctrl+K)
   document.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
@@ -1004,18 +934,6 @@ document.addEventListener("DOMContentLoaded", () => {
       showToast(`Erro na validação: ${err.message}`);
     } finally {
       btn.disabled = false;
-    }
-  });
-
-  // Copy Handoff Pack
-  $("copyHandoffBtn").addEventListener("click", async () => {
-    const task = $("promptInput").value.trim() || "Continuar desenvolvimento do projeto";
-    try {
-      const res = await api("/api/handoff", "POST", { targetProvider: "gemini", task });
-      await navigator.clipboard.writeText(res.markdown);
-      showToast(`Handoff Pack copiado! (${res.dlp_redactions_count} redações DLP)`);
-    } catch (err) {
-      showToast(`Erro ao gerar handoff: ${err.message}`);
     }
   });
 
