@@ -9,6 +9,14 @@ import {
   runInteractiveAuthSetup,
   runOAuthLoginCommand,
 } from "./auth-setup.js";
+import {
+  BridgeTarget,
+  installBridge,
+  launchSmartClaude,
+  printBridgeStatus,
+  runBridgeHook,
+  uninstallBridge,
+} from "./bridge.js";
 import { runInteractiveChat } from "./interactive.js";
 import { runUltronTui } from "./tui.js";
 import { startDashboardServer } from "@ultron/dashboard";
@@ -123,6 +131,12 @@ Comandos:
   ultron mcp-config
       Exibe o JSON de configuração do servidor MCP para plugar no Claude CLI / IDEs.
 
+  ultron bridge install [claude|codex|gemini|all] | status | uninstall [claude|codex|gemini|all]
+      Conecta os 2 MCPs do Ultron (ultron-memory-rag + ultron-meta-harness) no Claude, Codex e Gemini/Antigravity.
+
+  ultron claude ["<tarefa>"] [--model auto|haiku|sonnet|opus|<id>] [--no-context]
+      Abre o Claude CLI nativo já plugado no MCP do Ultron, escolhendo o modelo mais econômico via Meta-Harness.
+
   ultron sessions
       Lista todas as sessões de chat salvas (auto-save multi-dia) com ID, título e último provedor.
 
@@ -158,6 +172,8 @@ const KNOWN_COMMANDS = new Set([
   "run",
   "status",
   "mcp-config",
+  "bridge",
+  "claude",
   "config",
   "sessions",
   "resume",
@@ -630,7 +646,42 @@ function main(): void {
     }
 
     case "mcp-config": {
-      console.log(JSON.stringify(memory.getMcpServerConfig(), null, 2));
+      console.log(JSON.stringify(memory.getMcpServerConfig(projectRoot), null, 2));
+      break;
+    }
+
+    case "bridge": {
+      const sub = positional[0] ?? "status";
+      const rawTarget = (positional[1] ?? "all").toLowerCase();
+      const target: BridgeTarget =
+        rawTarget === "claude" || rawTarget === "codex" || rawTarget === "gemini" || rawTarget === "all"
+          ? rawTarget
+          : "all";
+      if (sub === "install") {
+        installBridge(projectRoot, target);
+      } else if (sub === "uninstall") {
+        uninstallBridge(projectRoot, target);
+      } else if (sub === "status") {
+        printBridgeStatus(projectRoot);
+      } else if (sub === "hook") {
+        const hookEvent = positional[1] ?? "";
+        runBridgeHook(hookEvent, projectRoot);
+      } else {
+        console.error(
+          `Subcomando desconhecido: bridge ${sub}. Use: install [claude|codex|gemini|all] | status | uninstall [target].`
+        );
+        process.exitCode = 1;
+      }
+      break;
+    }
+
+    case "claude": {
+      launchSmartClaude({
+        projectRoot,
+        task: positional.join(" ").trim() || undefined,
+        model: typeof flags.model === "string" ? flags.model : undefined,
+        noContext: Boolean(flags["no-context"]),
+      });
       break;
     }
 

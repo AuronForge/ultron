@@ -5,14 +5,18 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
+import sqlite3
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
+from .dlp import redact_secrets
 from .store import MemoryStore
 
 PROTOCOL_VERSION = "2024-11-05"
-SERVER_INFO = {"name": "ultron-memory-rag", "version": "0.1.0"}
+SERVER_INFO = {"name": "ultron-memory-rag", "version": "0.2.0"}
 
 TOOLS = [
     {
@@ -207,10 +211,214 @@ TOOLS = [
             "required": ["query"],
         },
     },
+    {
+        "name": "ultron_compact_brief",
+        "description": "Return a token-efficient, DLP-sanitized project & session brief (summary, top decisions, latest checkpoint, optional RAG hits) to save prompt tokens.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task": {"type": "string", "description": "Optional current task to pull top RAG snippets."},
+                "max_chars": {"type": "integer", "default": 1800},
+            },
+        },
+    },
+    {
+        "name": "ultron_recommend_model",
+        "description": "Use Ultron Meta-Harness telemetry and task complexity heuristics to recommend the most cost-effective provider and Claude model tier (haiku/sonnet/opus) to save tokens.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task": {"type": "string"},
+                "provider": {"type": "string", "enum": ["claude", "codex", "gemini"], "default": "claude"},
+                "large_context": {"type": "boolean", "default": False},
+            },
+            "required": ["task"],
+        },
+    },
+    {
+        "name": "ultron_delegate",
+        "description": "Delegate an isolated subtask to another configured AI provider (codex, gemini, or claude) via Ultron CLI and return a concise DLP-sanitized answer to save Claude context & quota.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "provider": {"type": "string", "enum": ["codex", "gemini", "claude"]},
+                "task": {"type": "string"},
+                "model": {"type": "string"},
+            },
+            "required": ["provider", "task"],
+        },
+    },
 ]
 
 
-def _handle_tool_call(store: MemoryStore, name: str, args: dict[str, Any]) -> Any:
+def _load_telemetry_boosts(project_root: Path) -> dict[str, float]:
+    db_path = project_root / ".ultron" / "telemetry.sqlite"
+    if not db_path.exists():
+        return {}
+    try:
+        conn = sqlite3.connect(str(db_path))
+        cur = conn.execute(
+            "SELECT provider, AVG(total_score), COUNT(*) FROM telemetry_events GROUP BY provider"
+        )
+        rows = cur.fetchall()
+        conn.close()
+        boosts: dict[str, float] = {}
+        for provider, avg_score, count in rows:
+            if provider and count and avg_score is not None:
+                # Center around 80 -> +-6 boost capped
+                delta = max(-6.0, min(6.0, (float(avg_score) - 80.0) * 0.25))
+                boosts[str(provider)] = round(delta, 2)
+        return boosts
+    except Exception:
+        return {}
+
+
+def _recommend_model(project_root: Path, task: str, provider: str = "claude", large_context: bool = False) -> dict[str, Any]:
+    text = task.lower()
+    if large_context or re.search(r"reposit[oó]rio inteiro|logs? grandes?|muitos arquivos|large context|codebase|monorepo", text):
+        category = "large-context"
+    elif re.search(r"arquitetura|design|sistema|rfc|planejar|blueprint|escalabilidade|seguran[cç]a|security", text):
+        category = "architecture"
+    elif re.search(r"refator|migra[cç][aã]o|reestrutur|otimiz", text):
+        category = "refactoring"
+    elif re.search(r"bug|erro|corrigir|fix|crash|stack ?trace|debug|falha", text):
+        category = "debugging"
+    elif re.search(r"teste|test|unit[aá]rio|integra[cç][aã]o|e2e|coverage", text):
+        category = "testing"
+    elif re.search(r"doc|readme|explicar|resumir|guia|tutorial|mensagem|texto|commit|lint|format|renomear|typo", text):
+        category = "fast-simple"
+    elif re.search(r"implement|criar|construir|endpoint|feature|componente|api", text):
+        category = "implementation"
+    else:
+        category = "general"
+
+    # Claude tier selection for token economy
+    if category in ("fast-simple",):
+        claude_tier = "haiku"
+        savings_hint = "~70-80% economia de tokens vs Sonnet/Opus"
+    elif category in ("architecture", "refactoring"):
+        claude_tier = "opus"
+        savings_hint = "Raciocínio profundo reservado para arquitetura/refatoração crítica"
+    else:
+        claude_tier = "sonnet"
+        savings_hint = "Equilíbrio ideal entre custo de tokens e qualidade de código"
+
+    # Cross-provider recommendation with Meta-Harness telemetry boosts
+    base_scores = {
+        "claude": {"architecture": 95, "refactoring": 95, "implementation": 94, "debugging": 93, "testing": 88, "fast-simple": 89, "large-context": 84, "general": 90},
+        "codex": {"architecture": 91, "refactoring": 90, "implementation": 92, "debugging": 92, "testing": 94, "fast-simple": 87, "large-context": 82, "general": 89},
+        "gemini": {"architecture": 89, "refactoring": 88, "implementation": 88, "debugging": 87, "testing": 87, "fast-simple": 94, "large-context": 97, "general": 88},
+    }
+    boosts = _load_telemetry_boosts(project_root)
+    ranking = []
+    for p, cat_map in base_scores.items():
+        score = min(100.0, max(0.0, cat_map[category] + boosts.get(p, 0.0)))
+        ranking.append({"provider": p, "score": round(score, 1), "telemetry_boost": boosts.get(p, 0.0)})
+    ranking.sort(key=lambda x: x["score"], reverse=True)
+
+    return {
+        "category": category,
+        "recommended_provider": ranking[0]["provider"],
+        "provider_ranking": ranking,
+        "recommended_claude_model": claude_tier,
+        "token_savings_hint": savings_hint,
+        "meta_harness_boosts": boosts,
+        "requested_provider": provider,
+    }
+
+
+def _build_compact_brief(store: MemoryStore, task: str | None = None, max_chars: int = 1800) -> dict[str, Any]:
+    ctx = store.get_project_context(max_items=5)
+    sessions = store.list_sessions(limit=3)
+    parts: list[str] = []
+
+    meta = ctx.get("meta") or {}
+    if meta.get("project_name"):
+        parts.append(f"Projeto: {meta.get('project_name')} — {meta.get('description', '')}".strip(" —"))
+
+    if sessions:
+        latest = sessions[0]
+        sctx = store.get_session_context(latest["id"], recent_window=3)
+        parts.append(f"Última sessão ({latest['id']}, {latest.get('last_provider') or '?'}): {latest.get('title')}")
+        if sctx.get("session", {}).get("summary"):
+            parts.append(f"Resumo compactado: {sctx['session']['summary']}")
+
+    decisions = ctx.get("decisions") or []
+    if decisions:
+        dec_lines = [f"- {d['title']}: {d['rationale'][:120]}" for d in decisions[:4]]
+        parts.append("Decisões ativas:\n" + "\n".join(dec_lines))
+
+    checkpoints = ctx.get("checkpoints") or []
+    if checkpoints:
+        cp = checkpoints[0]
+        parts.append(f"Último checkpoint ({cp.get('provider', '?')}): {cp.get('summary', '')[:220]}")
+
+    rag_hits: list[dict[str, Any]] = []
+    if task:
+        try:
+            rag_hits = store.rag.search(query=task, limit=3)
+            if rag_hits:
+                hit_lines = [f"- {h.get('file_path', '?')}: {str(h.get('snippet', ''))[:140]}" for h in rag_hits]
+                parts.append("Trechos RAG relevantes:\n" + "\n".join(hit_lines))
+        except Exception:
+            pass
+
+    raw_brief = "\n\n".join(parts)
+    dlp = redact_secrets(raw_brief)
+    clean_brief = dlp.sanitized
+    if len(clean_brief) > max_chars:
+        clean_brief = clean_brief[: max_chars - 3] + "..."
+
+    return {
+        "brief": clean_brief,
+        "approx_tokens": max(1, len(clean_brief) // 4),
+        "dlp_redactions": dlp.redactions_count,
+        "rag_hits_count": len(rag_hits),
+    }
+
+
+def _delegate_to_provider(project_root: Path, provider: str, task: str, model: str | None = None) -> dict[str, Any]:
+    cli_bin = os.environ.get("ULTRON_CLI_BIN")
+    if not cli_bin:
+        candidate = Path(__file__).resolve().parents[3] / "packages" / "cli" / "dist" / "bin.js"
+        cli_bin = str(candidate) if candidate.exists() else ""
+
+    if not cli_bin or not Path(cli_bin).exists():
+        return {"ok": False, "error": "ULTRON_CLI_BIN não encontrado. Rode `npm run build` no Ultron."}
+
+    cmd = ["node", cli_bin, "run", task, "--provider", provider, "--project", str(project_root)]
+    if model:
+        cmd.extend(["--model", model])
+
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(project_root),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=90,
+        )
+        raw_out = (proc.stdout or "").strip() or (proc.stderr or "").strip()
+        dlp = redact_secrets(raw_out)
+        clean_out = dlp.sanitized
+        if len(clean_out) > 4000:
+            clean_out = clean_out[:3997] + "..."
+        return {
+            "ok": proc.returncode == 0,
+            "provider": provider,
+            "exit_code": proc.returncode,
+            "output": clean_out,
+            "dlp_redactions": dlp.redactions_count,
+        }
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "provider": provider, "error": "Timeout (90s) ao delegar subtarefa."}
+    except Exception as exc:
+        return {"ok": False, "provider": provider, "error": str(exc)}
+
+
+def _handle_tool_call(store: MemoryStore, name: str, args: dict[str, Any], project_root: Path) -> Any:
     if name == "get_project_context":
         return store.get_project_context(max_items=int(args.get("max_items", 10)))
     if name == "log_decision":
@@ -278,10 +486,30 @@ def _handle_tool_call(store: MemoryStore, name: str, args: dict[str, Any]) -> An
         return store.delete_session(session_id=args["session_id"])
     if name == "search_sessions":
         return store.search_sessions(query=args["query"], limit=int(args.get("limit", 8)))
+    if name == "ultron_compact_brief":
+        return _build_compact_brief(
+            store,
+            task=args.get("task"),
+            max_chars=int(args.get("max_chars", 1800)),
+        )
+    if name == "ultron_recommend_model":
+        return _recommend_model(
+            project_root=project_root,
+            task=args["task"],
+            provider=args.get("provider", "claude"),
+            large_context=bool(args.get("large_context", False)),
+        )
+    if name == "ultron_delegate":
+        return _delegate_to_provider(
+            project_root=project_root,
+            provider=args["provider"],
+            task=args["task"],
+            model=args.get("model"),
+        )
     raise ValueError(f"Unknown tool: {name}")
 
 
-def handle_rpc_message(store: MemoryStore, msg: dict[str, Any]) -> dict[str, Any] | None:
+def handle_rpc_message(store: MemoryStore, msg: dict[str, Any], project_root: Path | None = None) -> dict[str, Any] | None:
     method = msg.get("method")
     msg_id = msg.get("id")
 
@@ -311,7 +539,8 @@ def handle_rpc_message(store: MemoryStore, msg: dict[str, Any]) -> dict[str, Any
         tool_name = params.get("name", "")
         arguments = params.get("arguments", {}) or {}
         try:
-            data = _handle_tool_call(store, tool_name, arguments)
+            resolved_root = project_root or Path(store.db_path).resolve().parent.parent
+            data = _handle_tool_call(store, tool_name, arguments, resolved_root)
             return {
                 "jsonrpc": "2.0",
                 "id": msg_id,
@@ -346,8 +575,14 @@ def main() -> None:
         default=os.environ.get("ULTRON_MEMORY_DB", str(Path.cwd() / ".ultron" / "memory.sqlite")),
         help="Path to the SQLite memory database.",
     )
+    parser.add_argument(
+        "--project-root",
+        default=os.environ.get("ULTRON_PROJECT_ROOT", ""),
+        help="Project root directory for Meta-Harness telemetry and delegation.",
+    )
     args = parser.parse_args()
     store = MemoryStore(args.db)
+    project_root = Path(args.project_root).resolve() if args.project_root else Path(args.db).resolve().parent.parent
 
     try:
         for line in sys.stdin:
@@ -358,7 +593,7 @@ def main() -> None:
                 msg = json.loads(raw)
             except json.JSONDecodeError:
                 continue
-            response = handle_rpc_message(store, msg)
+            response = handle_rpc_message(store, msg, project_root)
             if response is not None:
                 sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
                 sys.stdout.flush()
