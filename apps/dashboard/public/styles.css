@@ -77,19 +77,6 @@ html, body {
   gap: 12px;
 }
 
-.window-dots {
-  display: flex;
-  gap: 6px;
-  margin-right: 4px;
-}
-
-.window-dots span {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: #273240;
-}
-
 .brand-lockup {
   display: flex;
   align-items: center;
