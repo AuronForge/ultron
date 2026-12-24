@@ -3,6 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { WebSocketServer } from "ws";
 import { AutonomyMode, ProviderId } from "@ultron/shared";
 import {
   detectProviders,
@@ -18,10 +19,27 @@ import {
   SessionManager,
   TaskRouter,
 } from "@ultron/harness";
+import { PtyTerminalManager } from "./pty-manager.js";
 import { WebTerminalEngine } from "./terminal.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "..", "public");
+const ULTRON_ROOT = path.resolve(__dirname, "..", "..", "..");
+
+const XTERM_VENDOR_FILES: Record<string, { file: string; mime: string }> = {
+  "/vendor/xterm/xterm.css": {
+    file: path.join(ULTRON_ROOT, "node_modules", "@xterm", "xterm", "css", "xterm.css"),
+    mime: "text/css; charset=utf-8",
+  },
+  "/vendor/xterm/xterm.js": {
+    file: path.join(ULTRON_ROOT, "node_modules", "@xterm", "xterm", "lib", "xterm.js"),
+    mime: "application/javascript; charset=utf-8",
+  },
+  "/vendor/xterm/addon-fit.js": {
+    file: path.join(ULTRON_ROOT, "node_modules", "@xterm", "addon-fit", "lib", "addon-fit.js"),
+    mime: "application/javascript; charset=utf-8",
+  },
+};
 
 const MIME_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -105,12 +123,31 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
   const guardrails = new GuardrailsEngine();
   const runner = new ProviderRunner();
   const terminalEngine = new WebTerminalEngine();
+  const ptyManager = new PtyTerminalManager(projectRoot);
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", `http://${host}:${port}`);
     const pathname = url.pathname;
 
     try {
+      // --- Vendor xterm.js static files (100% offline) ---
+      const vendorEntry = XTERM_VENDOR_FILES[pathname];
+      if (vendorEntry && req.method === "GET") {
+        if (fs.existsSync(vendorEntry.file)) {
+          res.writeHead(200, { "Content-Type": vendorEntry.mime });
+          fs.createReadStream(vendorEntry.file).pipe(res);
+          return;
+        }
+      }
+
+      const ptyDeleteMatch = pathname.match(/^\/api\/pty\/([^/]+)$/);
+      if (ptyDeleteMatch && req.method === "DELETE") {
+        const ptyId = decodeURIComponent(ptyDeleteMatch[1]);
+        const killed = ptyManager.kill(ptyId);
+        sendJson(res, 200, { killed, id: ptyId });
+        return;
+      }
+
       // --- API Endpoints ---
       if (pathname === "/api/overview" && req.method === "GET") {
         const providers = detectProviders();
@@ -419,6 +456,69 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
         error: err instanceof Error ? err.message : String(err),
       });
     }
+  });
+
+  const wss = new WebSocketServer({ noServer: true });
+
+  server.on("upgrade", (req, socket, head) => {
+    const url = new URL(req.url ?? "/", `http://${host}:${port}`);
+    if (url.pathname !== "/ws/pty") {
+      socket.destroy();
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      const termId = url.searchParams.get("id") || `pty_${Date.now()}`;
+      const cols = Number(url.searchParams.get("cols") || 100);
+      const rows = Number(url.searchParams.get("rows") || 30);
+      const managed = ptyManager.getOrCreate(termId, cols, rows);
+
+      // Replay buffered scrollback so tab/layout switches preserve running TUIs
+      if (managed.scrollback) {
+        ws.send(JSON.stringify({ type: "output", data: managed.scrollback }));
+      }
+
+      const onData = (data: string) => {
+        if (ws.readyState === ws.OPEN) {
+          ws.send(JSON.stringify({ type: "output", data }));
+        }
+      };
+      const onExit = (code: number) => {
+        if (ws.readyState === ws.OPEN) {
+          ws.send(JSON.stringify({ type: "exit", code }));
+        }
+      };
+
+      managed.listeners.add(onData);
+      managed.exitListeners.add(onExit);
+
+      ws.on("message", (raw) => {
+        try {
+          const msg = JSON.parse(raw.toString("utf8")) as {
+            type?: string;
+            data?: string;
+            cols?: number;
+            rows?: number;
+          };
+          if (msg.type === "input" && typeof msg.data === "string") {
+            ptyManager.write(termId, msg.data);
+          } else if (msg.type === "resize" && typeof msg.cols === "number" && typeof msg.rows === "number") {
+            ptyManager.resize(termId, msg.cols, msg.rows);
+          }
+        } catch {
+          // Ignore malformed WS message
+        }
+      });
+
+      ws.on("close", () => {
+        managed.listeners.delete(onData);
+        managed.exitListeners.delete(onExit);
+      });
+    });
+  });
+
+  server.on("close", () => {
+    ptyManager.killAll();
+    wss.close();
   });
 
   server.listen(port, host, () => {
