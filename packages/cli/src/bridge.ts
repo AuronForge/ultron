@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -6,6 +7,51 @@ import { McpMemoryClient } from "@ultron/harness";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CLI_BIN_PATH = path.resolve(__dirname, "bin.js");
+
+export type BridgeTarget = "claude" | "codex" | "gemini" | "all";
+
+interface McpServerSpec {
+  command: string;
+  args: string[];
+  env?: Record<string, string>;
+}
+
+function resolveCodexBin(): string {
+  return process.platform === "win32" ? "codex.cmd" : "codex";
+}
+
+function resolveAgyBin(): string {
+  if (process.platform === "win32") {
+    const localAppData = process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local");
+    const candidate = path.join(localAppData, "agy", "bin", "agy.exe");
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return "agy";
+}
+
+function runCliQuiet(bin: string, args: string[], cwd: string): { ok: boolean; stdout: string; stderr: string } {
+  const isCmd = process.platform === "win32" && bin.toLowerCase().endsWith(".cmd");
+  const res = spawnSync(bin, args, {
+    cwd,
+    encoding: "utf8",
+    shell: isCmd,
+    timeout: 15000,
+  });
+  return {
+    ok: !res.error && res.status === 0,
+    stdout: res.stdout ?? "",
+    stderr: res.stderr ?? (res.error ? res.error.message : ""),
+  };
+}
+
+function getUltronMcpSpecs(projectRoot: string): Record<string, McpServerSpec> {
+  const memory = new McpMemoryClient(projectRoot);
+  if (!fs.existsSync(memory.getDbPath())) {
+    memory.initProjectMeta(path.basename(projectRoot), "Projeto integrado com Ultron MCP Bridge");
+  }
+  const cfg = memory.getMcpServerConfig(projectRoot) as { mcpServers: Record<string, McpServerSpec> };
+  return cfg.mcpServers;
+}
 
 interface CompactBriefResult {
   brief: string;
@@ -147,6 +193,86 @@ export function uninstallClaudeBridge(projectRoot: string): void {
   console.log("Ultron ↔ Claude MCP Bridge removida deste projeto (arquivos e demais configurações preservados).");
 }
 
+export function installCodexBridge(projectRoot: string): void {
+  const specs = getUltronMcpSpecs(projectRoot);
+  const bin = resolveCodexBin();
+  console.log("\nRegistrando MCPs do Ultron no ChatGPT / Codex CLI...");
+  for (const [name, spec] of Object.entries(specs)) {
+    // Remove first for clean idempotent update
+    runCliQuiet(bin, ["mcp", "remove", name], projectRoot);
+    const args: string[] = ["mcp", "add", name];
+    for (const [k, v] of Object.entries(spec.env ?? {})) {
+      args.push("--env", `${k}=${v}`);
+    }
+    args.push("--", spec.command, ...spec.args);
+    const res = runCliQuiet(bin, args, projectRoot);
+    if (res.ok) {
+      console.log(`  [OK] Codex MCP: ${name}`);
+    } else {
+      console.log(`  [ERRO] Codex MCP (${name}): ${res.stderr.trim() || "codex CLI não encontrado"}`);
+    }
+  }
+}
+
+export function uninstallCodexBridge(projectRoot: string): void {
+  const bin = resolveCodexBin();
+  for (const name of ["ultron-memory-rag", "ultron-meta-harness"]) {
+    runCliQuiet(bin, ["mcp", "remove", name], projectRoot);
+  }
+  console.log("  [OK] MCPs do Ultron removidos do Codex CLI.");
+}
+
+export function installGeminiBridge(projectRoot: string): void {
+  const specs = getUltronMcpSpecs(projectRoot);
+  const bin = resolveAgyBin();
+  console.log("\nRegistrando MCPs do Ultron no Gemini / Antigravity CLI (agy)...");
+  for (const [name, spec] of Object.entries(specs)) {
+    const args: string[] = ["mcp", "add"];
+    for (const [k, v] of Object.entries(spec.env ?? {})) {
+      args.push("--env", `${k}=${v}`);
+    }
+    args.push(name, "--", spec.command, ...spec.args);
+    const res = runCliQuiet(bin, args, projectRoot);
+    if (res.ok) {
+      console.log(`  [OK] Antigravity (agy) MCP: ${name}`);
+    } else {
+      console.log(`  [ERRO] Antigravity (agy) MCP (${name}): ${res.stderr.trim() || "agy CLI não encontrado"}`);
+    }
+  }
+}
+
+export function uninstallGeminiBridge(projectRoot: string): void {
+  const bin = resolveAgyBin();
+  for (const name of ["ultron-memory-rag", "ultron-meta-harness"]) {
+    runCliQuiet(bin, ["mcp", "remove", name], projectRoot);
+  }
+  console.log("  [OK] MCPs do Ultron removidos do Antigravity CLI (agy).");
+}
+
+export function installBridge(projectRoot: string, target: BridgeTarget = "all"): void {
+  if (target === "claude" || target === "all") {
+    installClaudeBridge(projectRoot);
+  }
+  if (target === "codex" || target === "all") {
+    installCodexBridge(projectRoot);
+  }
+  if (target === "gemini" || target === "all") {
+    installGeminiBridge(projectRoot);
+  }
+}
+
+export function uninstallBridge(projectRoot: string, target: BridgeTarget = "all"): void {
+  if (target === "claude" || target === "all") {
+    uninstallClaudeBridge(projectRoot);
+  }
+  if (target === "codex" || target === "all") {
+    uninstallCodexBridge(projectRoot);
+  }
+  if (target === "gemini" || target === "all") {
+    uninstallGeminiBridge(projectRoot);
+  }
+}
+
 export function printBridgeStatus(projectRoot: string): void {
   const memory = new McpMemoryClient(projectRoot);
   const mcpJsonPath = path.join(projectRoot, ".mcp.json");
@@ -166,17 +292,37 @@ export function printBridgeStatus(projectRoot: string): void {
   const hasEndHook = hooksJson.includes("bridge hook session-end");
   const hasDb = fs.existsSync(memory.getDbPath());
 
-  console.log("\nStatus da Bridge Ultron ↔ Claude CLI:\n");
-  console.log(`  Projeto:                 ${projectRoot}`);
-  console.log(`  MCP ultron-memory-rag:   ${hasMemoryMcp ? "ATIVO" : "não configurado"}`);
-  console.log(`  MCP ultron-meta-harness: ${hasMetaMcp ? "ATIVO" : "não configurado"}`);
-  console.log(`  Hook SessionStart:       ${hasStartHook ? "ATIVO" : "não configurado"}`);
-  console.log(`  Hook SessionEnd:         ${hasEndHook ? "ATIVO" : "não configurado"}`);
-  console.log(`  Memória SQLite:          ${hasDb ? memory.getDbPath() : "ainda não inicializada"}`);
-  if (!hasMemoryMcp || !hasMetaMcp || !hasStartHook) {
-    console.log("\nPara ativar/atualizar: ultron bridge install claude\n");
+  const codexList = runCliQuiet(resolveCodexBin(), ["mcp", "list"], projectRoot);
+  const codexOut = codexList.stdout;
+  const codexMem = codexList.ok && codexOut.includes("ultron-memory-rag");
+  const codexMeta = codexList.ok && codexOut.includes("ultron-meta-harness");
+
+  const agyList = runCliQuiet(resolveAgyBin(), ["mcp", "list"], projectRoot);
+  const agyOut = agyList.stdout;
+  const agyMem = agyList.ok && agyOut.includes("ultron-memory-rag");
+  const agyMeta = agyList.ok && agyOut.includes("ultron-meta-harness");
+
+  console.log("\nStatus da Bridge Ultron ↔ Provedores (Claude · Codex · Gemini/Antigravity):\n");
+  console.log(`  Projeto:    ${projectRoot}`);
+  console.log(`  Memória DB: ${hasDb ? memory.getDbPath() : "ainda não inicializada"}\n`);
+
+  console.log("  [Claude CLI]");
+  console.log(`    MCP ultron-memory-rag:   ${hasMemoryMcp ? "ATIVO" : "não configurado"}`);
+  console.log(`    MCP ultron-meta-harness: ${hasMetaMcp ? "ATIVO" : "não configurado"}`);
+  console.log(`    Hooks SessionStart/End:  ${hasStartHook && hasEndHook ? "ATIVOS" : "não configurados"}`);
+
+  console.log("\n  [ChatGPT / Codex CLI]");
+  console.log(`    MCP ultron-memory-rag:   ${codexMem ? "ATIVO" : "não configurado"}`);
+  console.log(`    MCP ultron-meta-harness: ${codexMeta ? "ATIVO" : "não configurado"}`);
+
+  console.log("\n  [Gemini / Antigravity CLI (agy)]");
+  console.log(`    MCP ultron-memory-rag:   ${agyMem ? "ATIVO" : "não configurado"}`);
+  console.log(`    MCP ultron-meta-harness: ${agyMeta ? "ATIVO" : "não configurado"}`);
+
+  if (!hasMemoryMcp || !hasMetaMcp || !codexMem || !codexMeta || !agyMem || !agyMeta) {
+    console.log("\nPara instalar em todos os provedores: ultron bridge install all\n");
   } else {
-    console.log("\nTudo pronto! Rode `ultron claude` ou `claude` neste diretório (digite `/mcp` para ver ambos).\n");
+    console.log("\nTodos os 3 provedores estão conectados aos 2 MCPs do Ultron!\n");
   }
 }
 

@@ -10,11 +10,12 @@ import {
   runOAuthLoginCommand,
 } from "./auth-setup.js";
 import {
-  installClaudeBridge,
+  BridgeTarget,
+  installBridge,
   launchSmartClaude,
   printBridgeStatus,
   runBridgeHook,
-  uninstallClaudeBridge,
+  uninstallBridge,
 } from "./bridge.js";
 import { runInteractiveChat } from "./interactive.js";
 import { runUltronTui } from "./tui.js";
@@ -130,8 +131,8 @@ Comandos:
   ultron mcp-config
       Exibe o JSON de configuração do servidor MCP para plugar no Claude CLI / IDEs.
 
-  ultron bridge install [claude] | status | uninstall
-      Integra o cérebro do Ultron (MCP + Meta-Harness + hooks de sessão) diretamente dentro do Claude CLI.
+  ultron bridge install [claude|codex|gemini|all] | status | uninstall [claude|codex|gemini|all]
+      Conecta os 2 MCPs do Ultron (ultron-memory-rag + ultron-meta-harness) no Claude, Codex e Gemini/Antigravity.
 
   ultron claude ["<tarefa>"] [--model auto|haiku|sonnet|opus|<id>] [--no-context]
       Abre o Claude CLI nativo já plugado no MCP do Ultron, escolhendo o modelo mais econômico via Meta-Harness.
@@ -651,17 +652,24 @@ function main(): void {
 
     case "bridge": {
       const sub = positional[0] ?? "status";
+      const rawTarget = (positional[1] ?? "all").toLowerCase();
+      const target: BridgeTarget =
+        rawTarget === "claude" || rawTarget === "codex" || rawTarget === "gemini" || rawTarget === "all"
+          ? rawTarget
+          : "all";
       if (sub === "install") {
-        installClaudeBridge(projectRoot);
+        installBridge(projectRoot, target);
       } else if (sub === "uninstall") {
-        uninstallClaudeBridge(projectRoot);
+        uninstallBridge(projectRoot, target);
       } else if (sub === "status") {
         printBridgeStatus(projectRoot);
       } else if (sub === "hook") {
         const hookEvent = positional[1] ?? "";
         runBridgeHook(hookEvent, projectRoot);
       } else {
-        console.error(`Subcomando desconhecido: bridge ${sub}. Use: install | status | uninstall.`);
+        console.error(
+          `Subcomando desconhecido: bridge ${sub}. Use: install [claude|codex|gemini|all] | status | uninstall [target].`
+        );
         process.exitCode = 1;
       }
       break;
