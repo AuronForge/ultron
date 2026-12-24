@@ -61,7 +61,10 @@
         <div class="sidebar-section">
           <div class="section-label">AMBIENTE</div>
           <nav class="nav-list" id="navList">
-            <button class="nav-item active" data-view="workspace">
+            <button class="nav-item active" data-view="terminal">
+              <span class="nav-glyph">&gt;_</span> Terminal
+            </button>
+            <button class="nav-item" data-view="workspace">
               <span class="nav-glyph">◆</span> Workspace
             </button>
             <button class="nav-item" data-view="dag">
@@ -78,9 +81,6 @@
             </button>
             <button class="nav-item" data-view="providers">
               <span class="nav-glyph">⚙</span> Provedores &amp; Auth
-            </button>
-            <button class="nav-item" data-view="terminal">
-              <span class="nav-glyph">&gt;_</span> Terminal
             </button>
           </nav>
         </div>
@@ -116,8 +116,8 @@
           <div id="searchResultsBody" class="search-results-body"></div>
         </section>
 
-        <!-- VIEW: WORKSPACE (DEFAULT) -->
-        <section id="view-workspace" class="view-pane">
+        <!-- VIEW: WORKSPACE -->
+        <section id="view-workspace" class="view-pane hidden">
           <div class="session-header">
             <div>
               <div class="eyebrow">SESSÃO ATIVA · WORKSPACE MULTI-IA</div>
@@ -216,13 +216,13 @@
               <div class="eyebrow" id="secondaryEyebrow">ULTRON · VISÃO DETALHADA</div>
               <h1 id="secondaryTitle">Detalhes</h1>
             </div>
-            <button class="btn-secondary" id="backToWorkspaceBtn">← Voltar ao Workspace</button>
+            <button class="btn-secondary" id="backToWorkspaceBtn">← Voltar ao Terminal</button>
           </div>
           <div id="secondaryContent" class="secondary-content"></div>
         </section>
 
-        <!-- VIEW: WEB TERMINAL -->
-        <section id="view-terminal" class="view-pane terminal-view hidden">
+        <!-- VIEW: WEB TERMINAL (DEFAULT HOME) -->
+        <section id="view-terminal" class="view-pane terminal-view">
           <div class="terminal-window">
             <div class="terminal-chrome">
               <div class="window-dots" aria-hidden="true"><span></span><span></span><span></span></div>

@@ -3,7 +3,7 @@ const state = {
   autonomyMode: "assisted",
   autoRoute: true,
   parallel: false,
-  activeView: "workspace",
+  activeView: "terminal",
   termSessionId: `web_${Math.random().toString(36).slice(2, 8)}`,
   termHistory: [],
   termHistoryIdx: -1,
@@ -377,7 +377,7 @@ async function refresh() {
   try {
     const data = await api("/api/overview");
     renderOverview(data);
-    if (state.activeView !== "workspace") {
+    if (state.activeView !== "workspace" && state.activeView !== "terminal") {
       renderSecondaryView(state.activeView);
     }
   } catch (err) {
@@ -388,6 +388,8 @@ async function refresh() {
 // Event Wiring
 document.addEventListener("DOMContentLoaded", () => {
   refresh();
+  initTerminalWelcome();
+  setTimeout(() => $("terminalInput").focus(), 50);
 
   // Autonomy Mode Switch
   $("autonomySwitch").addEventListener("click", (e) => {
@@ -430,7 +432,7 @@ document.addEventListener("DOMContentLoaded", () => {
     switchView(btn.dataset.view);
   });
 
-  $("backToWorkspaceBtn").addEventListener("click", () => switchView("workspace"));
+  $("backToWorkspaceBtn").addEventListener("click", () => switchView("terminal"));
   $("openProvidersSetupBtn").addEventListener("click", () => switchView("providers"));
   $("openTerminalQuickBtn").addEventListener("click", () => switchView("terminal"));
 
