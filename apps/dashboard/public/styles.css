@@ -336,14 +336,21 @@ html, body {
 }
 
 .layout-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: transparent;
   border: 1px solid transparent;
   color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  padding: 3px 8px;
+  padding: 4px 7px;
   border-radius: 5px;
   cursor: pointer;
+}
+
+.layout-btn svg {
+  width: 14px;
+  height: 14px;
+  display: block;
 }
 
 .layout-btn:hover {

@@ -698,10 +698,16 @@ document.addEventListener("DOMContentLoaded", () => {
       })
       .join("");
 
+    const layoutIcons = {
+      "1x1": `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2" width="12" height="12" rx="2"/></svg>`,
+      "1x2": `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.75" y="2" width="5.25" height="12" rx="1.5"/><rect x="9" y="2" width="5.25" height="12" rx="1.5"/></svg>`,
+      "2x2": `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.75" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="1.75" y="9" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="9" width="5.25" height="5.25" rx="1.2"/></svg>`,
+    };
+
     const layoutButtons = ["1x1", "1x2", "2x2"]
       .map(
         (mode) =>
-          `<button class="layout-btn ${state.terminalLayout === mode ? "active" : ""}" data-layout-mode="${mode}" title="Exibição ${mode.replace("x", "×")}">${mode.replace("x", "×")}</button>`
+          `<button class="layout-btn ${state.terminalLayout === mode ? "active" : ""}" data-layout-mode="${mode}" title="Layout ${mode.replace("x", "×")}" aria-label="Layout ${mode.replace("x", "×")}">${layoutIcons[mode]}</button>`
       )
       .join("");
 
