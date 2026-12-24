@@ -434,7 +434,7 @@ async function refresh() {
 document.addEventListener("DOMContentLoaded", () => {
   refresh();
   ensureAtLeastOneTerminal();
-  setTimeout(() => $("terminalInput").focus(), 50);
+  setTimeout(() => focusInlineTerminalInput(), 50);
 
   // Autonomy Mode Switch
   $("autonomySwitch").addEventListener("click", (e) => {
@@ -466,7 +466,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (view === "terminal") {
       ensureAtLeastOneTerminal();
       renderActiveTerminal();
-      setTimeout(() => $("terminalInput").focus(), 30);
+      setTimeout(() => focusInlineTerminalInput(), 30);
     } else if (view !== "workspace") {
       renderSecondaryView(view);
     }
@@ -619,7 +619,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const active = getActiveTerminal();
         state.activePersistentSessionId = active ? active.persistentSessionId : null;
         renderActiveTerminal();
-        setTimeout(() => $("terminalInput").focus(), 20);
+        setTimeout(() => focusInlineTerminalInput(), 20);
       });
     });
 
@@ -634,7 +634,7 @@ document.addEventListener("DOMContentLoaded", () => {
     if (addBtn) {
       addBtn.addEventListener("click", () => {
         createTerminalInstance();
-        setTimeout(() => $("terminalInput").focus(), 20);
+        setTimeout(() => focusInlineTerminalInput(), 20);
       });
     }
   }
@@ -667,10 +667,24 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
+  function focusInlineTerminalInput() {
+    const el = $("terminalInput");
+    if (el && !el.disabled) {
+      el.focus();
+    }
+  }
+
+  function getPromptText(term) {
+    return term.ultronActive
+      ? `ultron (${(term.chatProvider || "claude").toUpperCase()}) ❯`
+      : `bash ${term.cwdLabel || "Ultron"} $`;
+  }
+
   function renderTerminalEntries() {
     const term = getActiveTerminal();
     if (!term) return;
     const screen = $("terminalScreen");
+    const prevDraft = $("terminalInput") ? $("terminalInput").value : "";
     screen.innerHTML = "";
     const filtered =
       term.activeAgent === "all"
@@ -706,37 +720,77 @@ document.addEventListener("DOMContentLoaded", () => {
         }
       }
     }
+
+    // Inline active prompt row directly below the last line (real terminal behavior)
+    if (term.activeAgent === "all") {
+      const promptRow = document.createElement("div");
+      promptRow.className = "term-inline-prompt-row";
+
+      const promptSpan = document.createElement("span");
+      promptSpan.className = `terminal-prompt ${term.ultronActive ? "chat-mode" : ""}`;
+      promptSpan.textContent = getPromptText(term);
+      promptRow.appendChild(promptSpan);
+
+      if (term.busy) {
+        const busySpan = document.createElement("span");
+        busySpan.className = "term-inline-busy";
+        busySpan.textContent = "⠋ executando...";
+        promptRow.appendChild(busySpan);
+      } else {
+        const inputEl = document.createElement("input");
+        inputEl.type = "text";
+        inputEl.id = "terminalInput";
+        inputEl.className = "term-inline-input";
+        inputEl.autocomplete = "off";
+        inputEl.spellcheck = false;
+        inputEl.value = prevDraft;
+        inputEl.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            runTerminalCommand(inputEl.value);
+          } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            if (term.historyIdx > 0) {
+              term.historyIdx--;
+              inputEl.value = term.history[term.historyIdx] || "";
+            }
+          } else if (e.key === "ArrowDown") {
+            e.preventDefault();
+            if (term.historyIdx < term.history.length - 1) {
+              term.historyIdx++;
+              inputEl.value = term.history[term.historyIdx] || "";
+            } else {
+              term.historyIdx = term.history.length;
+              inputEl.value = "";
+            }
+          }
+        });
+        promptRow.appendChild(inputEl);
+      }
+      screen.appendChild(promptRow);
+    }
+
     screen.scrollTop = screen.scrollHeight;
   }
 
   function updateTerminalPrompt() {
-    const term = getActiveTerminal();
-    if (!term) return;
-    const promptEl = $("terminalPrompt");
-    const inputEl = $("terminalInput");
-    if (term.ultronActive) {
-      promptEl.textContent = `ultron (${(term.chatProvider || "claude").toUpperCase()}) ❯`;
-      promptEl.classList.add("chat-mode");
-      inputEl.placeholder = "Digite sua instrução para o Ultron, /help, !<cmd> ou 'sair' para voltar ao shell...";
-    } else {
-      promptEl.textContent = `bash ${term.cwdLabel || "Ultron"} $`;
-      promptEl.classList.remove("chat-mode");
-      inputEl.placeholder = "Digite um comando Git Bash (ls -la, git status, cd...) ou 'ultron' para entrar na IA...";
-    }
-    inputEl.disabled = Boolean(term.busy);
+    renderTerminalEntries();
   }
 
   function renderActiveTerminal() {
     renderTerminalInstanceTabs();
     renderSubagentTabs();
     renderTerminalEntries();
-    updateTerminalPrompt();
   }
 
+  // Clicking anywhere on the terminal screen focuses the inline prompt
+  $("terminalScreen").addEventListener("click", () => {
+    const sel = window.getSelection();
+    if (sel && sel.toString().length > 0) return;
+    focusInlineTerminalInput();
+  });
+
   function appendTermBlock(term, cmdText, outText, kind = "normal", agentId = "main") {
-    const promptPrefix = term.ultronActive
-      ? `ultron (${(term.chatProvider || "claude").toUpperCase()}) ❯`
-      : `bash ${term.cwdLabel || "Ultron"} $`;
+    const promptPrefix = getPromptText(term);
     term.entries.push({
       isEvent: false,
       agentId,
@@ -760,6 +814,7 @@ document.addEventListener("DOMContentLoaded", () => {
       term.agents = {};
       term.activeAgent = "all";
       renderActiveTerminal();
+      focusInlineTerminalInput();
       return;
     }
 
@@ -768,11 +823,10 @@ document.addEventListener("DOMContentLoaded", () => {
     term.busy = true;
 
     const inputEl = $("terminalInput");
-    inputEl.value = "";
-    appendTermBlock(term, trimmed, "executando...", "muted");
-    const pendingEntry = term.entries[term.entries.length - 1];
+    if (inputEl) inputEl.value = "";
+    appendTermBlock(term, trimmed, null, "normal");
     renderTerminalInstanceTabs();
-    updateTerminalPrompt();
+    renderTerminalEntries();
 
     try {
       const res = await api("/api/terminal/exec", "POST", {
@@ -782,8 +836,6 @@ document.addEventListener("DOMContentLoaded", () => {
         ultronActive: term.ultronActive,
         autonomyMode: state.autonomyMode,
       });
-      const pIdx = term.entries.indexOf(pendingEntry);
-      if (pIdx !== -1) term.entries.splice(pIdx, 1);
 
       if (res.persistentSessionId) {
         term.persistentSessionId = res.persistentSessionId;
@@ -808,41 +860,16 @@ document.addEventListener("DOMContentLoaded", () => {
       term.chatProvider = res.chatProvider || term.chatProvider;
       refresh();
     } catch (err) {
-      const pIdx = term.entries.indexOf(pendingEntry);
-      if (pIdx !== -1) term.entries.splice(pIdx, 1);
       appendTermBlock(term, null, `Erro: ${err.message}`, "error");
     } finally {
       term.busy = false;
       renderTerminalInstanceTabs();
       if (state.activeTerminalId === term.id) {
-        updateTerminalPrompt();
-        $("terminalInput").focus();
+        renderTerminalEntries();
+        focusInlineTerminalInput();
       }
     }
   }
-
-  $("terminalInput").addEventListener("keydown", (e) => {
-    const term = getActiveTerminal();
-    if (!term) return;
-    if (e.key === "Enter") {
-      runTerminalCommand(e.target.value);
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      if (term.historyIdx > 0) {
-        term.historyIdx--;
-        e.target.value = term.history[term.historyIdx] || "";
-      }
-    } else if (e.key === "ArrowDown") {
-      e.preventDefault();
-      if (term.historyIdx < term.history.length - 1) {
-        term.historyIdx++;
-        e.target.value = term.history[term.historyIdx] || "";
-      } else {
-        term.historyIdx = term.history.length;
-        e.target.value = "";
-      }
-    }
-  });
 
   window.__ultronLoadSession = async (sid) => {
     try {
