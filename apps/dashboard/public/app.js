@@ -434,6 +434,30 @@ async function refresh() {
   }
 }
 
+const XTERM_THEME = {
+  background: "#0B0F14",
+  foreground: "#F5F6F8",
+  cursor: "#00A6E2",
+  cursorAccent: "#0B0F14",
+  selectionBackground: "rgba(0, 166, 226, 0.28)",
+  black: "#101419",
+  red: "#EF4444",
+  green: "#10B981",
+  yellow: "#FFC400",
+  blue: "#00A6E2",
+  magenta: "#C084FC",
+  cyan: "#71D1F6",
+  white: "#F5F6F8",
+  brightBlack: "#64748B",
+  brightRed: "#F87171",
+  brightGreen: "#34D399",
+  brightYellow: "#FDE047",
+  brightBlue: "#38BDF8",
+  brightMagenta: "#D8B4FE",
+  brightCyan: "#A5F3FC",
+  brightWhite: "#FFFFFF",
+};
+
 // Event Wiring
 document.addEventListener("DOMContentLoaded", () => {
   refresh();
@@ -489,30 +513,6 @@ document.addEventListener("DOMContentLoaded", () => {
   $("openTerminalQuickBtn").addEventListener("click", () => switchView("terminal"));
 
   // Multi-Terminal Real ConPTY + xterm.js Matrix Grid (1x1, 1x2, 2x2) + Auto-Tabs
-
-  const XTERM_THEME = {
-    background: "#0B0F14",
-    foreground: "#F5F6F8",
-    cursor: "#00A6E2",
-    cursorAccent: "#0B0F14",
-    selectionBackground: "rgba(0, 166, 226, 0.28)",
-    black: "#101419",
-    red: "#EF4444",
-    green: "#10B981",
-    yellow: "#FFC400",
-    blue: "#00A6E2",
-    magenta: "#C084FC",
-    cyan: "#71D1F6",
-    white: "#F5F6F8",
-    brightBlack: "#64748B",
-    brightRed: "#F87171",
-    brightGreen: "#34D399",
-    brightYellow: "#FDE047",
-    brightBlue: "#38BDF8",
-    brightMagenta: "#D8B4FE",
-    brightCyan: "#A5F3FC",
-    brightWhite: "#FFFFFF",
-  };
 
   function getActiveTab() {
     return state.terminalTabs.find((tab) => tab.id === state.activeTerminalTabId) || state.terminalTabs[0] || null;
