@@ -542,15 +542,17 @@ export class WebTerminalEngine {
       };
     }
 
-    this.emit(
-      sessionId,
-      createAgentEvent({
-        type: "command",
-        agentId: "main",
-        status: "running",
-        text: `$ ${shellCmd}`,
-      })
-    );
+    if (session.ultronActive) {
+      this.emit(
+        sessionId,
+        createAgentEvent({
+          type: "command",
+          agentId: "main",
+          status: "running",
+          text: `$ ${shellCmd}`,
+        })
+      );
+    }
 
     const shellProc = GIT_BASH_BIN
       ? spawnSync(GIT_BASH_BIN, ["-lc", shellCmd], {

@@ -743,10 +743,15 @@ document.addEventListener("DOMContentLoaded", () => {
       promptRow.appendChild(promptSpan);
 
       if (term.busy) {
-        const busySpan = document.createElement("span");
-        busySpan.className = "term-inline-busy";
-        busySpan.textContent = "⠋ executando...";
-        promptRow.appendChild(busySpan);
+        if (term.ultronActive) {
+          const busySpan = document.createElement("span");
+          busySpan.className = "term-inline-busy";
+          busySpan.textContent = "⠋ pensando...";
+          promptRow.appendChild(busySpan);
+        } else {
+          // Real terminal stays quiet while running shell commands
+          promptRow.innerHTML = "";
+        }
       } else {
         const inputEl = document.createElement("input");
         inputEl.type = "text";
