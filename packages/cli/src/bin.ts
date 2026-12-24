@@ -155,7 +155,12 @@ function main(): void {
   const rawArgs = process.argv.slice(2);
   const [command, ...rest] = rawArgs;
 
-  if (!command || command === "help" || command === "--help" || command === "-h") {
+  if (!command) {
+    void runUltronTui(process.cwd());
+    return;
+  }
+
+  if (command === "help" || command === "--help" || command === "-h") {
     printHelp();
     return;
   }
