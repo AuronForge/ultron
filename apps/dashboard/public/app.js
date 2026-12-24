@@ -4,14 +4,13 @@ const state = {
   autoRoute: true,
   parallel: false,
   activeView: "terminal",
-  termSessionId: `web_${Math.random().toString(36).slice(2, 8)}`,
-  termHistory: [],
-  termHistoryIdx: -1,
-  termChatActive: false,
-  termChatProvider: null,
-  termActiveAgent: "all",
-  termAgents: {},
-  termEntries: [],
+  terminals: [],
+  terminalTabs: [],
+  activeTerminalTabId: null,
+  activeTerminalId: null,
+  terminalCounter: 0,
+  tabCounter: 0,
+  terminalLayout: "2x2",
   activePersistentSessionId: null,
 };
 
@@ -435,14 +434,35 @@ async function refresh() {
   }
 }
 
+const XTERM_THEME = {
+  background: "#0B0F14",
+  foreground: "#F5F6F8",
+  cursor: "#00A6E2",
+  cursorAccent: "#0B0F14",
+  selectionBackground: "rgba(0, 166, 226, 0.28)",
+  black: "#101419",
+  red: "#EF4444",
+  green: "#10B981",
+  yellow: "#FFC400",
+  blue: "#00A6E2",
+  magenta: "#C084FC",
+  cyan: "#71D1F6",
+  white: "#F5F6F8",
+  brightBlack: "#64748B",
+  brightRed: "#F87171",
+  brightGreen: "#34D399",
+  brightYellow: "#FDE047",
+  brightBlue: "#38BDF8",
+  brightMagenta: "#D8B4FE",
+  brightCyan: "#A5F3FC",
+  brightWhite: "#FFFFFF",
+};
+
 // Event Wiring
 document.addEventListener("DOMContentLoaded", () => {
-  let termInitialized = false;
-  let termEventSource = null;
-
   refresh();
-  initTerminalWelcome();
-  setTimeout(() => $("terminalInput").focus(), 50);
+  ensureAtLeastOneTerminal();
+  setTimeout(() => focusInlineTerminalInput(), 50);
 
   // Autonomy Mode Switch
   $("autonomySwitch").addEventListener("click", (e) => {
@@ -472,8 +492,9 @@ document.addEventListener("DOMContentLoaded", () => {
     $("view-secondary").classList.toggle("hidden", view === "workspace" || view === "terminal");
 
     if (view === "terminal") {
-      initTerminalWelcome();
-      setTimeout(() => $("terminalInput").focus(), 30);
+      ensureAtLeastOneTerminal();
+      renderActiveTerminal();
+      setTimeout(() => focusInlineTerminalInput(), 30);
     } else if (view !== "workspace") {
       renderSecondaryView(view);
     }
@@ -491,262 +512,412 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   $("openTerminalQuickBtn").addEventListener("click", () => switchView("terminal"));
 
-  // Web Terminal Engine (Live SSE + Subagent Switcher)
+  // Multi-Terminal Real ConPTY + xterm.js Matrix Grid (1x1, 1x2, 2x2) + Auto-Tabs
+
+  function getActiveTab() {
+    return state.terminalTabs.find((tab) => tab.id === state.activeTerminalTabId) || state.terminalTabs[0] || null;
+  }
+
+  function getActiveTerminal() {
+    return state.terminals.find((t) => t.id === state.activeTerminalId) || state.terminals[0] || null;
+  }
+
+  function getTerminalById(id) {
+    return state.terminals.find((t) => t.id === id) || null;
+  }
+
+  function getTabTerminals(tab) {
+    if (!tab) return [];
+    return tab.terminalIds.map((id) => getTerminalById(id)).filter(Boolean);
+  }
+
+  function getLayoutCapacity(layout = state.terminalLayout) {
+    if (layout === "1x1") return 1;
+    if (layout === "1x2") return 2;
+    return 4;
+  }
+
+  function createTerminalTab() {
+    state.tabCounter += 1;
+    const tab = {
+      id: `tab_${state.tabCounter}`,
+      name: `Aba ${state.tabCounter}`,
+      terminalIds: [],
+    };
+    state.terminalTabs.push(tab);
+    state.activeTerminalTabId = tab.id;
+    return tab;
+  }
+
+  function reorganizeTerminalTabs() {
+    const cap = getLayoutCapacity();
+    const allIds = state.terminals.map((t) => t.id);
+    const newTabs = [];
+    for (let i = 0; i < allIds.length; i += cap) {
+      const slice = allIds.slice(i, i + cap);
+      const tabNum = newTabs.length + 1;
+      const tabId = `tab_${tabNum}`;
+      newTabs.push({ id: tabId, name: `Aba ${tabNum}`, terminalIds: slice });
+      for (const tid of slice) {
+        const term = getTerminalById(tid);
+        if (term) term.tabId = tabId;
+      }
+    }
+    state.terminalTabs = newTabs;
+    state.tabCounter = newTabs.length;
+    const ownerTab = newTabs.find((tab) => tab.terminalIds.includes(state.activeTerminalId)) || newTabs[0];
+    state.activeTerminalTabId = ownerTab ? ownerTab.id : null;
+  }
+
+  function disposeXtermUi(term) {
+    if (term.ws) {
+      try {
+        term.ws.close();
+      } catch {
+        // Ignore
+      }
+      term.ws = null;
+    }
+    if (term.xterm) {
+      try {
+        term.xterm.dispose();
+      } catch {
+        // Ignore
+      }
+      term.xterm = null;
+      term.fitAddon = null;
+    }
+  }
+
+  function createTerminalInstance(customTitle) {
+    const cap = getLayoutCapacity();
+    let targetTab = getActiveTab();
+    if (!targetTab || targetTab.terminalIds.length >= cap) {
+      targetTab = createTerminalTab();
+    }
+
+    state.terminalCounter += 1;
+    const id = `pty_${Date.now().toString(36)}_${state.terminalCounter}`;
+    const inst = {
+      id,
+      tabId: targetTab.id,
+      title: customTitle || `Terminal ${state.terminalCounter}`,
+      persistentSessionId: null,
+      xterm: null,
+      fitAddon: null,
+      ws: null,
+      busy: false,
+    };
+
+    state.terminals.push(inst);
+    targetTab.terminalIds.push(inst.id);
+    state.activeTerminalTabId = targetTab.id;
+    state.activeTerminalId = inst.id;
+    renderActiveTerminal();
+    return inst;
+  }
+
+  function closeTerminalInstance(id) {
+    if (state.terminals.length <= 1) {
+      showToast("Pelo menos 1 terminal deve permanecer aberto.");
+      return;
+    }
+    const idx = state.terminals.findIndex((t) => t.id === id);
+    if (idx === -1) return;
+    const [removed] = state.terminals.splice(idx, 1);
+    disposeXtermUi(removed);
+    // Kill underlying ConPTY process cleanly
+    api(`/api/pty/${encodeURIComponent(id)}`, "DELETE").catch(() => {});
+
+    const parentTab = state.terminalTabs.find((tab) => tab.terminalIds.includes(id));
+    if (parentTab) {
+      parentTab.terminalIds = parentTab.terminalIds.filter((tid) => tid !== id);
+      if (parentTab.terminalIds.length === 0 && state.terminalTabs.length > 1) {
+        const tabIdx = state.terminalTabs.findIndex((t) => t.id === parentTab.id);
+        state.terminalTabs.splice(tabIdx, 1);
+        const fallbackTab = state.terminalTabs[Math.max(0, tabIdx - 1)] || state.terminalTabs[0];
+        state.activeTerminalTabId = fallbackTab.id;
+      }
+    }
+
+    const activeTab = getActiveTab();
+    if (state.activeTerminalId === id && activeTab) {
+      const nextId = activeTab.terminalIds[activeTab.terminalIds.length - 1] || state.terminals[0]?.id;
+      state.activeTerminalId = nextId;
+    }
+    renderActiveTerminal();
+  }
+
+  function ensureAtLeastOneTerminal() {
+    if (state.terminals.length === 0) {
+      createTerminalInstance();
+    }
+  }
+
+  function renderTerminalInstanceTabs() {
+    const bar = $("terminalInstancesBar");
+    if (!bar) return;
+    const cap = getLayoutCapacity();
+    const tabsHtml = state.terminalTabs
+      .map((tab) => {
+        const isActive = tab.id === state.activeTerminalTabId;
+        const terms = getTabTerminals(tab);
+        return `
+          <div class="term-instance-tab ${isActive ? "active" : ""}" data-select-tab="${tab.id}">
+            <span class="status-dot pass"></span>
+            <span class="term-instance-title">${tab.name} (${terms.length}/${cap})</span>
+          </div>`;
+      })
+      .join("");
+
+    const layoutIcons = {
+      "1x1": `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2" width="12" height="12" rx="2"/></svg>`,
+      "1x2": `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.75" y="2" width="5.25" height="12" rx="1.5"/><rect x="9" y="2" width="5.25" height="12" rx="1.5"/></svg>`,
+      "2x2": `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="1.75" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="1.75" width="5.25" height="5.25" rx="1.2"/><rect x="1.75" y="9" width="5.25" height="5.25" rx="1.2"/><rect x="9" y="9" width="5.25" height="5.25" rx="1.2"/></svg>`,
+    };
+
+    const layoutButtons = ["1x1", "1x2", "2x2"]
+      .map(
+        (mode) =>
+          `<button class="layout-btn ${state.terminalLayout === mode ? "active" : ""}" data-layout-mode="${mode}" title="Layout ${mode.replace("x", "×")}" aria-label="Layout ${mode.replace("x", "×")}">${layoutIcons[mode]}</button>`
+      )
+      .join("");
+
+    bar.innerHTML = `
+      <div class="terminal-tabs-left">
+        ${tabsHtml}
+        <button class="term-instance-add" id="addTerminalBtn" title="Novo Terminal (+)">+ Novo Terminal</button>
+      </div>
+      <div class="layout-switcher" role="group" aria-label="Layout da matriz de terminais">
+        ${layoutButtons}
+      </div>`;
+
+    bar.querySelectorAll("[data-select-tab]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const tabId = el.getAttribute("data-select-tab");
+        state.activeTerminalTabId = tabId;
+        const tab = getActiveTab();
+        if (tab && !tab.terminalIds.includes(state.activeTerminalId)) {
+          state.activeTerminalId = tab.terminalIds[0] || state.activeTerminalId;
+        }
+        renderActiveTerminal();
+        setTimeout(() => focusInlineTerminalInput(), 50);
+      });
+    });
+
+    bar.querySelectorAll("[data-layout-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextLayout = btn.getAttribute("data-layout-mode");
+        if (!nextLayout || nextLayout === state.terminalLayout) return;
+        state.terminalLayout = nextLayout;
+        reorganizeTerminalTabs();
+        renderActiveTerminal();
+        setTimeout(() => focusInlineTerminalInput(), 50);
+      });
+    });
+
+    const addBtn = $("addTerminalBtn");
+    if (addBtn) {
+      addBtn.addEventListener("click", () => {
+        createTerminalInstance();
+        setTimeout(() => focusInlineTerminalInput(), 50);
+      });
+    }
+  }
 
   function renderSubagentTabs() {
     const bar = $("subagentTabs");
-    const agentIds = Object.keys(state.termAgents);
-    const tabs = [
-      `<button class="subagent-tab ${state.termActiveAgent === "all" ? "active" : ""}" data-agent="all">
-        <span class="status-dot pass"></span> All Feed
-      </button>`,
-      ...agentIds.map((id) => {
-        const a = state.termAgents[id];
-        const dot = a.status === "running" ? "gold" : a.status === "error" ? "fail" : "pass";
-        const scoreTag = typeof a.score === "number" ? ` · ${a.score}` : "";
-        return `<button class="subagent-tab ${state.termActiveAgent === id ? "active" : ""}" data-agent="${id}">
-          <span class="status-dot ${dot}"></span> ${a.title || id}${scoreTag}
-        </button>`;
-      }),
-    ];
-    bar.innerHTML = tabs.join("");
-    bar.querySelectorAll(".subagent-tab").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        state.termActiveAgent = btn.getAttribute("data-agent") || "all";
-        renderSubagentTabs();
-        renderTerminalEntries();
-      });
+    if (bar) bar.classList.add("hidden");
+  }
+
+  function focusInlineTerminalInput(targetTermId) {
+    const term = targetTermId ? getTerminalById(targetTermId) : getActiveTerminal();
+    if (term && term.xterm) {
+      term.xterm.focus();
+    }
+  }
+
+  function setActiveTerminal(termId) {
+    if (state.activeTerminalId === termId) return;
+    state.activeTerminalId = termId;
+    document.querySelectorAll(".terminal-pane").forEach((p) => {
+      p.classList.toggle("active", p.getAttribute("data-pane-id") === termId);
     });
   }
 
-  function renderTerminalEntries() {
-    const screen = $("terminalScreen");
-    screen.innerHTML = "";
-    const filtered =
-      state.termActiveAgent === "all"
-        ? state.termEntries
-        : state.termEntries.filter((e) => e.agentId === state.termActiveAgent);
-
-    for (const entry of filtered) {
-      if (entry.isEvent) {
-        const row = document.createElement("div");
-        row.className = "term-event-line";
-        const badgeClass =
-          entry.status === "done" ? "done" : entry.status === "warn" ? "warn" : entry.status === "error" ? "error" : "";
-        row.innerHTML = `<span class="term-event-badge ${badgeClass}">${entry.badge}</span><div class="term-entry-out">${entry.text}</div>`;
-        screen.appendChild(row);
-        if (entry.output) {
-          const outEl = document.createElement("div");
-          outEl.className = "term-entry-out chat";
-          outEl.textContent = entry.output;
-          screen.appendChild(outEl);
-        }
-      } else {
-        if (entry.cmdText) {
-          const cmdEl = document.createElement("div");
-          cmdEl.className = "term-entry-cmd";
-          cmdEl.textContent = entry.cmdText;
-          screen.appendChild(cmdEl);
-        }
-        if (entry.outText) {
-          const outEl = document.createElement("div");
-          outEl.className = `term-entry-out ${entry.kind || "normal"}`;
-          outEl.textContent = entry.outText;
-          screen.appendChild(outEl);
+  function fitVisibleTerminals() {
+    const activeTab = getActiveTab();
+    if (!activeTab) return;
+    for (const term of getTabTerminals(activeTab)) {
+      if (term.fitAddon && term.xterm) {
+        try {
+          term.fitAddon.fit();
+          if (term.ws && term.ws.readyState === WebSocket.OPEN) {
+            term.ws.send(JSON.stringify({ type: "resize", cols: term.xterm.cols, rows: term.xterm.rows }));
+          }
+        } catch {
+          // Ignore fit errors when hidden
         }
       }
     }
-    screen.scrollTop = screen.scrollHeight;
   }
 
-  function appendTermBlock(cmdText, outText, kind = "normal", agentId = "main") {
-    state.termEntries.push({
-      isEvent: false,
-      agentId,
-      cmdText: cmdText ? `${$("terminalPrompt").textContent} ${cmdText}` : null,
-      outText,
-      kind,
+  function mountXtermIntoPane(term, container) {
+    disposeXtermUi(term);
+
+    const xterm = new window.Terminal({
+      theme: XTERM_THEME,
+      fontFamily: '"JetBrains Mono", Consolas, monospace',
+      fontSize: 12.5,
+      lineHeight: 1.3,
+      cursorBlink: true,
+      scrollback: 3000,
     });
-    renderTerminalEntries();
-  }
+    const fitAddon = new window.FitAddon.FitAddon();
+    xterm.loadAddon(fitAddon);
+    xterm.open(container);
+    fitAddon.fit();
 
-  function connectTerminalStream() {
-    if (termEventSource) return;
-    termEventSource = new EventSource(`/api/terminal/stream?sessionId=${encodeURIComponent(state.termSessionId)}`);
-    termEventSource.onmessage = (msg) => {
+    const wsProto = window.location.protocol === "https:" ? "wss" : "ws";
+    const wsUrl = `${wsProto}://${window.location.host}/ws/pty?id=${encodeURIComponent(term.id)}&cols=${xterm.cols}&rows=${xterm.rows}`;
+    const ws = new WebSocket(wsUrl);
+
+    ws.onmessage = (event) => {
       try {
-        const ev = JSON.parse(msg.data);
-        if (ev.agentId && ev.agentId !== "main") {
-          state.termAgents[ev.agentId] = {
-            title: ev.title || state.termAgents[ev.agentId]?.title || ev.agentId,
-            provider: ev.provider || state.termAgents[ev.agentId]?.provider,
-            status: ev.status || "running",
-            score: ev.score ?? state.termAgents[ev.agentId]?.score,
-          };
-          renderSubagentTabs();
+        const msg = JSON.parse(event.data);
+        if (msg.type === "output" && typeof msg.data === "string") {
+          xterm.write(msg.data);
+        } else if (msg.type === "exit") {
+          xterm.write(`\r\n\x1b[33m[processo encerrado com código ${msg.code}]\x1b[0m\r\n`);
         }
-        state.termEntries.push({
-          isEvent: true,
-          agentId: ev.agentId || "main",
-          badge: ev.agentId && ev.agentId !== "main" ? ev.agentId : ev.type || "event",
-          status: ev.status || "running",
-          text: ev.text || "",
-          output: ev.output || "",
-        });
-        renderTerminalEntries();
       } catch {
-        // Ignore malformed SSE event
+        // Ignore
       }
     };
+
+    xterm.onData((data) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "input", data }));
+      }
+    });
+
+    ws.onopen = () => {
+      try {
+        fitAddon.fit();
+        ws.send(JSON.stringify({ type: "resize", cols: xterm.cols, rows: xterm.rows }));
+      } catch {
+        // Ignore
+      }
+    };
+
+    term.xterm = xterm;
+    term.fitAddon = fitAddon;
+    term.ws = ws;
   }
 
-  function initTerminalWelcome() {
-    if (termInitialized) return;
-    termInitialized = true;
-    connectTerminalStream();
-    renderSubagentTabs();
-    appendTermBlock(
-      null,
-      [
-        "ULTRON  v0.4.0 | by AuronForge · providers: claude · codex · gemini",
-        "Stream ao vivo ativo. Clique em '▶ orchestrate --demo' para ver subagentes paralelos e navegar entre suas abas,",
-        "ou digite 'ultron \"sua instrução\"' para conversar com perguntas de clarificação.",
-      ].join("\n"),
-      "normal"
-    );
-  }
+  function renderTerminalGrid() {
+    const grid = $("terminalGrid");
+    const activeTab = getActiveTab();
+    if (!grid || !activeTab) return;
 
-  function updateTerminalPrompt() {
-    const promptEl = $("terminalPrompt");
-    if (state.termChatActive) {
-      promptEl.textContent = `Você (${(state.termChatProvider || "ULTRON").toUpperCase()}) >`;
-      promptEl.classList.add("chat-mode");
-    } else {
-      promptEl.textContent = "ultron $";
-      promptEl.classList.remove("chat-mode");
+    // Clean up existing UI handles before rebuilding grid (backend ConPTY stays alive!)
+    for (const t of state.terminals) {
+      disposeXtermUi(t);
     }
+
+    const terms = getTabTerminals(activeTab);
+    grid.className = `terminal-grid grid-${Math.min(4, Math.max(1, terms.length))}`;
+    grid.innerHTML = "";
+
+    for (const term of terms) {
+      const pane = document.createElement("div");
+      pane.className = `terminal-pane ${term.id === state.activeTerminalId ? "active" : ""}`;
+      pane.setAttribute("data-pane-id", term.id);
+
+      const closeBtn =
+        state.terminals.length > 1
+          ? `<button class="term-instance-close" data-close-pane="${term.id}" title="Fechar terminal">×</button>`
+          : "";
+
+      pane.innerHTML = `
+        <div class="terminal-pane-header">
+          <div class="terminal-pane-left">
+            <span class="status-dot pass"></span>
+            <span>${term.title}</span>
+            <span class="muted">· git-bash (ConPTY)</span>
+          </div>
+          ${closeBtn}
+        </div>
+        <div class="terminal-screen" data-screen-id="${term.id}"></div>
+      `;
+
+      pane.addEventListener("mousedown", (e) => {
+        if (e.target.closest("[data-close-pane]")) return;
+        setActiveTerminal(term.id);
+      });
+
+      const closeEl = pane.querySelector("[data-close-pane]");
+      if (closeEl) {
+        closeEl.addEventListener("click", (e) => {
+          e.stopPropagation();
+          closeTerminalInstance(term.id);
+        });
+      }
+
+      grid.appendChild(pane);
+      const hostEl = pane.querySelector(".terminal-screen");
+      mountXtermIntoPane(term, hostEl);
+    }
+
+    setTimeout(() => {
+      fitVisibleTerminals();
+      focusInlineTerminalInput();
+    }, 60);
   }
 
-  async function runTerminalCommand(cmd) {
+  function renderActiveTerminal() {
+    renderTerminalInstanceTabs();
+    renderSubagentTabs();
+    renderTerminalGrid();
+  }
+
+  // Auto-refit all xterm panes whenever grid size changes
+  const gridEl = $("terminalGrid");
+  if (gridEl && typeof ResizeObserver !== "undefined") {
+    const ro = new ResizeObserver(() => fitVisibleTerminals());
+    ro.observe(gridEl);
+  }
+
+  function runTerminalCommand(cmd) {
+    const term = getActiveTerminal();
+    if (!term || !term.ws || term.ws.readyState !== WebSocket.OPEN) return;
     const trimmed = cmd.trim();
     if (!trimmed) return;
-
-    if (trimmed === "clear" || trimmed === "cls") {
-      state.termEntries = [];
-      state.termAgents = {};
-      state.termActiveAgent = "all";
-      renderSubagentTabs();
-      renderTerminalEntries();
-      return;
-    }
-
-    state.termHistory.push(trimmed);
-    state.termHistoryIdx = state.termHistory.length;
-
-    const inputEl = $("terminalInput");
-    inputEl.value = "";
-    inputEl.disabled = true;
-    appendTermBlock(trimmed, "executando...", "muted");
-    const pendingIdx = state.termEntries.length - 1;
-
-    try {
-      const res = await api("/api/terminal/exec", "POST", {
-        command: trimmed,
-        sessionId: state.termSessionId,
-        persistentSessionId: state.activePersistentSessionId,
-        autonomyMode: state.autonomyMode,
-      });
-      state.termEntries.splice(pendingIdx, 1);
-      if (res.persistentSessionId) {
-        state.activePersistentSessionId = res.persistentSessionId;
-      }
-      const kind = res.blockedByGuardrail
-        ? "guardrail"
-        : !res.ok
-          ? "error"
-          : res.chatActive
-            ? "chat"
-            : "normal";
-      appendTermBlock(null, res.output, kind);
-      state.termChatActive = Boolean(res.chatActive);
-      state.termChatProvider = res.chatProvider || null;
-      updateTerminalPrompt();
-      refresh();
-    } catch (err) {
-      state.termEntries.splice(pendingIdx, 1);
-      appendTermBlock(null, `Erro: ${err.message}`, "error");
-    } finally {
-      inputEl.disabled = false;
-      inputEl.focus();
-    }
+    term.ws.send(JSON.stringify({ type: "input", data: `${trimmed}\r` }));
+    focusInlineTerminalInput(term.id);
   }
 
-  $("terminalInput").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      runTerminalCommand(e.target.value);
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      if (state.termHistoryIdx > 0) {
-        state.termHistoryIdx--;
-        e.target.value = state.termHistory[state.termHistoryIdx] || "";
-      }
-    } else if (e.key === "ArrowDown") {
-      e.preventDefault();
-      if (state.termHistoryIdx < state.termHistory.length - 1) {
-        state.termHistoryIdx++;
-        e.target.value = state.termHistory[state.termHistoryIdx] || "";
-      } else {
-        state.termHistoryIdx = state.termHistory.length;
-        e.target.value = "";
-      }
-    }
-  });
-
   window.__ultronLoadSession = async (sid) => {
-    try {
-      const ctx = await api(`/api/sessions/${encodeURIComponent(sid)}`);
-      state.activePersistentSessionId = ctx.session.id;
-      state.termEntries = [];
-      state.termActiveAgent = "all";
-      switchView("terminal");
-      appendTermBlock(
-        null,
-        `◆ Sessão retomada: ${ctx.session.title} (${ctx.session.id} · ${ctx.total_messages} msgs)`,
-        "normal"
-      );
-      if (ctx.summary) {
-        appendTermBlock(null, `[Resumo Compactado]\n${ctx.summary}`, "guardrail");
-      }
-      for (const m of ctx.recent_messages || []) {
-        if (m.role === "user") {
-          appendTermBlock(m.content, null, "normal");
-        } else {
-          appendTermBlock(null, m.content, "chat");
-        }
-      }
-      refresh();
-      showToast(`Sessão "${ctx.session.title}" carregada!`);
-    } catch (err) {
-      showToast(`Erro ao carregar sessão: ${err.message}`);
-    }
+    switchView("terminal");
+    ensureAtLeastOneTerminal();
+    setTimeout(() => {
+      runTerminalCommand(`ultron resume ${sid}`);
+    }, 150);
   };
 
   $("newSessionBtn").addEventListener("click", () => {
-    state.activePersistentSessionId = null;
-    state.termEntries = [];
-    state.termAgents = {};
-    state.termActiveAgent = "all";
+    createTerminalInstance();
     switchView("terminal");
-    appendTermBlock(null, "◆ Nova sessão iniciada (auto-save ativo).", "normal");
     refresh();
   });
 
   $("compactSessionBtn").addEventListener("click", async () => {
-    if (!state.activePersistentSessionId) {
-      return showToast("Nenhuma sessão persistida ativa para compactar.");
+    const term = getActiveTerminal();
+    if (!term || !term.persistentSessionId) {
+      return showToast("Nenhuma sessão persistida ativa neste terminal para compactar.");
     }
     try {
-      const res = await api(`/api/sessions/${encodeURIComponent(state.activePersistentSessionId)}/compact`, "POST");
+      const res = await api(`/api/sessions/${encodeURIComponent(term.persistentSessionId)}/compact`, "POST");
       showToast(`Sessão compactada (${res.compacted_messages} turnos antigos condensados).`);
       refresh();
     } catch (err) {

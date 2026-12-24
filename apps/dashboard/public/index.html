@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/vendor/xterm/xterm.css" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -217,6 +218,7 @@
         <!-- VIEW: WEB TERMINAL (DEFAULT HOME) -->
         <section id="view-terminal" class="view-pane terminal-view">
           <div class="terminal-window">
+            <div class="terminal-instances-bar" id="terminalInstancesBar"></div>
             <div class="terminal-chrome">
               <span class="mono terminal-title" id="terminalTitle">ultron-cli · assisted mode</span>
               <div class="terminal-quick-bar">
@@ -234,17 +236,7 @@
                 <span class="status-dot pass"></span> All Feed
               </button>
             </div>
-            <div class="terminal-screen" id="terminalScreen"></div>
-            <div class="terminal-input-bar">
-              <span class="terminal-prompt" id="terminalPrompt">ultron $</span>
-              <input
-                type="text"
-                id="terminalInput"
-                placeholder='Digite um comando (ex: ultron "Crie uma mensagem de natal", ultron models, help)...'
-                autocomplete="off"
-                spellcheck="false"
-              />
-            </div>
+            <div class="terminal-grid grid-1" id="terminalGrid"></div>
           </div>
         </section>
       </main>
@@ -343,6 +335,8 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
+  <script src="/vendor/xterm/xterm.js"></script>
+  <script src="/vendor/xterm/addon-fit.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>
