@@ -8,8 +8,10 @@ import {
   EvaluatorClient,
   GuardrailsEngine,
   LeadOrchestrator,
+  loadUltronConfig,
   ProviderRunner,
   resolveModelForProvider,
+  saveUltronConfig,
   TaskRouter,
 } from "@ultron/harness";
 
@@ -80,12 +82,13 @@ function tokenizeArgs(input: string): string[] {
   return tokens;
 }
 
-function buildWebChatPrompt(history: ChatTurn[]): string {
+function buildWebChatPrompt(history: ChatTurn[], style: "direct" | "conversational"): string {
   const system = [
     "Você é o Ultron, assistente inteligente multi-provedor no terminal web.",
     "- Responda no mesmo idioma do usuário, de forma clara e direta.",
-    "- Se faltarem detalhes importantes (nome, tom, contexto), faça primeiro de 1 a 3 perguntas curtas antes de entregar a versão final.",
-    "- Quando tiver contexto suficiente, entregue a resposta final pronta para uso.",
+    style === "direct"
+      ? "- MODO DIRETO ATIVO: entregue imediatamente a resposta final pronta para uso, sem fazer perguntas de clarificação."
+      : "- MODO CONVERSACIONAL ATIVO: se faltarem detalhes importantes (nome, tom, contexto), faça primeiro de 1 a 3 perguntas curtas antes de entregar a versão final.",
   ].join("\n");
 
   const transcript = history
@@ -94,6 +97,26 @@ function buildWebChatPrompt(history: ChatTurn[]): string {
 
   return `${system}\n\n## Conversa Atual\n${transcript}\n\nUltron:`;
 }
+
+const KNOWN_SHELL_BINARIES = new Set([
+  "git",
+  "npm",
+  "npm.cmd",
+  "npx",
+  "npx.cmd",
+  "node",
+  "python",
+  "py",
+  "dir",
+  "ls",
+  "pwd",
+  "cd",
+  "echo",
+  "cat",
+  "type",
+  "where",
+  "where.exe",
+]);
 
 export type StreamListener = (event: AgentStreamEvent) => void;
 
@@ -205,24 +228,35 @@ export class WebTerminalEngine {
       return this.runChatTurn(session, raw, req.projectRoot, guardrails, start);
     }
 
-    // Built-in help
-    if (raw === "help") {
+    // Built-in help & slash commands
+    if (raw === "help" || raw === "/help") {
       return {
         ok: true,
         output: [
           "Ultron Web Terminal — Comandos disponíveis:",
-          '  ultron "<sua instrução>"   Inicia chat interativo com perguntas de clarificação',
+          "  <qualquer texto>           Envia direto para a IA (estilo configurado: direct/conversational)",
+          "  /direct  |  /conversational Alterna e salva o estilo de resposta",
+          "  /trocar <claude|codex|gemini> Troca provedor ativo",
+          "  ultron orchestrate --demo  Dispara subagentes paralelos com abas ao vivo",
           "  ultron auth status|env     Status OAuth + Variáveis de Ambiente",
           "  ultron models              Lista modelos dos provedores configurados",
           '  ultron route "<tarefa>"    Simula roteamento calibrado pelo Meta-Harness',
-          "  ultron index               Reindexa o repositório no RAG híbrido",
-          '  ultron rag "<consulta>"    Busca híbrida no código',
-          "  ultron telemetry           Resumo de telemetria e scores",
-          "  ultron calibrate           Boosts aprendidos pelo Meta-Harness",
-          "  git status / npm.cmd test  Comandos de shell protegidos pelo GuardrailsEngine",
+          "  !<comando> ou git status   Executa shell protegido pelo GuardrailsEngine",
           "  clear                      Limpa a tela do terminal",
         ].join("\n"),
         chatActive: false,
+        durationMs: Date.now() - start,
+      };
+    }
+
+    if (raw === "/direct" || raw === "/conversational" || raw === "/conv") {
+      const style = raw === "/direct" ? "direct" : "conversational";
+      saveUltronConfig({ interactionStyle: style }, { scope: "global", projectRoot: req.projectRoot });
+      return {
+        ok: true,
+        output: `Estilo de interação salvo como: ${style}`,
+        chatActive: session.active,
+        chatProvider: session.provider,
         durationMs: Date.now() - start,
       };
     }
@@ -332,8 +366,37 @@ export class WebTerminalEngine {
       };
     }
 
-    // General shell command — strictly checked by GuardrailsEngine
-    const guardCheck = guardrails.checkCommand(raw);
+    // Explicit shell command (!cmd) or known shell binary -> checked by GuardrailsEngine
+    const isExplicitShell = raw.startsWith("!");
+    const isKnownShell = KNOWN_SHELL_BINARIES.has(first ?? "");
+
+    if (!isExplicitShell && !isKnownShell) {
+      // Natural language prompt -> route directly to AI!
+      const cfg = loadUltronConfig(req.projectRoot);
+      const cal = this.evaluator.getRouterCalibration(req.projectRoot);
+      const cat = this.router.classify(raw);
+      const rec = this.router.route(raw, {
+        learnedBoosts: cal.boosts_by_category[cat] as Partial<Record<ProviderId, number>> | undefined,
+      });
+      session.provider = cfg.defaultProvider ?? rec.primary.provider;
+      session.model = resolveModelForProvider(session.provider, undefined, req.projectRoot);
+      session.active = cfg.interactionStyle === "conversational";
+      session.history = [];
+      this.emit(
+        req.sessionId || "default",
+        createAgentEvent({
+          type: "router",
+          agentId: "main",
+          provider: session.provider,
+          status: "running",
+          text: `Roteado para ${session.provider.toUpperCase()} (categoria: ${cat} · estilo: ${cfg.interactionStyle})`,
+        })
+      );
+      return this.runChatTurn(session, raw, req.projectRoot, guardrails, start, cfg.interactionStyle);
+    }
+
+    const shellCmd = isExplicitShell ? raw.slice(1).trim() : raw;
+    const guardCheck = guardrails.checkCommand(shellCmd);
     if (!guardCheck.allowed || guardCheck.requiresApproval) {
       this.emit(
         req.sessionId || "default",
@@ -359,18 +422,18 @@ export class WebTerminalEngine {
         type: "command",
         agentId: "main",
         status: "running",
-        text: `$ ${raw}`,
+        text: `$ ${shellCmd}`,
       })
     );
 
     const shellProc =
       process.platform === "win32"
-        ? spawnSync("powershell.exe", ["-NoProfile", "-Command", raw], {
+        ? spawnSync("powershell.exe", ["-NoProfile", "-Command", shellCmd], {
             cwd: req.projectRoot,
             encoding: "utf8",
             timeout: 30_000,
           })
-        : spawnSync("sh", ["-c", raw], {
+        : spawnSync("sh", ["-c", shellCmd], {
             cwd: req.projectRoot,
             encoding: "utf8",
             timeout: 30_000,
@@ -390,10 +453,12 @@ export class WebTerminalEngine {
     userText: string,
     projectRoot: string,
     guardrails: GuardrailsEngine,
-    start: number
+    start: number,
+    styleOverride?: "direct" | "conversational"
   ): Promise<TerminalExecResponse> {
+    const style = styleOverride ?? loadUltronConfig(projectRoot).interactionStyle;
     session.history.push({ role: "user", content: userText });
-    const prompt = buildWebChatPrompt(session.history);
+    const prompt = buildWebChatPrompt(session.history, style);
     const providersToTry: ProviderId[] = [
       session.provider,
       ...(["claude", "gemini", "codex"] as ProviderId[]).filter((p) => p !== session.provider),
@@ -413,10 +478,13 @@ export class WebTerminalEngine {
         session.provider = prov;
         session.model = model;
         session.history.push({ role: "assistant", content: res.output });
+        if (style === "direct") {
+          session.active = false;
+        }
         return {
           ok: true,
           output: res.output,
-          chatActive: true,
+          chatActive: session.active,
           chatProvider: prov,
           chatModel: model,
           durationMs: Date.now() - start,
@@ -426,8 +494,8 @@ export class WebTerminalEngine {
 
     return {
       ok: false,
-      output: "[Ultron Erro] Nenhum provedor respondeu ao turno conversacional.",
-      chatActive: true,
+      output: "[Ultron Erro] Nenhum provedor respondeu ao turno.",
+      chatActive: session.active,
       chatProvider: session.provider,
       durationMs: Date.now() - start,
     };

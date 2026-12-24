@@ -1,5 +1,9 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { loadUltronConfig, saveUltronConfig } from "./config.js";
 import { GuardrailsEngine } from "./guardrails.js";
 import { parseJudgeJsonScore, selectCrossModelJudge } from "./judge.js";
 import { listAvailableModels, resolveModelForProvider } from "./models.js";
@@ -171,4 +175,16 @@ test("getProviderSetupGuides masks env vars and reports required variables per p
   assert.equal(codex?.envVars[0].name, "OPENAI_API_KEY");
   assert.equal(codex?.envVars[0].isSet, true);
   assert.equal(codex?.envVars[0].maskedPreview, "sk-o...abcd");
+});
+
+test("saveUltronConfig and loadUltronConfig persist project interactionStyle", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ultron-cfg-"));
+  try {
+    saveUltronConfig({ interactionStyle: "direct", autonomyMode: "safe" }, { scope: "project", projectRoot: tmpDir });
+    const loaded = loadUltronConfig(tmpDir);
+    assert.equal(loaded.interactionStyle, "direct");
+    assert.equal(loaded.autonomyMode, "safe");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
