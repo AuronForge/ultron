@@ -559,14 +559,70 @@ document.addEventListener("DOMContentLoaded", () => {
     return inst;
   }
 
-  function closeTerminalInstance(id) {
-    if (state.terminals.length <= 1) {
-      showToast("Pelo menos 1 terminal deve permanecer aberto.");
-      return;
-    }
+  function confirmAction(title, message, confirmLabel = "Fechar") {
+    return new Promise((resolve) => {
+      const modal = $("confirmModal");
+      const titleEl = $("confirmModalTitle");
+      const msgEl = $("confirmModalMessage");
+      const cancelBtn = $("confirmModalCancel");
+      const okBtn = $("confirmModalOk");
+      if (!modal || !titleEl || !msgEl || !cancelBtn || !okBtn) {
+        resolve(window.confirm(message));
+        return;
+      }
+
+      titleEl.textContent = title;
+      msgEl.textContent = message;
+      okBtn.textContent = confirmLabel;
+      modal.classList.remove("hidden");
+      okBtn.focus();
+
+      const cleanup = (result) => {
+        modal.classList.add("hidden");
+        cancelBtn.removeEventListener("click", onCancel);
+        okBtn.removeEventListener("click", onOk);
+        modal.removeEventListener("click", onBackdrop);
+        document.removeEventListener("keydown", onKey);
+        resolve(result);
+      };
+
+      const onCancel = () => cleanup(false);
+      const onOk = () => cleanup(true);
+      const onBackdrop = (e) => {
+        if (e.target === modal) cleanup(false);
+      };
+      const onKey = (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          cleanup(false);
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          cleanup(true);
+        }
+      };
+
+      cancelBtn.addEventListener("click", onCancel);
+      okBtn.addEventListener("click", onOk);
+      modal.addEventListener("click", onBackdrop);
+      document.addEventListener("keydown", onKey);
+    });
+  }
+
+  async function closeTerminalInstance(id) {
     const idx = state.terminals.findIndex((t) => t.id === id);
     if (idx === -1) return;
-    const [removed] = state.terminals.splice(idx, 1);
+    const target = state.terminals[idx];
+    const isLast = state.terminals.length <= 1;
+    const msg = isLast
+      ? `Deseja realmente fechar "${target.title}"? O processo em execução será encerrado e um novo terminal limpo será aberto.`
+      : `Deseja realmente fechar "${target.title}"? Qualquer processo em execução neste terminal será encerrado.`;
+
+    const confirmed = await confirmAction("Fechar terminal", msg, "Fechar terminal");
+    if (!confirmed) return;
+
+    const currentIdx = state.terminals.findIndex((t) => t.id === id);
+    if (currentIdx === -1) return;
+    const [removed] = state.terminals.splice(currentIdx, 1);
     disposeXtermUi(removed);
     // Kill underlying ConPTY process cleanly
     api(`/api/pty/${encodeURIComponent(id)}`, "DELETE").catch(() => {});
@@ -574,18 +630,66 @@ document.addEventListener("DOMContentLoaded", () => {
     const parentTab = state.terminalTabs.find((tab) => tab.terminalIds.includes(id));
     if (parentTab) {
       parentTab.terminalIds = parentTab.terminalIds.filter((tid) => tid !== id);
-      if (parentTab.terminalIds.length === 0 && state.terminalTabs.length > 1) {
+      if (parentTab.terminalIds.length === 0) {
         const tabIdx = state.terminalTabs.findIndex((t) => t.id === parentTab.id);
         state.terminalTabs.splice(tabIdx, 1);
-        const fallbackTab = state.terminalTabs[Math.max(0, tabIdx - 1)] || state.terminalTabs[0];
-        state.activeTerminalTabId = fallbackTab.id;
+        const fallbackTab = state.terminalTabs[Math.max(0, tabIdx - 1)] || state.terminalTabs[0] || null;
+        state.activeTerminalTabId = fallbackTab ? fallbackTab.id : null;
       }
+    }
+
+    if (state.terminals.length === 0) {
+      createTerminalInstance();
+      return;
     }
 
     const activeTab = getActiveTab();
     if (state.activeTerminalId === id && activeTab) {
       const nextId = activeTab.terminalIds[activeTab.terminalIds.length - 1] || state.terminals[0]?.id;
       state.activeTerminalId = nextId;
+    }
+    renderActiveTerminal();
+  }
+
+  async function closeTerminalTab(tabId) {
+    const tabIdx = state.terminalTabs.findIndex((t) => t.id === tabId);
+    if (tabIdx === -1) return;
+    const tab = state.terminalTabs[tabIdx];
+    const count = tab.terminalIds.length;
+    const isLastTab = state.terminalTabs.length <= 1;
+    const termLabel = count === 1 ? "1 terminal em execução" : `${count} terminais em execução`;
+    const msg = isLastTab
+      ? `Deseja realmente fechar "${tab.name}" e encerrar ${termLabel}? Uma nova aba limpa será aberta em seguida.`
+      : `Deseja realmente fechar "${tab.name}" e encerrar ${termLabel}?`;
+
+    const confirmed = await confirmAction("Fechar aba", msg, "Fechar aba");
+    if (!confirmed) return;
+
+    const freshIdx = state.terminalTabs.findIndex((t) => t.id === tabId);
+    if (freshIdx === -1) return;
+    const [removedTab] = state.terminalTabs.splice(freshIdx, 1);
+
+    for (const tid of removedTab.terminalIds) {
+      const idx = state.terminals.findIndex((t) => t.id === tid);
+      if (idx !== -1) {
+        const [removedTerm] = state.terminals.splice(idx, 1);
+        disposeXtermUi(removedTerm);
+        api(`/api/pty/${encodeURIComponent(tid)}`, "DELETE").catch(() => {});
+      }
+    }
+
+    if (state.terminals.length === 0 || state.terminalTabs.length === 0) {
+      state.terminalTabs = [];
+      state.activeTerminalTabId = null;
+      state.activeTerminalId = null;
+      createTerminalInstance();
+      return;
+    }
+
+    if (state.activeTerminalTabId === tabId) {
+      const fallbackTab = state.terminalTabs[Math.max(0, freshIdx - 1)] || state.terminalTabs[0];
+      state.activeTerminalTabId = fallbackTab.id;
+      state.activeTerminalId = fallbackTab.terminalIds[0] || state.terminals[0]?.id;
     }
     renderActiveTerminal();
   }
@@ -608,6 +712,7 @@ document.addEventListener("DOMContentLoaded", () => {
           <div class="term-instance-tab ${isActive ? "active" : ""}" data-select-tab="${tab.id}">
             <span class="status-dot pass"></span>
             <span class="term-instance-title">${tab.name} (${terms.length}/${cap})</span>
+            <button class="term-instance-close" data-close-tab="${tab.id}" title="Fechar aba e seus terminais" aria-label="Fechar ${tab.name}">×</button>
           </div>`;
       })
       .join("");
@@ -635,7 +740,8 @@ document.addEventListener("DOMContentLoaded", () => {
       </div>`;
 
     bar.querySelectorAll("[data-select-tab]").forEach((el) => {
-      el.addEventListener("click", () => {
+      el.addEventListener("click", (e) => {
+        if (e.target.closest("[data-close-tab]")) return;
         const tabId = el.getAttribute("data-select-tab");
         state.activeTerminalTabId = tabId;
         const tab = getActiveTab();
@@ -644,6 +750,14 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         renderActiveTerminal();
         setTimeout(() => focusInlineTerminalInput(), 50);
+      });
+    });
+
+    bar.querySelectorAll("[data-close-tab]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const tabId = btn.getAttribute("data-close-tab");
+        if (tabId) void closeTerminalTab(tabId);
       });
     });
 
@@ -776,10 +890,7 @@ document.addEventListener("DOMContentLoaded", () => {
       pane.className = `terminal-pane ${term.id === state.activeTerminalId ? "active" : ""}`;
       pane.setAttribute("data-pane-id", term.id);
 
-      const closeBtn =
-        state.terminals.length > 1
-          ? `<button class="term-instance-close" data-close-pane="${term.id}" title="Fechar terminal">×</button>`
-          : "";
+      const closeBtn = `<button class="term-instance-close" data-close-pane="${term.id}" title="Fechar terminal">×</button>`;
 
       pane.innerHTML = `
         <div class="terminal-pane-header">
