@@ -490,10 +490,21 @@ document.addEventListener("DOMContentLoaded", () => {
     return state.terminals.find((t) => t.id === state.activeTerminalId) || state.terminals[0] || null;
   }
 
+  function toGitBashPath(winPath) {
+    if (!winPath) return "/d/workspace/git/projetos/Ultron";
+    const norm = winPath.replace(/\\/g, "/");
+    const m = norm.match(/^([A-Za-z]):\/(.*)$/);
+    if (m) {
+      return `/${m[1].toLowerCase()}/${m[2]}`.replace(/\/+$/, "") || `/${m[1].toLowerCase()}`;
+    }
+    return norm;
+  }
+
   function createTerminalInstance(customTitle) {
     state.terminalCounter += 1;
     const id = `term_${state.terminalCounter}_${Math.random().toString(36).slice(2, 5)}`;
     const sessionId = `web_${Date.now().toString(36)}_${state.terminalCounter}`;
+    const initialCwd = toGitBashPath(state.overview?.project?.rootPath);
     const inst = {
       id,
       title: customTitle || `Terminal ${state.terminalCounter}`,
@@ -501,7 +512,7 @@ document.addEventListener("DOMContentLoaded", () => {
       eventSource: null,
       persistentSessionId: null,
       ultronActive: false,
-      cwdLabel: "Ultron",
+      cwdDisplay: initialCwd,
       history: [],
       historyIdx: -1,
       chatActive: false,
@@ -677,7 +688,7 @@ document.addEventListener("DOMContentLoaded", () => {
   function getPromptText(term) {
     return term.ultronActive
       ? `ultron (${(term.chatProvider || "claude").toUpperCase()}) ❯`
-      : `~/${term.cwdLabel || "workspace"} $`;
+      : `${term.cwdDisplay || "/d/workspace/git/projetos/Ultron"} $`;
   }
 
   function renderTerminalEntries() {
@@ -844,8 +855,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
       }
       if (res.cwd) {
-        const parts = res.cwd.replace(/\\/g, "/").split("/").filter(Boolean);
-        term.cwdLabel = parts[parts.length - 1] || "Ultron";
+        term.cwdDisplay = toGitBashPath(res.cwd);
       }
       const kind = res.blockedByGuardrail
         ? "guardrail"

@@ -370,7 +370,7 @@ export class WebTerminalEngine {
         session.cwd = nextDir;
         return {
           ok: true,
-          output: session.cwd,
+          output: "",
           ultronActive: false,
           chatActive: false,
           cwd: session.cwd,
