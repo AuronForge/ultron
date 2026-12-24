@@ -105,6 +105,59 @@ function renderOverview(data) {
   // Sessions List (Persistent Multi-Day Memory)
   const sessList = $("sessionList");
   const savedSessions = data.sessions || [];
+  const sessionPencilSvg = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 2.5l2 2-8 8H3.5v-2l8-8z"/></svg>`;
+  const startInlineSessionRename = (session, titleEl) => {
+    if (!titleEl || titleEl.dataset.editing === "1") return;
+    titleEl.dataset.editing = "1";
+    const original = session.title || "Sessão sem título";
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "session-rename-input";
+    input.value = original;
+    input.maxLength = 80;
+    input.setAttribute("aria-label", "Renomear sessão");
+
+    titleEl.textContent = "";
+    titleEl.appendChild(input);
+    input.focus();
+    input.select();
+
+    let finished = false;
+    const finish = async (save) => {
+      if (finished) return;
+      finished = true;
+      delete titleEl.dataset.editing;
+      const next = input.value.trim();
+      if (!save || !next || next === original) {
+        titleEl.textContent = original;
+        return;
+      }
+      titleEl.textContent = next;
+      try {
+        await api(`/api/sessions/${encodeURIComponent(session.id)}`, "PATCH", { title: next });
+        session.title = next;
+        showToast("Sessão renomeada!");
+      } catch (err) {
+        titleEl.textContent = original;
+        showToast(`Erro ao renomear sessão: ${err.message}`);
+      }
+    };
+
+    input.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") {
+        e.preventDefault();
+        void finish(true);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        void finish(false);
+      }
+    });
+    input.addEventListener("click", (e) => e.stopPropagation());
+    input.addEventListener("blur", () => void finish(true));
+  };
+
   sessList.innerHTML =
     savedSessions.length === 0
       ? `<div class="muted" style="font-size:11.5px;padding:0 4px">Nenhuma sessão salva ainda.</div>`
@@ -114,19 +167,51 @@ function renderOverview(data) {
             (s) => `
           <div class="session-item ${state.activePersistentSessionId === s.id ? "active" : ""}" data-open-session="${s.id}">
             <div class="session-item-main">
-              <div class="session-item-title">${s.title}</div>
+              <div class="session-item-title" data-session-title="${s.id}" title="Clique duas vezes para renomear"></div>
               <div class="session-item-meta">${s.last_provider || "ia"} · ${s.message_count} msgs · ${formatTime(s.updated_at)}</div>
             </div>
-            <button class="session-del-btn" data-del-session="${s.id}" title="Remover sessão">×</button>
+            <div class="session-item-actions">
+              <button class="session-rename-btn" data-rename-session="${s.id}" title="Renomear sessão" aria-label="Renomear sessão">${sessionPencilSvg}</button>
+              <button class="session-del-btn" data-del-session="${s.id}" title="Remover sessão">×</button>
+            </div>
           </div>`
           )
           .join("");
 
+  const sessionMap = new Map(savedSessions.map((s) => [s.id, s]));
+
+  sessList.querySelectorAll("[data-session-title]").forEach((titleEl) => {
+    const sid = titleEl.getAttribute("data-session-title");
+    const sess = sessionMap.get(sid);
+    if (!sess) return;
+    titleEl.textContent = sess.title;
+    titleEl.addEventListener("dblclick", (e) => {
+      e.stopPropagation();
+      startInlineSessionRename(sess, titleEl);
+    });
+  });
+
   sessList.querySelectorAll("[data-open-session]").forEach((el) => {
     el.addEventListener("click", (e) => {
-      if (e.target.closest("[data-del-session]")) return;
+      if (
+        e.target.closest("[data-del-session]") ||
+        e.target.closest("[data-rename-session]") ||
+        e.target.closest(".session-rename-input")
+      ) {
+        return;
+      }
       const sid = el.getAttribute("data-open-session");
       if (sid && window.__ultronLoadSession) window.__ultronLoadSession(sid);
+    });
+  });
+
+  sessList.querySelectorAll("[data-rename-session]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const sid = btn.getAttribute("data-rename-session");
+      const sess = sessionMap.get(sid);
+      const titleEl = sessList.querySelector(`[data-session-title="${sid}"]`);
+      if (sess && titleEl) startInlineSessionRename(sess, titleEl);
     });
   });
 

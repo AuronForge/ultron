@@ -832,6 +832,50 @@ html, body {
   color: var(--muted);
 }
 
+.session-item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.session-rename-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 4px;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0.7;
+}
+.session-rename-btn svg {
+  width: 11px;
+  height: 11px;
+}
+.session-rename-btn:hover {
+  opacity: 1;
+  color: var(--accent);
+  background: rgba(0, 166, 226, 0.12);
+}
+
+.session-rename-input {
+  width: 100%;
+  background: var(--ink);
+  border: 1px solid var(--primary);
+  border-radius: 4px;
+  color: var(--paper);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 1px 5px;
+  outline: none;
+}
+
 .session-del-btn {
   background: transparent;
   border: none;

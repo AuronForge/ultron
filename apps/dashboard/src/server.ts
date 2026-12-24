@@ -281,6 +281,17 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
           sendJson(res, 200, ctx);
           return;
         }
+        if (!isCompact && req.method === "PATCH") {
+          const body = await readJsonBody(req);
+          const title = String(body.title ?? "").trim();
+          if (!title) {
+            sendJson(res, 400, { error: "Campo 'title' é obrigatório." });
+            return;
+          }
+          const updated = sessions.rename(sid, title);
+          sendJson(res, 200, updated);
+          return;
+        }
         if (!isCompact && req.method === "DELETE") {
           const del = sessions.delete(sid);
           sendJson(res, 200, del);
