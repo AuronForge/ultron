@@ -10,6 +10,7 @@ const state = {
   activeTerminalId: null,
   terminalCounter: 0,
   tabCounter: 0,
+  terminalLayout: "2x2",
   activePersistentSessionId: null,
 };
 
@@ -528,9 +529,36 @@ document.addEventListener("DOMContentLoaded", () => {
     return norm;
   }
 
+  function getLayoutCapacity(layout = state.terminalLayout) {
+    if (layout === "1x1") return 1;
+    if (layout === "1x2") return 2;
+    return 4;
+  }
+
+  function reorganizeTerminalTabs() {
+    const cap = getLayoutCapacity();
+    const allIds = state.terminals.map((t) => t.id);
+    const newTabs = [];
+    for (let i = 0; i < allIds.length; i += cap) {
+      const slice = allIds.slice(i, i + cap);
+      const tabNum = newTabs.length + 1;
+      const tabId = `tab_${tabNum}`;
+      newTabs.push({ id: tabId, name: `Aba ${tabNum}`, terminalIds: slice });
+      for (const tid of slice) {
+        const term = getTerminalById(tid);
+        if (term) term.tabId = tabId;
+      }
+    }
+    state.terminalTabs = newTabs;
+    state.tabCounter = newTabs.length;
+    const ownerTab = newTabs.find((tab) => tab.terminalIds.includes(state.activeTerminalId)) || newTabs[0];
+    state.activeTerminalTabId = ownerTab ? ownerTab.id : null;
+  }
+
   function createTerminalInstance(customTitle) {
+    const cap = getLayoutCapacity();
     let targetTab = getActiveTab();
-    if (!targetTab || targetTab.terminalIds.length >= 4) {
+    if (!targetTab || targetTab.terminalIds.length >= cap) {
       targetTab = createTerminalTab();
     }
 
@@ -655,23 +683,36 @@ document.addEventListener("DOMContentLoaded", () => {
   function renderTerminalInstanceTabs() {
     const bar = $("terminalInstancesBar");
     if (!bar) return;
+    const cap = getLayoutCapacity();
     const tabsHtml = state.terminalTabs
       .map((tab) => {
         const isActive = tab.id === state.activeTerminalTabId;
         const terms = getTabTerminals(tab);
         const anyBusy = terms.some((t) => t.busy);
         const dotClass = anyBusy ? "gold" : "pass";
-        const gridHint =
-          terms.length === 4 ? "2×2" : terms.length === 2 ? "1×2" : terms.length === 3 ? "3x" : "1×1";
         return `
           <div class="term-instance-tab ${isActive ? "active" : ""}" data-select-tab="${tab.id}">
             <span class="status-dot ${dotClass}"></span>
-            <span class="term-instance-title">${tab.name} (${terms.length}/4 · ${gridHint})</span>
+            <span class="term-instance-title">${tab.name} (${terms.length}/${cap})</span>
           </div>`;
       })
       .join("");
 
-    bar.innerHTML = `${tabsHtml}<button class="term-instance-add" id="addTerminalBtn" title="Novo Terminal (divide até 2×2; acima de 4 cria nova aba)">+ Novo Terminal</button>`;
+    const layoutButtons = ["1x1", "1x2", "2x2"]
+      .map(
+        (mode) =>
+          `<button class="layout-btn ${state.terminalLayout === mode ? "active" : ""}" data-layout-mode="${mode}" title="Exibição ${mode.replace("x", "×")}">${mode.replace("x", "×")}</button>`
+      )
+      .join("");
+
+    bar.innerHTML = `
+      <div class="terminal-tabs-left">
+        ${tabsHtml}
+        <button class="term-instance-add" id="addTerminalBtn" title="Novo Terminal (+)">+ Novo Terminal</button>
+      </div>
+      <div class="layout-switcher" role="group" aria-label="Layout da matriz de terminais">
+        ${layoutButtons}
+      </div>`;
 
     bar.querySelectorAll("[data-select-tab]").forEach((el) => {
       el.addEventListener("click", () => {
@@ -683,6 +724,17 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         const active = getActiveTerminal();
         state.activePersistentSessionId = active ? active.persistentSessionId : null;
+        renderActiveTerminal();
+        setTimeout(() => focusInlineTerminalInput(), 20);
+      });
+    });
+
+    bar.querySelectorAll("[data-layout-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const nextLayout = btn.getAttribute("data-layout-mode");
+        if (!nextLayout || nextLayout === state.terminalLayout) return;
+        state.terminalLayout = nextLayout;
+        reorganizeTerminalTabs();
         renderActiveTerminal();
         setTimeout(() => focusInlineTerminalInput(), 20);
       });

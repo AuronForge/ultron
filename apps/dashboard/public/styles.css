@@ -308,11 +308,53 @@ html, body {
 .terminal-instances-bar {
   display: flex;
   align-items: center;
-  gap: 4px;
+  justify-content: space-between;
+  gap: 8px;
   padding: 6px 10px 0;
   background: #0D1218;
   border-bottom: 1px solid var(--border);
+}
+
+.terminal-tabs-left {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   overflow-x: auto;
+  min-width: 0;
+}
+
+.layout-switcher {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  background: #121820;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 2px;
+  margin-bottom: 5px;
+  flex-shrink: 0;
+}
+
+.layout-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.layout-btn:hover {
+  color: var(--paper);
+}
+
+.layout-btn.active {
+  background: var(--petrol);
+  border-color: var(--primary);
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .term-instance-tab {
