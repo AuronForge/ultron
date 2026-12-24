@@ -175,7 +175,7 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
           "Cache-Control": "no-cache",
           Connection: "keep-alive",
         });
-        res.write(`data: ${JSON.stringify({ type: "system", agentId: "main", text: "Live event stream conectado." })}\n\n`);
+        res.write(`: connected\n\n`);
         const unsubscribe = terminalEngine.subscribe(sessionId, (event) => {
           res.write(`data: ${JSON.stringify(event)}\n\n`);
         });
