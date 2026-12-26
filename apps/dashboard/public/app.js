@@ -1371,23 +1371,34 @@ document.addEventListener("DOMContentLoaded", () => {
         </div>
         <div class="providers-setup-grid">
           ${guides
-            .map(
-              (g) => `
+            .map((g) => {
+              const authLabel = Array.isArray(g.configuredVia) && g.configuredVia.length > 0
+                ? g.configuredVia.join(" + ")
+                : "Configurado";
+              const loginCmd = g.oauth?.loginCommand || g.oauth?.cliName || "";
+              const oauthStatus = g.oauth?.installed
+                ? `CLI instalada (${g.oauth.version || g.oauth.cliName})`
+                : `CLI não instalada — instale com: ${g.oauth?.installCommand || ""}`;
+              return `
             <div class="card setup-card">
               <div class="card-header">
                 <span class="card-title">${g.displayName}</span>
-                <span class="chip ${g.configured ? "chip-cyan" : ""}">${g.configured ? `✓ ${g.authSource.toUpperCase()}` : "Não configurado"}</span>
+                <span class="chip ${g.configured ? "chip-cyan" : ""}">${g.configured ? `✓ ${authLabel}` : "Não configurado"}</span>
               </div>
               <div class="setup-row">
-                <div class="muted" style="font-size:11.5px"><strong>1. OAuth (recomendado):</strong> ${g.oauthNote}</div>
-                <div class="oauth-cmd-row">
-                  <code class="mono">${g.oauthCommand}</code>
-                  <button class="btn-secondary small-btn" data-copy-cmd="${g.oauthCommand}">Copiar</button>
-                </div>
+                <div class="muted" style="font-size:11.5px"><strong>1. OAuth (recomendado):</strong> ${oauthStatus}</div>
+                ${
+                  loginCmd
+                    ? `<div class="oauth-cmd-row">
+                        <code class="mono">${loginCmd}</code>
+                        <button class="btn-secondary small-btn" data-copy-cmd="${loginCmd}">Copiar</button>
+                      </div>`
+                    : ""
+                }
               </div>
               <div class="setup-row">
-                <div class="muted" style="font-size:11.5px"><strong>2. Variável de Ambiente:</strong> ${g.envVars.map((e) => `<code>${e.name}</code>${e.isSet ? " ✓" : ""}`).join(", ")}</div>
-                ${g.envVars
+                <div class="muted" style="font-size:11.5px"><strong>2. Variável de Ambiente:</strong> ${(g.envVars || []).map((e) => `<code>${e.name}</code>${e.isSet ? " ✓" : ""}`).join(", ")}</div>
+                ${(g.envVars || [])
                   .map(
                     (e) => `
                   <div class="env-input-row">
@@ -1397,8 +1408,8 @@ document.addEventListener("DOMContentLoaded", () => {
                   )
                   .join("")}
               </div>
-            </div>`
-            )
+            </div>`;
+            })
             .join("")}
         </div>`;
 
