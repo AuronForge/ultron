@@ -1,6 +1,16 @@
 import { ProviderId } from "@ultron/shared";
 import { McpMemoryClient } from "./memory-client.js";
 
+export interface ProjectFolder {
+  id: string;
+  name: string;
+  color: string;
+  description: string;
+  session_count?: number;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface SessionMeta {
   id: string;
   title: string;
@@ -10,6 +20,8 @@ export interface SessionMeta {
   summary: string;
   compacted_until_turn: number;
   message_count: number;
+  is_favorite?: boolean;
+  project_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -39,12 +51,52 @@ export class SessionManager {
     this.memory = memory ?? new McpMemoryClient(projectRoot);
   }
 
-  create(title = "Nova Sessão", provider?: ProviderId, model?: string): SessionMeta {
+  create(
+    title = "Nova Sessão",
+    provider?: ProviderId,
+    model?: string,
+    options?: { projectId?: string | null; isFavorite?: boolean }
+  ): SessionMeta {
     return this.memory.callTool<SessionMeta>("create_session", {
       title,
       provider,
       model,
+      project_id: options?.projectId ?? null,
+      is_favorite: Boolean(options?.isFavorite),
     });
+  }
+
+  listProjects(): ProjectFolder[] {
+    return this.memory.callTool<ProjectFolder[]>("list_projects", {});
+  }
+
+  createProject(name: string, color = "#00A6E2", description = ""): ProjectFolder {
+    return this.memory.callTool<ProjectFolder>("create_project", { name, color, description });
+  }
+
+  updateProject(
+    projectId: string,
+    patch: { name?: string; color?: string; description?: string }
+  ): ProjectFolder {
+    return this.memory.callTool<ProjectFolder>("update_project", {
+      project_id: projectId,
+      ...patch,
+    });
+  }
+
+  deleteProject(projectId: string): { deleted: boolean; project_id: string } {
+    return this.memory.callTool("delete_project", { project_id: projectId });
+  }
+
+  updateMeta(
+    sessionId: string,
+    patch: { title?: string; isFavorite?: boolean; projectId?: string | null }
+  ): SessionMeta {
+    const args: Record<string, unknown> = { session_id: sessionId };
+    if (patch.title !== undefined) args.title = patch.title;
+    if (patch.isFavorite !== undefined) args.is_favorite = patch.isFavorite;
+    if ("projectId" in patch) args.project_id = patch.projectId ?? null;
+    return this.memory.callTool<SessionMeta>("update_session_meta", args);
   }
 
   list(limit = 20): SessionMeta[] {

@@ -48,10 +48,25 @@
     <div class="main-grid">
       <!-- LEFT SIDEBAR -->
       <aside class="sidebar">
+        <div class="sidebar-section hidden" id="favoritesSection">
+          <div class="section-label-row">
+            <span class="section-label" style="margin:0;padding:0">★ FAVORITOS</span>
+          </div>
+          <div id="favoritesList" class="session-list"></div>
+        </div>
+
+        <div class="sidebar-section" id="projectsSection">
+          <div class="section-label-row">
+            <span class="section-label" style="margin:0;padding:0">PROJETOS</span>
+            <button class="link-btn" id="newProjectBtn" type="button">+ Novo</button>
+          </div>
+          <div id="projectsList" class="projects-list"></div>
+        </div>
+
         <div class="sidebar-section flex-grow">
           <div class="section-label-row">
-            <span class="section-label" style="margin:0;padding:0">SESSÕES RECENTES</span>
-            <button class="link-btn" id="newSessionBtn">+ Nova</button>
+            <span class="section-label" id="sessionsSectionLabel" style="margin:0;padding:0">SESSÕES RECENTES</span>
+            <button class="link-btn" id="newSessionBtn" type="button">+ Nova</button>
           </div>
           <div id="sessionList" class="session-list">
             <div class="session-loading" role="status" aria-live="polite">
@@ -279,6 +294,28 @@
       </div>
 
       <div class="settings-body" id="settingsBody"></div>
+    </div>
+  </div>
+
+  <div id="createProjectModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="createProjectTitle">
+    <div class="modal-card">
+      <h3 id="createProjectTitle" class="modal-title">Novo Projeto</h3>
+      <div class="project-form">
+        <label class="project-form-label" for="projectNameInput">Nome do projeto</label>
+        <input id="projectNameInput" class="env-input" type="text" placeholder="Ex: Backend API, Migração Cloud, Estudos..." maxlength="60" autocomplete="off" />
+        <label class="project-form-label">Cor de identificação</label>
+        <div class="color-swatches" id="projectColorSwatches">
+          <button type="button" class="color-swatch active" data-color="#00A6E2" style="background:#00A6E2" aria-label="Ciano"></button>
+          <button type="button" class="color-swatch" data-color="#FFC400" style="background:#FFC400" aria-label="Ouro"></button>
+          <button type="button" class="color-swatch" data-color="#10B981" style="background:#10B981" aria-label="Esmeralda"></button>
+          <button type="button" class="color-swatch" data-color="#C084FC" style="background:#C084FC" aria-label="Roxo"></button>
+          <button type="button" class="color-swatch" data-color="#F97316" style="background:#F97316" aria-label="Laranja"></button>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button class="btn-secondary" id="cancelProjectBtn" type="button">Cancelar</button>
+        <button class="btn-primary" id="saveProjectBtn" type="button">Criar Projeto</button>
+      </div>
     </div>
   </div>
 

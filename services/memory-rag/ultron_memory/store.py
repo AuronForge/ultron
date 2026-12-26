@@ -71,6 +71,15 @@ class MemoryStore:
                 content
             );
 
+            CREATE TABLE IF NOT EXISTS projects (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                color TEXT NOT NULL DEFAULT '#00A6E2',
+                description TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS sessions (
                 id TEXT PRIMARY KEY,
                 title TEXT NOT NULL,
@@ -80,6 +89,8 @@ class MemoryStore:
                 summary TEXT NOT NULL DEFAULT '',
                 compacted_until_turn INTEGER NOT NULL DEFAULT 0,
                 message_count INTEGER NOT NULL DEFAULT 0,
+                is_favorite INTEGER NOT NULL DEFAULT 0,
+                project_id TEXT,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
@@ -107,6 +118,12 @@ class MemoryStore:
             );
             """
         )
+        # Safe additive migrations for existing SQLite databases
+        cols = {row[1] for row in self.conn.execute("PRAGMA table_info(sessions)").fetchall()}
+        if "is_favorite" not in cols:
+            self.conn.execute("ALTER TABLE sessions ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0")
+        if "project_id" not in cols:
+            self.conn.execute("ALTER TABLE sessions ADD COLUMN project_id TEXT")
         self.conn.commit()
 
     def _index_fts(self, entity_type: str, entity_id: str, title: str, content: str) -> None:
@@ -335,6 +352,98 @@ class MemoryStore:
             "markdown": dlp.sanitized,
         }
 
+    # --- Projects & Session Organization ---
+
+    def create_project(
+        self,
+        name: str,
+        color: str = "#00A6E2",
+        description: str = "",
+    ) -> dict[str, Any]:
+        pid = f"proj_{uuid.uuid4().hex[:6]}"
+        now = _utc_now()
+        clean_name = redact_secrets(name.strip() or "Novo Projeto").sanitized[:80]
+        clean_desc = redact_secrets(description.strip()).sanitized[:240]
+        safe_color = color if (isinstance(color, str) and color.startswith("#") and len(color) in (4, 7)) else "#00A6E2"
+        self.conn.execute(
+            """
+            INSERT INTO projects (id, name, color, description, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (pid, clean_name, safe_color, clean_desc, now, now),
+        )
+        self.conn.commit()
+        return self.get_project(pid)
+
+    def get_project(self, project_id: str) -> dict[str, Any]:
+        row = self.conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+        if not row:
+            raise ValueError(f"Projeto não encontrado: {project_id}")
+        return dict(row)
+
+    def list_projects(self) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            """
+            SELECT p.*, COUNT(s.id) AS session_count
+            FROM projects p
+            LEFT JOIN sessions s ON s.project_id = p.id
+            GROUP BY p.id
+            ORDER BY p.updated_at DESC
+            """
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def update_project(
+        self,
+        project_id: str,
+        name: str | None = None,
+        color: str | None = None,
+        description: str | None = None,
+    ) -> dict[str, Any]:
+        existing = self.get_project(project_id)
+        next_name = redact_secrets(name.strip()).sanitized[:80] if name and name.strip() else existing["name"]
+        next_color = (
+            color
+            if (isinstance(color, str) and color.startswith("#") and len(color) in (4, 7))
+            else existing["color"]
+        )
+        next_desc = (
+            redact_secrets(description.strip()).sanitized[:240]
+            if description is not None
+            else existing["description"]
+        )
+        self.conn.execute(
+            "UPDATE projects SET name = ?, color = ?, description = ?, updated_at = ? WHERE id = ?",
+            (next_name, next_color, next_desc, _utc_now(), project_id),
+        )
+        self.conn.commit()
+        return self.get_project(project_id)
+
+    def delete_project(self, project_id: str) -> dict[str, Any]:
+        # Keep sessions safe by unassigning them instead of deleting chats
+        self.conn.execute("UPDATE sessions SET project_id = NULL WHERE project_id = ?", (project_id,))
+        cur = self.conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+        self.conn.commit()
+        return {"deleted": cur.rowcount > 0, "project_id": project_id}
+
+    def update_session_meta(
+        self,
+        session_id: str,
+        title: str | None = None,
+        is_favorite: bool | None = None,
+        project_id: str | None = "__UNCHANGED__",
+    ) -> dict[str, Any]:
+        existing = self.get_session_meta(session_id)
+        next_title = redact_secrets(title.strip()).sanitized[:120] if title and title.strip() else existing["title"]
+        next_fav = int(bool(is_favorite)) if is_favorite is not None else int(existing.get("is_favorite", 0))
+        next_proj = existing.get("project_id") if project_id == "__UNCHANGED__" else (project_id or None)
+        self.conn.execute(
+            "UPDATE sessions SET title = ?, is_favorite = ?, project_id = ?, updated_at = ? WHERE id = ?",
+            (next_title, next_fav, next_proj, _utc_now(), session_id),
+        )
+        self.conn.commit()
+        return self.get_session_meta(session_id)
+
     # --- Persistent Multi-Day Chat Sessions ---
 
     def create_session(
@@ -342,16 +451,18 @@ class MemoryStore:
         title: str = "Nova Sessão",
         provider: str | None = None,
         model: str | None = None,
+        project_id: str | None = None,
+        is_favorite: bool = False,
     ) -> dict[str, Any]:
         sid = f"sess_{datetime.now(timezone.utc).strftime('%Y%m%d')}_{uuid.uuid4().hex[:6]}"
         now = _utc_now()
         clean_title = redact_secrets(title.strip() or "Nova Sessão").sanitized[:120]
         self.conn.execute(
             """
-            INSERT INTO sessions (id, title, status, last_provider, last_model, summary, compacted_until_turn, message_count, created_at, updated_at)
-            VALUES (?, ?, 'active', ?, ?, '', 0, 0, ?, ?)
+            INSERT INTO sessions (id, title, status, last_provider, last_model, summary, compacted_until_turn, message_count, is_favorite, project_id, created_at, updated_at)
+            VALUES (?, ?, 'active', ?, ?, '', 0, 0, ?, ?, ?, ?)
             """,
-            (sid, clean_title, provider, model, now, now),
+            (sid, clean_title, provider, model, int(bool(is_favorite)), project_id or None, now, now),
         )
         self.conn.commit()
         return self.get_session_meta(sid)
@@ -360,14 +471,21 @@ class MemoryStore:
         row = self.conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
         if not row:
             raise ValueError(f"Sessão não encontrada: {session_id}")
-        return dict(row)
+        data = dict(row)
+        data["is_favorite"] = bool(data.get("is_favorite", 0))
+        return data
 
     def list_sessions(self, limit: int = 20) -> list[dict[str, Any]]:
         rows = self.conn.execute(
-            "SELECT * FROM sessions ORDER BY updated_at DESC LIMIT ?",
+            "SELECT * FROM sessions ORDER BY is_favorite DESC, updated_at DESC LIMIT ?",
             (limit,),
         ).fetchall()
-        return [dict(r) for r in rows]
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["is_favorite"] = bool(d.get("is_favorite", 0))
+            out.append(d)
+        return out
 
     def rename_session(self, session_id: str, title: str) -> dict[str, Any]:
         clean_title = redact_secrets(title.strip() or "Sessão").sanitized[:120]

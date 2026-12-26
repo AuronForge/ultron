@@ -13,6 +13,7 @@ const state = {
   terminalLayout: (typeof localStorage !== "undefined" && localStorage.getItem("ultronTerminalLayout")) || "2x2",
   activePersistentSessionId: null,
   activeSettingsTab: "providers",
+  selectedProjectId: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -103,9 +104,78 @@ function renderOverview(data) {
   }
   if (prevVal) select.value = prevVal;
 
-  // Sessions List (Persistent Multi-Day Memory)
-  const sessList = $("sessionList");
+  // Projects, Favorites & Sessions List (Persistent Multi-Day Memory)
   const savedSessions = data.sessions || [];
+  const savedProjects = data.projects || [];
+  const projectMap = new Map(savedProjects.map((p) => [p.id, p]));
+  const sessionMap = new Map(savedSessions.map((s) => [s.id, s]));
+
+  // Reset filter if selected project was deleted
+  if (state.selectedProjectId && !projectMap.has(state.selectedProjectId)) {
+    state.selectedProjectId = null;
+  }
+
+  const projectsListEl = $("projectsList");
+  if (projectsListEl) {
+    const allItem = `
+      <div class="project-item ${!state.selectedProjectId ? "active" : ""}" data-filter-project="">
+        <div class="project-item-left">
+          <span class="project-dot" style="background:#64748B"></span>
+          <span class="project-name">Todos os chats</span>
+        </div>
+        <div class="project-item-right">
+          <span class="project-count">${savedSessions.length}</span>
+        </div>
+      </div>`;
+
+    const projectItems = savedProjects
+      .map(
+        (p) => `
+        <div class="project-item ${state.selectedProjectId === p.id ? "active" : ""}" data-filter-project="${p.id}">
+          <div class="project-item-left">
+            <span class="project-dot" style="background:${p.color || "#00A6E2"}"></span>
+            <span class="project-name" data-project-name="${p.id}"></span>
+          </div>
+          <div class="project-item-right">
+            <span class="project-count">${p.session_count ?? 0}</span>
+            <button class="session-del-btn" data-del-project="${p.id}" title="Remover projeto (mantém os chats)">×</button>
+          </div>
+        </div>`
+      )
+      .join("");
+
+    projectsListEl.innerHTML = allItem + projectItems;
+    projectsListEl.querySelectorAll("[data-project-name]").forEach((el) => {
+      const proj = projectMap.get(el.getAttribute("data-project-name"));
+      if (proj) el.textContent = proj.name;
+    });
+
+    projectsListEl.querySelectorAll("[data-filter-project]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        if (e.target.closest("[data-del-project]")) return;
+        const pid = el.getAttribute("data-filter-project") || null;
+        state.selectedProjectId = pid;
+        renderOverview(state.overview);
+      });
+    });
+
+    projectsListEl.querySelectorAll("[data-del-project]").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const pid = btn.getAttribute("data-del-project");
+        const proj = projectMap.get(pid);
+        try {
+          await api(`/api/projects/${encodeURIComponent(pid)}`, "DELETE");
+          if (state.selectedProjectId === pid) state.selectedProjectId = null;
+          showToast(`Projeto "${proj?.name || pid}" removido (sessões mantidas).`);
+          refresh();
+        } catch (err) {
+          showToast(`Erro ao remover projeto: ${err.message}`);
+        }
+      });
+    });
+  }
+
   const sessionPencilSvg = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 2.5l2 2-8 8H3.5v-2l8-8z"/></svg>`;
   const startInlineSessionRename = (session, titleEl) => {
     if (!titleEl || titleEl.dataset.editing === "1") return;
@@ -139,6 +209,7 @@ function renderOverview(data) {
         await api(`/api/sessions/${encodeURIComponent(session.id)}`, "PATCH", { title: next });
         session.title = next;
         showToast("Sessão renomeada!");
+        renderOverview(state.overview);
       } catch (err) {
         titleEl.textContent = original;
         showToast(`Erro ao renomear sessão: ${err.message}`);
@@ -159,79 +230,183 @@ function renderOverview(data) {
     input.addEventListener("blur", () => void finish(true));
   };
 
-  sessList.innerHTML =
-    savedSessions.length === 0
-      ? `<div class="muted" style="font-size:11.5px;padding:0 4px">Nenhuma sessão salva ainda.</div>`
-      : savedSessions
-          .slice(0, 25)
-          .map(
-            (s) => `
-          <div class="session-item ${state.activePersistentSessionId === s.id ? "active" : ""}" data-open-session="${s.id}">
-            <div class="session-item-main">
-              <div class="session-item-title" data-session-title="${s.id}" title="Clique duas vezes para renomear"></div>
-              <div class="session-item-meta">${s.last_provider || "ia"} · ${s.message_count} msgs · ${formatTime(s.updated_at)}</div>
-            </div>
-            <div class="session-item-actions">
-              <button class="session-rename-btn" data-rename-session="${s.id}" title="Renomear sessão" aria-label="Renomear sessão">${sessionPencilSvg}</button>
-              <button class="session-del-btn" data-del-session="${s.id}" title="Remover sessão">×</button>
-            </div>
-          </div>`
-          )
-          .join("");
+  const renderSessionCardList = (container, list, emptyMsg) => {
+    if (!container) return;
+    container.innerHTML =
+      list.length === 0
+        ? `<div class="muted" style="font-size:11.5px;padding:0 4px">${emptyMsg}</div>`
+        : list
+            .map((s) => {
+              const proj = s.project_id ? projectMap.get(s.project_id) : null;
+              const projBadge = proj
+                ? `<div class="session-project-badge" data-assign-project="${s.id}" title="Clique para mover de projeto"><span class="project-dot" style="background:${proj.color}"></span><span></span></div>`
+                : savedProjects.length > 0
+                  ? `<div class="session-project-badge muted" data-assign-project="${s.id}" title="Associar a um projeto">+ projeto</div>`
+                  : "";
+              return `
+            <div class="session-item ${state.activePersistentSessionId === s.id ? "active" : ""}" data-open-session="${s.id}">
+              <div class="session-item-main">
+                <div class="session-item-title" data-session-title="${s.id}" title="Clique duas vezes para renomear"></div>
+                <div class="session-item-meta">${s.last_provider || "ia"} · ${s.message_count} msgs · ${formatTime(s.updated_at)}</div>
+                ${projBadge}
+              </div>
+              <div class="session-item-actions">
+                <button class="session-fav-btn ${s.is_favorite ? "favorited" : ""}" data-fav-session="${s.id}" title="${s.is_favorite ? "Remover dos favoritos" : "Favoritar chat"}" aria-label="Favoritar">${s.is_favorite ? "★" : "☆"}</button>
+                <button class="session-rename-btn" data-rename-session="${s.id}" title="Renomear sessão" aria-label="Renomear sessão">${sessionPencilSvg}</button>
+                <button class="session-del-btn" data-del-session="${s.id}" title="Remover sessão">×</button>
+              </div>
+            </div>`;
+            })
+            .join("");
 
-  const sessionMap = new Map(savedSessions.map((s) => [s.id, s]));
-
-  sessList.querySelectorAll("[data-session-title]").forEach((titleEl) => {
-    const sid = titleEl.getAttribute("data-session-title");
-    const sess = sessionMap.get(sid);
-    if (!sess) return;
-    titleEl.textContent = sess.title;
-    titleEl.addEventListener("dblclick", (e) => {
-      e.stopPropagation();
-      startInlineSessionRename(sess, titleEl);
-    });
-  });
-
-  sessList.querySelectorAll("[data-open-session]").forEach((el) => {
-    el.addEventListener("click", (e) => {
-      if (
-        e.target.closest("[data-del-session]") ||
-        e.target.closest("[data-rename-session]") ||
-        e.target.closest(".session-rename-input")
-      ) {
-        return;
-      }
-      const sid = el.getAttribute("data-open-session");
-      if (sid && window.__ultronLoadSession) window.__ultronLoadSession(sid);
-    });
-  });
-
-  sessList.querySelectorAll("[data-rename-session]").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const sid = btn.getAttribute("data-rename-session");
+    container.querySelectorAll("[data-session-title]").forEach((titleEl) => {
+      const sid = titleEl.getAttribute("data-session-title");
       const sess = sessionMap.get(sid);
-      const titleEl = sessList.querySelector(`[data-session-title="${sid}"]`);
-      if (sess && titleEl) startInlineSessionRename(sess, titleEl);
+      if (!sess) return;
+      titleEl.textContent = sess.title;
+      titleEl.addEventListener("dblclick", (e) => {
+        e.stopPropagation();
+        startInlineSessionRename(sess, titleEl);
+      });
     });
-  });
 
-  sessList.querySelectorAll("[data-del-session]").forEach((btn) => {
-    btn.addEventListener("click", async (e) => {
-      e.stopPropagation();
-      const sid = btn.getAttribute("data-del-session");
-      try {
-        await api(`/api/sessions/${encodeURIComponent(sid)}`, "DELETE");
-        if (state.activePersistentSessionId === sid) {
-          state.activePersistentSessionId = null;
-        }
-        showToast(`Sessão removida: ${sid}`);
-        refresh();
-      } catch (err) {
-        showToast(`Erro ao remover sessão: ${err.message}`);
+    container.querySelectorAll("[data-assign-project]").forEach((badge) => {
+      const sid = badge.getAttribute("data-assign-project");
+      const sess = sessionMap.get(sid);
+      const proj = sess?.project_id ? projectMap.get(sess.project_id) : null;
+      if (proj) {
+        const nameSpan = badge.querySelector("span:last-child");
+        if (nameSpan) nameSpan.textContent = proj.name;
       }
+      badge.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (!sess) return;
+        const selectEl = document.createElement("select");
+        selectEl.className = "session-project-select";
+        const noneOpt = document.createElement("option");
+        noneOpt.value = "";
+        noneOpt.textContent = "Sem projeto";
+        selectEl.appendChild(noneOpt);
+        for (const p of savedProjects) {
+          const opt = document.createElement("option");
+          opt.value = p.id;
+          opt.textContent = p.name;
+          if (sess.project_id === p.id) opt.selected = true;
+          selectEl.appendChild(opt);
+        }
+        badge.replaceWith(selectEl);
+        selectEl.focus();
+
+        const commit = async () => {
+          const nextPid = selectEl.value || null;
+          if (nextPid === (sess.project_id || null)) {
+            renderOverview(state.overview);
+            return;
+          }
+          try {
+            await api(`/api/sessions/${encodeURIComponent(sess.id)}`, "PATCH", { project_id: nextPid });
+            showToast(nextPid ? "Chat movido para o projeto!" : "Chat removido do projeto.");
+            refresh();
+          } catch (err) {
+            showToast(`Erro ao mover chat: ${err.message}`);
+            renderOverview(state.overview);
+          }
+        };
+        selectEl.addEventListener("click", (ev) => ev.stopPropagation());
+        selectEl.addEventListener("change", () => void commit());
+        selectEl.addEventListener("blur", () => renderOverview(state.overview));
+      });
     });
-  });
+
+    container.querySelectorAll("[data-open-session]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        if (
+          e.target.closest("[data-del-session]") ||
+          e.target.closest("[data-rename-session]") ||
+          e.target.closest("[data-fav-session]") ||
+          e.target.closest("[data-assign-project]") ||
+          e.target.closest(".session-rename-input") ||
+          e.target.closest(".session-project-select")
+        ) {
+          return;
+        }
+        const sid = el.getAttribute("data-open-session");
+        if (sid && window.__ultronLoadSession) window.__ultronLoadSession(sid);
+      });
+    });
+
+    container.querySelectorAll("[data-fav-session]").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const sid = btn.getAttribute("data-fav-session");
+        const sess = sessionMap.get(sid);
+        if (!sess) return;
+        const nextFav = !sess.is_favorite;
+        try {
+          await api(`/api/sessions/${encodeURIComponent(sid)}`, "PATCH", { is_favorite: nextFav });
+          sess.is_favorite = nextFav;
+          showToast(nextFav ? "Adicionado aos favoritos ★" : "Removido dos favoritos");
+          renderOverview(state.overview);
+        } catch (err) {
+          showToast(`Erro ao favoritar: ${err.message}`);
+        }
+      });
+    });
+
+    container.querySelectorAll("[data-rename-session]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const sid = btn.getAttribute("data-rename-session");
+        const sess = sessionMap.get(sid);
+        const titleEl = container.querySelector(`[data-session-title="${sid}"]`);
+        if (sess && titleEl) startInlineSessionRename(sess, titleEl);
+      });
+    });
+
+    container.querySelectorAll("[data-del-session]").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const sid = btn.getAttribute("data-del-session");
+        try {
+          await api(`/api/sessions/${encodeURIComponent(sid)}`, "DELETE");
+          if (state.activePersistentSessionId === sid) {
+            state.activePersistentSessionId = null;
+          }
+          showToast(`Sessão removida: ${sid}`);
+          refresh();
+        } catch (err) {
+          showToast(`Erro ao remover sessão: ${err.message}`);
+        }
+      });
+    });
+  };
+
+  // Favorites section (visible when >= 1 starred chat)
+  const favSection = $("favoritesSection");
+  const favList = $("favoritesList");
+  const favoriteSessions = savedSessions.filter((s) => s.is_favorite);
+  if (favSection && favList) {
+    favSection.classList.toggle("hidden", favoriteSessions.length === 0);
+    if (favoriteSessions.length > 0) {
+      renderSessionCardList(favList, favoriteSessions, "");
+    }
+  }
+
+  // Recent sessions (filtered by active project if selected)
+  const sessList = $("sessionList");
+  const sectionLabel = $("sessionsSectionLabel");
+  const activeProj = state.selectedProjectId ? projectMap.get(state.selectedProjectId) : null;
+  if (sectionLabel) {
+    sectionLabel.textContent = activeProj ? `PROJETO · ${activeProj.name.toUpperCase()}` : "SESSÕES RECENTES";
+  }
+  const filteredSessions = state.selectedProjectId
+    ? savedSessions.filter((s) => s.project_id === state.selectedProjectId)
+    : savedSessions;
+  renderSessionCardList(
+    sessList,
+    filteredSessions.slice(0, 25),
+    activeProj ? "Nenhuma sessão neste projeto ainda." : "Nenhuma sessão salva ainda."
+  );
 
   // Checkpoints (optional if present in sidebar)
   const cpList = $("checkpointList");
@@ -1672,4 +1847,72 @@ document.addEventListener("DOMContentLoaded", () => {
       closeSettingsModal();
     }
   });
+
+  // CREATE PROJECT MODAL
+  const createProjectModal = $("createProjectModal");
+  const projectNameInput = $("projectNameInput");
+  const projectColorSwatches = $("projectColorSwatches");
+  let chosenProjectColor = "#00A6E2";
+
+  function openCreateProjectModal() {
+    if (!createProjectModal || !projectNameInput) return;
+    projectNameInput.value = "";
+    createProjectModal.classList.remove("hidden");
+    projectNameInput.focus();
+  }
+
+  function closeCreateProjectModal() {
+    if (createProjectModal) createProjectModal.classList.add("hidden");
+  }
+
+  if (projectColorSwatches) {
+    projectColorSwatches.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-color]");
+      if (!btn) return;
+      chosenProjectColor = btn.getAttribute("data-color") || "#00A6E2";
+      projectColorSwatches.querySelectorAll(".color-swatch").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+    });
+  }
+
+  async function submitCreateProject() {
+    const name = projectNameInput ? projectNameInput.value.trim() : "";
+    if (!name) return showToast("Digite um nome para o projeto.");
+    const btn = $("saveProjectBtn");
+    if (btn) btn.disabled = true;
+    try {
+      const created = await api("/api/projects", "POST", { name, color: chosenProjectColor });
+      closeCreateProjectModal();
+      state.selectedProjectId = created.id;
+      showToast(`Projeto "${created.name}" criado!`);
+      refresh();
+    } catch (err) {
+      showToast(`Erro ao criar projeto: ${err.message}`);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  const newProjectBtn = $("newProjectBtn");
+  if (newProjectBtn) newProjectBtn.addEventListener("click", openCreateProjectModal);
+  const cancelProjectBtn = $("cancelProjectBtn");
+  if (cancelProjectBtn) cancelProjectBtn.addEventListener("click", closeCreateProjectModal);
+  const saveProjectBtn = $("saveProjectBtn");
+  if (saveProjectBtn) saveProjectBtn.addEventListener("click", () => void submitCreateProject());
+  if (projectNameInput) {
+    projectNameInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        void submitCreateProject();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        closeCreateProjectModal();
+      }
+    });
+  }
+  if (createProjectModal) {
+    createProjectModal.addEventListener("click", (e) => {
+      if (e.target === createProjectModal) closeCreateProjectModal();
+    });
+  }
 });
