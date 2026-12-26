@@ -13,6 +13,7 @@ from typing import Any
 
 from .calibrator import compute_router_calibration
 from .evaluator import get_telemetry_summary, run_evaluation_payload
+from .usage_ledger import get_usage_summary, record_usage_event
 
 PROTOCOL_VERSION = "2024-11-05"
 SERVER_INFO = {"name": "ultron-meta-harness", "version": "0.2.0"}
@@ -124,6 +125,16 @@ TOOLS = [
             "required": ["provider", "task"],
         },
     },
+    {
+        "name": "ultron_usage_report",
+        "description": "Return estimated token usage, token savings (via compact_brief, Haiku routing, and delegation), and active Quota Guard alerts across Claude, Codex, and Gemini.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "default": 15},
+            },
+        },
+    },
 ]
 
 
@@ -229,6 +240,21 @@ def delegate_subtask(project_root: Path, provider: str, task: str, model: str | 
         out = (proc.stdout or "").strip() or (proc.stderr or "").strip()
         if len(out) > 4000:
             out = out[:3997] + "..."
+        try:
+            in_tok = max(20, len(task) // 4)
+            out_tok = max(20, len(out) // 4)
+            record_usage_event(
+                project_root / ".ultron" / "telemetry.sqlite",
+                provider=provider,
+                action="delegate",
+                model=model or "",
+                input_tokens_est=in_tok,
+                output_tokens_est=out_tok,
+                tokens_saved_est=in_tok + out_tok,
+                note=f"Subtarefa delegada para {provider}",
+            )
+        except Exception:
+            pass
         return {
             "ok": proc.returncode == 0,
             "provider": provider,
@@ -277,6 +303,8 @@ def _handle_tool_call(project_root: Path, name: str, args: dict[str, Any]) -> An
             task=str(args["task"]),
             model=args.get("model"),
         )
+    if name == "ultron_usage_report":
+        return get_usage_summary(telemetry_db, limit=int(args.get("limit", 15)))
     raise ValueError(f"Unknown tool: {name}")
 
 

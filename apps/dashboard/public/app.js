@@ -138,9 +138,33 @@ function renderWorkspaceSwitcher(data) {
   }
 }
 
+function formatCompactNumber(n) {
+  const num = Number(n) || 0;
+  if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}M`;
+  if (num >= 1_000) return `${(num / 1_000).toFixed(1)}k`;
+  return String(num);
+}
+
+function renderEconomyPill(usage) {
+  const pill = $("economyPillBtn");
+  const label = $("economyPillLabel");
+  if (!pill || !label) return;
+  const alerts = usage?.active_quota_alerts || [];
+  const saved = usage?.totals?.total_tokens_saved || 0;
+
+  if (alerts.length > 0) {
+    pill.classList.add("alert");
+    label.textContent = `⚠ Quota (${alerts.map((a) => a.provider.toUpperCase()).join(", ")})`;
+  } else {
+    pill.classList.remove("alert");
+    label.textContent = `${formatCompactNumber(saved)} tok economizados`;
+  }
+}
+
 function renderOverview(data) {
   state.overview = data;
   renderWorkspaceSwitcher(data);
+  renderEconomyPill(data.usage);
 
   // Topbar
   $("versionTag").textContent = `v${data.version}`;
@@ -2303,6 +2327,211 @@ document.addEventListener("DOMContentLoaded", () => {
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && addWorkspaceModal && !addWorkspaceModal.classList.contains("hidden")) {
       closeAddWorkspaceModal();
+    }
+  });
+
+  // TOKEN ECONOMY & QUOTA GUARD MODAL
+  const economyModal = $("economyModal");
+  const economyModalBody = $("economyModalBody");
+
+  async function triggerOneClickHandoff(fromProvider, targetProvider) {
+    try {
+      const res = await api("/api/usage/handoff-now", "POST", {
+        fromProvider,
+        targetProvider,
+        task: `Continuar trabalho no workspace ${state.overview?.activeWorkspace?.name || ""} após limite em ${fromProvider}`,
+      });
+      try {
+        await navigator.clipboard.writeText(res.markdown);
+      } catch {
+        // Clipboard optional
+      }
+      closeEconomyModal();
+      switchView("terminal");
+      const term = createTerminalInstance(`Handoff → ${res.targetProvider.toUpperCase()}`);
+      setTimeout(() => {
+        if (term && term.ws && term.ws.readyState === WebSocket.OPEN) {
+          term.ws.send(JSON.stringify({ type: "input", data: `${res.launchCommand}\r` }));
+        }
+      }, 650);
+      showToast(
+        `Handoff pronto (${res.dlp_redactions_count} redações DLP)! Context Pack copiado e ${res.launchCommand} aberto.`
+      );
+      refresh();
+    } catch (err) {
+      showToast(`Erro no handoff: ${err.message}`);
+    }
+  }
+
+  async function renderEconomyModal() {
+    if (!economyModalBody) return;
+    economyModalBody.innerHTML = `<div class="session-loading-head"><span class="ultron-spinner"></span><span>Carregando métricas de economia e Quota Guard...</span></div>`;
+    try {
+      const usage = await api("/api/usage");
+      if (state.overview) state.overview.usage = usage;
+      renderEconomyPill(usage);
+
+      const totals = usage.totals || {};
+      const alerts = usage.active_quota_alerts || [];
+      const providers = usage.by_provider || [];
+      const recent = usage.recent_events || [];
+
+      const alertsHtml = alerts
+        .map(
+          (a) => `
+          <div class="quota-banner">
+            <div class="quota-banner-text">
+              <strong>⚠ Alerta de Quota em ${a.provider.toUpperCase()}</strong>
+              <span class="muted">${a.reason} · Fallback recomendado: <strong>${a.recommended_fallback.toUpperCase()}</strong></span>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn-primary small-btn" data-handoff-from="${a.provider}" data-handoff-to="${a.recommended_fallback}" type="button">⚡ Handoff em 1 clique → ${a.recommended_fallback.toUpperCase()}</button>
+              <button class="btn-secondary small-btn" data-clear-quota="${a.provider}" type="button">Limpar alerta</button>
+            </div>
+          </div>`
+        )
+        .join("");
+
+      const providerNames = {
+        claude: "Claude (Anthropic)",
+        codex: "ChatGPT / Codex (OpenAI)",
+        gemini: "Gemini / Antigravity (Google)",
+      };
+
+      const cardsHtml = providers
+        .map((p) => {
+          const isAlert = Boolean(p.quota_alert_active);
+          const fallback = p.provider === "claude" ? "gemini" : p.provider === "gemini" ? "codex" : "claude";
+          return `
+            <div class="economy-provider-card ${isAlert ? "quota-hit" : ""}">
+              <div class="card-header" style="margin:0">
+                <strong>${providerNames[p.provider] || p.provider}</strong>
+                <span class="${isAlert ? "fail-text" : "status-pill-ok"}" style="font-size:11px">${isAlert ? "⚠ QUOTA EXCEDIDA" : "✓ OK"}</span>
+              </div>
+              <div class="bridge-row"><span class="muted">Execuções</span><span>${p.runs}</span></div>
+              <div class="bridge-row"><span class="muted">Tokens estimados</span><span>${formatCompactNumber(p.tokens_est)}</span></div>
+              <div class="bridge-row"><span class="muted">Tokens economizados</span><span class="pass-text">${formatCompactNumber(p.tokens_saved)}</span></div>
+              <div class="bridge-row"><span class="muted">Último modelo</span><span>${p.last_model || "—"}</span></div>
+              <div class="economy-provider-actions">
+                <button class="btn-secondary small-btn" data-handoff-from="${p.provider}" data-handoff-to="${fallback}" type="button">Handoff → ${fallback.toUpperCase()}</button>
+                ${
+                  isAlert
+                    ? `<button class="btn-secondary small-btn" data-clear-quota="${p.provider}" type="button">Limpar alerta</button>`
+                    : `<button class="btn-secondary small-btn" data-flag-quota="${p.provider}" type="button">Sinalizar Quota</button>`
+                }
+              </div>
+            </div>`;
+        })
+        .join("");
+
+      const recentHtml =
+        recent.length === 0
+          ? `<div class="muted" style="font-size:12px">Nenhum evento de economia registrado ainda neste workspace. Use <code>ultron claude</code> ou os MCPs para começar a contabilizar.</div>`
+          : recent
+              .map(
+                (ev) => `
+                <div class="usage-event-row">
+                  <div>
+                    <strong class="mono">${ev.provider.toUpperCase()}</strong>
+                    <span class="muted">· ${ev.action}${ev.model ? ` (${ev.model})` : ""}</span>
+                    ${ev.note ? `<div class="muted" style="font-size:10.5px">${ev.note}</div>` : ""}
+                  </div>
+                  <div class="mono" style="text-align:right;white-space:nowrap">
+                    ${ev.tokens_saved_est > 0 ? `<span class="pass-text">+${formatCompactNumber(ev.tokens_saved_est)} econ.</span>` : ""}
+                    ${ev.quota_hit ? `<span class="fail-text">⚠ QUOTA</span>` : ""}
+                    <div class="muted" style="font-size:10px">${formatTime(ev.timestamp)}</div>
+                  </div>
+                </div>`
+              )
+              .join("");
+
+      economyModalBody.innerHTML = `
+        ${alertsHtml}
+        <div class="economy-kpi-grid">
+          <div class="economy-kpi-card">
+            <span class="card-title">TOKENS ECONOMIZADOS (EST.)</span>
+            <span class="economy-kpi-value pass">${formatCompactNumber(totals.total_tokens_saved || 0)}</span>
+            <span class="muted" style="font-size:11px">${totals.savings_pct || 0}% de economia via Haiku, compact_brief e delegação</span>
+          </div>
+          <div class="economy-kpi-card">
+            <span class="card-title">OTIMIZAÇÕES APLICADAS</span>
+            <span class="economy-kpi-value">${(totals.compact_brief_count || 0) + (totals.smart_launch_count || 0) + (totals.delegation_count || 0)}</span>
+            <span class="muted" style="font-size:11px">${totals.compact_brief_count || 0} compact_brief · ${totals.smart_launch_count || 0} ultron claude · ${totals.delegation_count || 0} delegações</span>
+          </div>
+          <div class="economy-kpi-card">
+            <span class="card-title">CONSUMO RASTREADO</span>
+            <span class="economy-kpi-value">${formatCompactNumber(totals.total_tokens_est || 0)}</span>
+            <span class="muted" style="font-size:11px">${totals.total_events || 0} eventos neste workspace</span>
+          </div>
+        </div>
+
+        <div class="settings-grid">${cardsHtml}</div>
+
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">HISTÓRICO RECENTE DE ECONOMIA &amp; QUOTA</span>
+          </div>
+          <div class="usage-event-list">${recentHtml}</div>
+        </div>`;
+
+      economyModalBody.querySelectorAll("[data-handoff-from]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const fromP = btn.getAttribute("data-handoff-from");
+          const toP = btn.getAttribute("data-handoff-to");
+          void triggerOneClickHandoff(fromP, toP);
+        });
+      });
+
+      economyModalBody.querySelectorAll("[data-flag-quota]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const prov = btn.getAttribute("data-flag-quota");
+          await api("/api/usage/quota-alert", "POST", {
+            provider: prov,
+            active: true,
+            reason: "Limite de quota sinalizado manualmente pelo usuário",
+          });
+          showToast(`Alerta de quota ativado para ${prov.toUpperCase()}.`);
+          void renderEconomyModal();
+        });
+      });
+
+      economyModalBody.querySelectorAll("[data-clear-quota]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const prov = btn.getAttribute("data-clear-quota");
+          await api("/api/usage/quota-alert", "POST", { provider: prov, active: false });
+          showToast(`Alerta de quota limpo para ${prov.toUpperCase()}.`);
+          void renderEconomyModal();
+        });
+      });
+    } catch (err) {
+      economyModalBody.innerHTML = `<div class="muted">Erro ao carregar métricas: ${err.message}</div>`;
+    }
+  }
+
+  function openEconomyModal() {
+    if (!economyModal) return;
+    economyModal.classList.remove("hidden");
+    void renderEconomyModal();
+  }
+
+  function closeEconomyModal() {
+    if (economyModal) economyModal.classList.add("hidden");
+  }
+
+  const economyPillBtn = $("economyPillBtn");
+  if (economyPillBtn) economyPillBtn.addEventListener("click", openEconomyModal);
+  const closeEconomyBtn = $("closeEconomyBtn");
+  if (closeEconomyBtn) closeEconomyBtn.addEventListener("click", closeEconomyModal);
+  const refreshEconomyBtn = $("refreshEconomyBtn");
+  if (refreshEconomyBtn) refreshEconomyBtn.addEventListener("click", () => void renderEconomyModal());
+  if (economyModal) {
+    economyModal.addEventListener("click", (e) => {
+      if (e.target === economyModal) closeEconomyModal();
+    });
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && economyModal && !economyModal.classList.contains("hidden")) {
+      closeEconomyModal();
     }
   });
 });
