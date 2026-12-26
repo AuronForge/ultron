@@ -24,6 +24,7 @@ import {
 } from "@ultron/harness";
 import { PtyTerminalManager } from "./pty-manager.js";
 import { WebTerminalEngine } from "./terminal.js";
+import { browseDirectory, WorkspaceRegistry } from "./workspaces.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, "..", "public");
@@ -115,12 +116,25 @@ export interface DashboardServerOptions {
 }
 
 export function startDashboardServer(options: DashboardServerOptions): http.Server {
-  const projectRoot = path.resolve(options.projectRoot);
+  const initialProjectRoot = path.resolve(options.projectRoot);
   const port = options.port ?? 4310;
   const host = options.host ?? "127.0.0.1";
 
-  const memory = new McpMemoryClient(projectRoot);
-  const sessions = new SessionManager(projectRoot, memory);
+  const workspaceRegistry = new WorkspaceRegistry(initialProjectRoot);
+  let activeWorkspace = workspaceRegistry.getActive();
+  let projectRoot = activeWorkspace.path;
+  let memory = new McpMemoryClient(projectRoot);
+  let sessions = new SessionManager(projectRoot, memory);
+
+  const syncActiveWorkspace = () => {
+    activeWorkspace = workspaceRegistry.getActive();
+    if (activeWorkspace.path !== projectRoot) {
+      projectRoot = activeWorkspace.path;
+      memory = new McpMemoryClient(projectRoot);
+      sessions = new SessionManager(projectRoot, memory);
+    }
+  };
+
   const evaluator = new EvaluatorClient();
   const router = new TaskRouter();
   const guardrails = new GuardrailsEngine();
@@ -151,8 +165,65 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
         return;
       }
 
+      // --- Workspaces (Multi-Repository) Endpoints ---
+      if (pathname === "/api/workspaces" && req.method === "GET") {
+        syncActiveWorkspace();
+        sendJson(res, 200, {
+          activeWorkspace,
+          workspaces: workspaceRegistry.list(),
+        });
+        return;
+      }
+
+      if (pathname === "/api/workspaces/browse" && req.method === "GET") {
+        const dirParam = url.searchParams.get("dir") || projectRoot;
+        const listing = browseDirectory(dirParam);
+        sendJson(res, 200, listing);
+        return;
+      }
+
+      if (pathname === "/api/workspaces" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const dirPath = String(body.path ?? "").trim();
+        if (!dirPath) {
+          sendJson(res, 400, { error: "Campo 'path' é obrigatório." });
+          return;
+        }
+        const added = workspaceRegistry.add(
+          dirPath,
+          typeof body.name === "string" ? body.name : undefined,
+          typeof body.color === "string" ? body.color : undefined
+        );
+        syncActiveWorkspace();
+        sendJson(res, 200, { activeWorkspace: added, workspaces: workspaceRegistry.list() });
+        return;
+      }
+
+      if (pathname === "/api/workspaces/select" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const id = String(body.id ?? "").trim();
+        if (!id) {
+          sendJson(res, 400, { error: "Campo 'id' é obrigatório." });
+          return;
+        }
+        const selected = workspaceRegistry.select(id);
+        syncActiveWorkspace();
+        sendJson(res, 200, { activeWorkspace: selected, workspaces: workspaceRegistry.list() });
+        return;
+      }
+
+      const wsDeleteMatch = pathname.match(/^\/api\/workspaces\/([^/]+)$/);
+      if (wsDeleteMatch && req.method === "DELETE") {
+        const id = decodeURIComponent(wsDeleteMatch[1]);
+        const result = workspaceRegistry.remove(id);
+        syncActiveWorkspace();
+        sendJson(res, 200, { ...result, workspaces: workspaceRegistry.list() });
+        return;
+      }
+
       // --- API Endpoints ---
       if (pathname === "/api/overview" && req.method === "GET") {
+        syncActiveWorkspace();
         const providers = detectProviders();
         const models = listAvailableModels({ projectRoot, detectedStatuses: providers });
         let memoryContext: Record<string, unknown> = { meta: {}, decisions: [], tasks: [], checkpoints: [] };
@@ -167,8 +238,10 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
 
         sendJson(res, 200, {
           version: "0.4.0",
+          activeWorkspace,
+          workspaces: workspaceRegistry.list(),
           project: {
-            name: path.basename(projectRoot),
+            name: activeWorkspace.name || path.basename(projectRoot),
             rootPath: projectRoot,
             git,
           },
@@ -641,7 +714,8 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
       const termId = url.searchParams.get("id") || `pty_${Date.now()}`;
       const cols = Number(url.searchParams.get("cols") || 100);
       const rows = Number(url.searchParams.get("rows") || 30);
-      const managed = ptyManager.getOrCreate(termId, cols, rows);
+      const requestedCwd = url.searchParams.get("cwd") || projectRoot;
+      const managed = ptyManager.getOrCreate(termId, cols, rows, requestedCwd);
 
       // Replay buffered scrollback so tab/layout switches preserve running TUIs
       if (managed.scrollback) {

@@ -36,7 +36,7 @@ export class PtyTerminalManager {
     this.defaultCwd = defaultCwd;
   }
 
-  getOrCreate(id: string, cols = 100, rows = 30): ManagedPty {
+  getOrCreate(id: string, cols = 100, rows = 30, cwd?: string): ManagedPty {
     const existing = this.ptys.get(id);
     if (existing) {
       try {
@@ -59,11 +59,12 @@ export class PtyTerminalManager {
       env.NODE_OPTIONS = "--use-system-ca";
     }
 
+    const targetCwd = cwd && fs.existsSync(cwd) && fs.statSync(cwd).isDirectory() ? cwd : this.defaultCwd;
     const proc = pty.spawn(shell, args, {
       name: "xterm-256color",
       cols: Math.max(20, cols),
       rows: Math.max(5, rows),
-      cwd: this.defaultCwd,
+      cwd: targetCwd,
       env,
       useConpty: process.platform === "win32",
     });

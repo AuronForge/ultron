@@ -14,6 +14,9 @@ const state = {
   activePersistentSessionId: null,
   activeSettingsTab: "providers",
   selectedProjectId: null,
+  activeWorkspaceId: null,
+  activeWorkspacePath: null,
+  workspaceStates: {},
 };
 
 const $ = (id) => document.getElementById(id);
@@ -44,8 +47,100 @@ async function api(path, method = "GET", body = null) {
   return data;
 }
 
+function renderWorkspaceSwitcher(data) {
+  const activeWs = data?.activeWorkspace;
+  const list = data?.workspaces || [];
+  if (!activeWs) return;
+
+  state.activeWorkspaceId = activeWs.id;
+  state.activeWorkspacePath = activeWs.path;
+
+  const dotEl = $("activeWorkspaceDot");
+  const nameEl = $("activeWorkspaceName");
+  const branchEl = $("activeWorkspaceBranch");
+  if (dotEl) dotEl.style.background = activeWs.color || "#00A6E2";
+  if (nameEl) nameEl.textContent = activeWs.name;
+  if (branchEl) branchEl.textContent = activeWs.branch || "";
+
+  const menu = $("workspaceMenu");
+  if (!menu) return;
+
+  const itemsHtml = list
+    .map(
+      (ws) => `
+      <div class="workspace-menu-item ${ws.id === activeWs.id ? "active" : ""}" data-select-ws="${ws.id}">
+        <div class="workspace-menu-main">
+          <div class="workspace-menu-title-row">
+            <span class="project-dot" style="background:${ws.color || "#00A6E2"}"></span>
+            <span data-ws-name="${ws.id}"></span>
+            ${ws.branch ? `<span class="workspace-branch-pill">${ws.branch}</span>` : ""}
+          </div>
+          <div class="workspace-menu-path" data-ws-path="${ws.id}"></div>
+        </div>
+        ${
+          list.length > 1
+            ? `<button class="session-del-btn" data-remove-ws="${ws.id}" title="Remover da lista (não apaga arquivos)">×</button>`
+            : ""
+        }
+      </div>`
+    )
+    .join("");
+
+  menu.innerHTML = `
+    ${itemsHtml}
+    <div class="quick-action-divider"></div>
+    <button class="quick-action-item highlight" id="openAddWorkspaceBtn" type="button">
+      <span>+ Adicionar Pasta / Repositório</span>
+      <span class="quick-action-hint">Disco local</span>
+    </button>`;
+
+  const wsMap = new Map(list.map((w) => [w.id, w]));
+  menu.querySelectorAll("[data-ws-name]").forEach((el) => {
+    const w = wsMap.get(el.getAttribute("data-ws-name"));
+    if (w) el.textContent = w.name;
+  });
+  menu.querySelectorAll("[data-ws-path]").forEach((el) => {
+    const w = wsMap.get(el.getAttribute("data-ws-path"));
+    if (w) el.textContent = w.path;
+  });
+
+  menu.querySelectorAll("[data-select-ws]").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      if (e.target.closest("[data-remove-ws]")) return;
+      const wsId = el.getAttribute("data-select-ws");
+      if (wsId && window.__ultronSwitchWorkspace) {
+        window.__ultronSwitchWorkspace(wsId);
+      }
+    });
+  });
+
+  menu.querySelectorAll("[data-remove-ws]").forEach((btn) => {
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const wsId = btn.getAttribute("data-remove-ws");
+      try {
+        await api(`/api/workspaces/${encodeURIComponent(wsId)}`, "DELETE");
+        delete state.workspaceStates[wsId];
+        showToast("Workspace removido da lista (arquivos preservados).");
+        await refresh(true);
+      } catch (err) {
+        showToast(`Erro ao remover workspace: ${err.message}`);
+      }
+    });
+  });
+
+  const addBtn = $("openAddWorkspaceBtn");
+  if (addBtn) {
+    addBtn.addEventListener("click", () => {
+      menu.classList.add("hidden");
+      if (window.__ultronOpenAddWorkspace) window.__ultronOpenAddWorkspace();
+    });
+  }
+}
+
 function renderOverview(data) {
   state.overview = data;
+  renderWorkspaceSwitcher(data);
 
   // Topbar
   $("versionTag").textContent = `v${data.version}`;
@@ -849,11 +944,13 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     state.terminalCounter += 1;
-    const id = `pty_${Date.now().toString(36)}_${state.terminalCounter}`;
+    const wsPrefix = (state.activeWorkspaceId || "ws").replace(/[^a-zA-Z0-9_-]/g, "");
+    const id = `pty_${wsPrefix}_${Date.now().toString(36)}_${state.terminalCounter}`;
     const inst = {
       id,
       tabId: targetTab.id,
       title: customTitle || `Terminal ${state.terminalCounter}`,
+      cwd: state.activeWorkspacePath || undefined,
       persistentSessionId: null,
       xterm: null,
       fitAddon: null,
@@ -1145,7 +1242,8 @@ document.addEventListener("DOMContentLoaded", () => {
     fitAddon.fit();
 
     const wsProto = window.location.protocol === "https:" ? "wss" : "ws";
-    const wsUrl = `${wsProto}://${window.location.host}/ws/pty?id=${encodeURIComponent(term.id)}&cols=${xterm.cols}&rows=${xterm.rows}`;
+    const cwdParam = term.cwd || state.activeWorkspacePath || "";
+    const wsUrl = `${wsProto}://${window.location.host}/ws/pty?id=${encodeURIComponent(term.id)}&cols=${xterm.cols}&rows=${xterm.rows}${cwdParam ? `&cwd=${encodeURIComponent(cwdParam)}` : ""}`;
     const ws = new WebSocket(wsUrl);
 
     ws.onmessage = (event) => {
@@ -2012,6 +2110,199 @@ document.addEventListener("DOMContentLoaded", () => {
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && docsModal && !docsModal.classList.contains("hidden")) {
       closeDocsModal();
+    }
+  });
+
+  // MULTI-WORKSPACE SWITCHER & FOLDER BROWSER
+  const workspaceSwitcherBtn = $("workspaceSwitcherBtn");
+  const workspaceMenu = $("workspaceMenu");
+  const addWorkspaceModal = $("addWorkspaceModal");
+  const workspacePathInput = $("workspacePathInput");
+  const workspaceNameInput = $("workspaceNameInput");
+  const workspaceColorSwatches = $("workspaceColorSwatches");
+  const folderBrowserBox = $("folderBrowserBox");
+  const folderBrowserCurrent = $("folderBrowserCurrent");
+  const folderBrowserList = $("folderBrowserList");
+  const folderBrowserUpBtn = $("folderBrowserUpBtn");
+  let chosenWorkspaceColor = "#00A6E2";
+  let currentBrowseParent = null;
+
+  function saveCurrentWorkspaceTerminalState() {
+    if (!state.activeWorkspaceId) return;
+    // Detach UI handles without killing backend ConPTY processes
+    for (const t of state.terminals) {
+      disposeXtermUi(t);
+    }
+    state.workspaceStates[state.activeWorkspaceId] = {
+      terminals: state.terminals,
+      terminalTabs: state.terminalTabs,
+      activeTerminalTabId: state.activeTerminalTabId,
+      activeTerminalId: state.activeTerminalId,
+      terminalCounter: state.terminalCounter,
+      tabCounter: state.tabCounter,
+    };
+  }
+
+  function restoreWorkspaceTerminalState(wsId) {
+    const saved = state.workspaceStates[wsId];
+    if (saved && saved.terminals.length > 0) {
+      state.terminals = saved.terminals;
+      state.terminalTabs = saved.terminalTabs;
+      state.activeTerminalTabId = saved.activeTerminalTabId;
+      state.activeTerminalId = saved.activeTerminalId;
+      state.terminalCounter = saved.terminalCounter;
+      state.tabCounter = saved.tabCounter;
+      renderActiveTerminal();
+    } else {
+      state.terminals = [];
+      state.terminalTabs = [];
+      state.activeTerminalTabId = null;
+      state.activeTerminalId = null;
+      state.terminalCounter = 0;
+      state.tabCounter = 0;
+      createTerminalInstance();
+    }
+  }
+
+  window.__ultronSwitchWorkspace = async (wsId) => {
+    if (workspaceMenu) workspaceMenu.classList.add("hidden");
+    if (!wsId || wsId === state.activeWorkspaceId) return;
+    try {
+      saveCurrentWorkspaceTerminalState();
+      await api("/api/workspaces/select", "POST", { id: wsId });
+      state.selectedProjectId = null;
+      await refresh(true);
+      restoreWorkspaceTerminalState(wsId);
+      showToast(`Workspace ativo: ${state.overview?.activeWorkspace?.name || wsId}`);
+    } catch (err) {
+      showToast(`Erro ao trocar workspace: ${err.message}`);
+    }
+  };
+
+  async function loadFolderBrowser(targetDir) {
+    if (!folderBrowserBox || !folderBrowserList) return;
+    folderBrowserBox.classList.remove("hidden");
+    folderBrowserList.innerHTML = `<div class="muted" style="font-size:11.5px;padding:6px">Carregando pastas...</div>`;
+    try {
+      const qs = targetDir ? `?dir=${encodeURIComponent(targetDir)}` : "";
+      const res = await api(`/api/workspaces/browse${qs}`);
+      currentBrowseParent = res.parent;
+      if (folderBrowserCurrent) folderBrowserCurrent.textContent = res.current;
+      if (workspacePathInput) workspacePathInput.value = res.current;
+      if (folderBrowserUpBtn) folderBrowserUpBtn.disabled = !res.parent;
+
+      folderBrowserList.innerHTML =
+        res.directories.length === 0
+          ? `<div class="muted" style="font-size:11.5px;padding:6px">Nenhuma subpasta encontrada.</div>`
+          : res.directories
+              .map(
+                (d) => `
+              <button type="button" class="folder-row" data-browse-dir="${d.path}">
+                <span>📁 ${d.name}</span>
+                ${d.isGitRepo ? `<span class="git-badge">git</span>` : ""}
+              </button>`
+              )
+              .join("");
+
+      folderBrowserList.querySelectorAll("[data-browse-dir]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const nextDir = btn.getAttribute("data-browse-dir");
+          if (nextDir) void loadFolderBrowser(nextDir);
+        });
+      });
+    } catch (err) {
+      folderBrowserList.innerHTML = `<div class="muted" style="font-size:11.5px;padding:6px">Erro: ${err.message}</div>`;
+    }
+  }
+
+  window.__ultronOpenAddWorkspace = () => {
+    if (!addWorkspaceModal) return;
+    if (workspacePathInput) workspacePathInput.value = state.activeWorkspacePath || "";
+    if (workspaceNameInput) workspaceNameInput.value = "";
+    if (folderBrowserBox) folderBrowserBox.classList.add("hidden");
+    addWorkspaceModal.classList.remove("hidden");
+    if (workspacePathInput) workspacePathInput.focus();
+  };
+
+  function closeAddWorkspaceModal() {
+    if (addWorkspaceModal) addWorkspaceModal.classList.add("hidden");
+  }
+
+  if (workspaceSwitcherBtn && workspaceMenu) {
+    workspaceSwitcherBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = workspaceMenu.classList.contains("hidden");
+      workspaceMenu.classList.toggle("hidden", !willOpen);
+      workspaceSwitcherBtn.setAttribute("aria-expanded", String(willOpen));
+    });
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest("#workspaceSwitcher")) {
+        workspaceMenu.classList.add("hidden");
+        workspaceSwitcherBtn.setAttribute("aria-expanded", "false");
+      }
+    });
+  }
+
+  if (workspaceColorSwatches) {
+    workspaceColorSwatches.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-color]");
+      if (!btn) return;
+      chosenWorkspaceColor = btn.getAttribute("data-color") || "#00A6E2";
+      workspaceColorSwatches.querySelectorAll(".color-swatch").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+    });
+  }
+
+  const browseWorkspaceBtn = $("browseWorkspaceBtn");
+  if (browseWorkspaceBtn) {
+    browseWorkspaceBtn.addEventListener("click", () => {
+      void loadFolderBrowser(workspacePathInput ? workspacePathInput.value.trim() : "");
+    });
+  }
+  if (folderBrowserUpBtn) {
+    folderBrowserUpBtn.addEventListener("click", () => {
+      if (currentBrowseParent) void loadFolderBrowser(currentBrowseParent);
+    });
+  }
+
+  async function submitAddWorkspace() {
+    const dirPath = workspacePathInput ? workspacePathInput.value.trim() : "";
+    if (!dirPath) return showToast("Informe o caminho de uma pasta válida.");
+    const btn = $("saveAddWorkspaceBtn");
+    if (btn) btn.disabled = true;
+    try {
+      saveCurrentWorkspaceTerminalState();
+      const res = await api("/api/workspaces", "POST", {
+        path: dirPath,
+        name: workspaceNameInput ? workspaceNameInput.value.trim() : undefined,
+        color: chosenWorkspaceColor,
+      });
+      closeAddWorkspaceModal();
+      state.selectedProjectId = null;
+      await refresh(true);
+      restoreWorkspaceTerminalState(res.activeWorkspace.id);
+      showToast(`Workspace "${res.activeWorkspace.name}" aberto!`);
+    } catch (err) {
+      showToast(`Erro ao adicionar workspace: ${err.message}`);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  const saveAddWorkspaceBtn = $("saveAddWorkspaceBtn");
+  if (saveAddWorkspaceBtn) saveAddWorkspaceBtn.addEventListener("click", () => void submitAddWorkspace());
+  const cancelAddWorkspaceBtn = $("cancelAddWorkspaceBtn");
+  if (cancelAddWorkspaceBtn) cancelAddWorkspaceBtn.addEventListener("click", closeAddWorkspaceModal);
+  const closeAddWorkspaceBtn = $("closeAddWorkspaceBtn");
+  if (closeAddWorkspaceBtn) closeAddWorkspaceBtn.addEventListener("click", closeAddWorkspaceModal);
+  if (addWorkspaceModal) {
+    addWorkspaceModal.addEventListener("click", (e) => {
+      if (e.target === addWorkspaceModal) closeAddWorkspaceModal();
+    });
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && addWorkspaceModal && !addWorkspaceModal.classList.contains("hidden")) {
+      closeAddWorkspaceModal();
     }
   });
 });
