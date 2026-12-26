@@ -1,10 +1,11 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
-import { AutonomyMode, ProviderId } from "@ultron/shared";
+import { AutonomyMode, InteractionStyle, ProviderId } from "@ultron/shared";
 import {
   detectProviders,
   EvaluatorClient,
@@ -12,10 +13,12 @@ import {
   GuardrailsEngine,
   LeadOrchestrator,
   listAvailableModels,
+  loadUltronConfig,
   McpMemoryClient,
   persistUserEnvVar,
   ProviderRunner,
   resolveModelForProvider,
+  saveUltronConfig,
   SessionManager,
   TaskRouter,
 } from "@ultron/harness";
@@ -175,7 +178,14 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
           memory: memoryContext,
           sessions: (() => {
             try {
-              return sessions.list(15);
+              return sessions.list(30);
+            } catch {
+              return [];
+            }
+          })(),
+          projects: (() => {
+            try {
+              return sessions.listProjects();
             } catch {
               return [];
             }
@@ -183,6 +193,102 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
           telemetry,
           calibration,
           guardrails: guardrails.getConfig(),
+          config: loadUltronConfig(projectRoot),
+        });
+        return;
+      }
+
+      if (pathname === "/api/config" && req.method === "GET") {
+        sendJson(res, 200, { config: loadUltronConfig(projectRoot) });
+        return;
+      }
+
+      if (pathname === "/api/config" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const scope = body.scope === "project" ? "project" : "global";
+        const patch: {
+          interactionStyle?: InteractionStyle;
+          autonomyMode?: AutonomyMode;
+          defaultProvider?: ProviderId;
+        } = {};
+        if (body.interactionStyle === "direct" || body.interactionStyle === "conversational") {
+          patch.interactionStyle = body.interactionStyle;
+        }
+        if (body.autonomyMode === "safe" || body.autonomyMode === "assisted" || body.autonomyMode === "autonomous") {
+          patch.autonomyMode = body.autonomyMode;
+        }
+        if (body.defaultProvider === "claude" || body.defaultProvider === "codex" || body.defaultProvider === "gemini") {
+          patch.defaultProvider = body.defaultProvider;
+        }
+        const saved = saveUltronConfig(patch, { scope, projectRoot });
+        sendJson(res, 200, { ok: true, path: saved.path, config: loadUltronConfig(projectRoot) });
+        return;
+      }
+
+      if (pathname === "/api/bridge/status" && req.method === "GET") {
+        const mcpPath = path.join(projectRoot, ".mcp.json");
+        let mcpServers: Record<string, unknown> = {};
+        if (fs.existsSync(mcpPath)) {
+          try {
+            const parsed = JSON.parse(fs.readFileSync(mcpPath, "utf8")) as { mcpServers?: Record<string, unknown> };
+            mcpServers = parsed.mcpServers ?? {};
+          } catch {
+            // Ignore malformed JSON
+          }
+        }
+        const settingsPath = path.join(projectRoot, ".claude", "settings.local.json");
+        const settingsRaw = fs.existsSync(settingsPath) ? fs.readFileSync(settingsPath, "utf8") : "";
+
+        const runQuiet = (bin: string, args: string[]) => {
+          const isCmd = process.platform === "win32" && bin.toLowerCase().endsWith(".cmd");
+          const r = spawnSync(bin, args, { cwd: projectRoot, encoding: "utf8", shell: isCmd, timeout: 10000 });
+          return r.status === 0 ? r.stdout ?? "" : "";
+        };
+
+        const codexBin = process.platform === "win32" ? "codex.cmd" : "codex";
+        const codexOut = runQuiet(codexBin, ["mcp", "list"]);
+
+        const localAppData = process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local");
+        const agyCandidate = path.join(localAppData, "agy", "bin", "agy.exe");
+        const agyBin = process.platform === "win32" && fs.existsSync(agyCandidate) ? agyCandidate : "agy";
+        const agyOut = runQuiet(agyBin, ["mcp", "list"]);
+
+        sendJson(res, 200, {
+          projectRoot,
+          claude: {
+            memoryMcp: Boolean(mcpServers["ultron-memory-rag"]),
+            metaMcp: Boolean(mcpServers["ultron-meta-harness"]),
+            hooks: settingsRaw.includes("bridge hook session-start") && settingsRaw.includes("bridge hook session-end"),
+          },
+          codex: {
+            memoryMcp: codexOut.includes("ultron-memory-rag"),
+            metaMcp: codexOut.includes("ultron-meta-harness"),
+          },
+          gemini: {
+            memoryMcp: agyOut.includes("ultron-memory-rag"),
+            metaMcp: agyOut.includes("ultron-meta-harness"),
+          },
+        });
+        return;
+      }
+
+      if (pathname === "/api/bridge/install" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const rawTarget = String(body.target ?? "all").toLowerCase();
+        const target =
+          rawTarget === "claude" || rawTarget === "codex" || rawTarget === "gemini" || rawTarget === "all"
+            ? rawTarget
+            : "all";
+        const cliBin = path.join(ULTRON_ROOT, "packages", "cli", "dist", "bin.js");
+        const r = spawnSync("node", [cliBin, "bridge", "install", target, "--project", projectRoot], {
+          cwd: projectRoot,
+          encoding: "utf8",
+          timeout: 30000,
+        });
+        sendJson(res, r.status === 0 ? 200 : 500, {
+          ok: r.status === 0,
+          target,
+          output: (r.stdout || r.stderr || "").trim(),
         });
         return;
       }
@@ -251,6 +357,47 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
         return;
       }
 
+      if (pathname === "/api/projects" && req.method === "GET") {
+        sendJson(res, 200, { projects: sessions.listProjects() });
+        return;
+      }
+
+      if (pathname === "/api/projects" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const name = String(body.name ?? "").trim();
+        if (!name) {
+          sendJson(res, 400, { error: "Campo 'name' é obrigatório." });
+          return;
+        }
+        const created = sessions.createProject(
+          name,
+          typeof body.color === "string" ? body.color : "#00A6E2",
+          typeof body.description === "string" ? body.description : ""
+        );
+        sendJson(res, 200, created);
+        return;
+      }
+
+      const projectMatch = pathname.match(/^\/api\/projects\/([^/]+)$/);
+      if (projectMatch) {
+        const pid = decodeURIComponent(projectMatch[1]);
+        if (req.method === "PATCH") {
+          const body = await readJsonBody(req);
+          const updated = sessions.updateProject(pid, {
+            name: typeof body.name === "string" ? body.name : undefined,
+            color: typeof body.color === "string" ? body.color : undefined,
+            description: typeof body.description === "string" ? body.description : undefined,
+          });
+          sendJson(res, 200, updated);
+          return;
+        }
+        if (req.method === "DELETE") {
+          const del = sessions.deleteProject(pid);
+          sendJson(res, 200, del);
+          return;
+        }
+      }
+
       if (pathname === "/api/sessions" && req.method === "GET") {
         sendJson(res, 200, { sessions: sessions.list(25) });
         return;
@@ -261,7 +408,11 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
         const created = sessions.create(
           String(body.title ?? "Nova Sessão"),
           body.provider as ProviderId | undefined,
-          typeof body.model === "string" ? body.model : undefined
+          typeof body.model === "string" ? body.model : undefined,
+          {
+            projectId: typeof body.project_id === "string" ? body.project_id : null,
+            isFavorite: Boolean(body.is_favorite),
+          }
         );
         sendJson(res, 200, created);
         return;
@@ -279,6 +430,26 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
         if (!isCompact && req.method === "GET") {
           const ctx = sessions.getContext(sid, 20, true);
           sendJson(res, 200, ctx);
+          return;
+        }
+        if (!isCompact && req.method === "PATCH") {
+          const body = await readJsonBody(req);
+          const patch: { title?: string; isFavorite?: boolean; projectId?: string | null } = {};
+          if (typeof body.title === "string" && body.title.trim()) {
+            patch.title = body.title.trim();
+          }
+          if (typeof body.is_favorite === "boolean") {
+            patch.isFavorite = body.is_favorite;
+          }
+          if ("project_id" in body) {
+            patch.projectId = typeof body.project_id === "string" && body.project_id ? body.project_id : null;
+          }
+          if (Object.keys(patch).length === 0) {
+            sendJson(res, 400, { error: "Informe 'title', 'is_favorite' ou 'project_id'." });
+            return;
+          }
+          const updated = sessions.updateMeta(sid, patch);
+          sendJson(res, 200, updated);
           return;
         }
         if (!isCompact && req.method === "DELETE") {

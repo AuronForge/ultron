@@ -212,6 +212,61 @@ TOOLS = [
         },
     },
     {
+        "name": "create_project",
+        "description": "Create a project folder to organize chat sessions.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "color": {"type": "string", "default": "#00A6E2"},
+                "description": {"type": "string", "default": ""},
+            },
+            "required": ["name"],
+        },
+    },
+    {
+        "name": "list_projects",
+        "description": "List all saved project folders with session counts.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "update_project",
+        "description": "Rename or update color/description of a project folder.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "project_id": {"type": "string"},
+                "name": {"type": "string"},
+                "color": {"type": "string"},
+                "description": {"type": "string"},
+            },
+            "required": ["project_id"],
+        },
+    },
+    {
+        "name": "delete_project",
+        "description": "Delete a project folder while keeping its sessions intact.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"project_id": {"type": "string"}},
+            "required": ["project_id"],
+        },
+    },
+    {
+        "name": "update_session_meta",
+        "description": "Update session title, favorite flag, or project assignment.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "session_id": {"type": "string"},
+                "title": {"type": "string"},
+                "is_favorite": {"type": "boolean"},
+                "project_id": {"type": ["string", "null"]},
+            },
+            "required": ["session_id"],
+        },
+    },
+    {
         "name": "ultron_compact_brief",
         "description": "Return a token-efficient, DLP-sanitized project & session brief (summary, top decisions, latest checkpoint, optional RAG hits) to save prompt tokens.",
         "inputSchema": {
@@ -457,6 +512,33 @@ def _handle_tool_call(store: MemoryStore, name: str, args: dict[str, Any], proje
             title=args.get("title", "Nova Sessão"),
             provider=args.get("provider"),
             model=args.get("model"),
+            project_id=args.get("project_id"),
+            is_favorite=bool(args.get("is_favorite", False)),
+        )
+    if name == "create_project":
+        return store.create_project(
+            name=args["name"],
+            color=args.get("color", "#00A6E2"),
+            description=args.get("description", ""),
+        )
+    if name == "list_projects":
+        return store.list_projects()
+    if name == "update_project":
+        return store.update_project(
+            project_id=args["project_id"],
+            name=args.get("name"),
+            color=args.get("color"),
+            description=args.get("description"),
+        )
+    if name == "delete_project":
+        return store.delete_project(project_id=args["project_id"])
+    if name == "update_session_meta":
+        proj_arg = args["project_id"] if "project_id" in args else "__UNCHANGED__"
+        return store.update_session_meta(
+            session_id=args["session_id"],
+            title=args.get("title"),
+            is_favorite=args.get("is_favorite"),
+            project_id=proj_arg,
         )
     if name == "list_sessions":
         return store.list_sessions(limit=int(args.get("limit", 20)))

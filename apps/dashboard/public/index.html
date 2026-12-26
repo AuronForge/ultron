@@ -35,16 +35,18 @@
       </div>
 
       <div class="topbar-right">
-        <button class="btn-secondary mono" id="openTerminalQuickBtn" title="Abrir Ultron Web Terminal (Ctrl+`)">&gt;_ Terminal</button>
-        <div class="autonomy-switch" id="autonomySwitch" role="group" aria-label="Modo de Autonomia">
-          <button data-mode="safe">safe</button>
-          <button data-mode="assisted" class="active">assisted</button>
-          <button data-mode="autonomous">auto</button>
-        </div>
-        <div class="active-ais-pill" id="activeAisPill">
-          <span class="status-dot pass"></span>
-          <span id="activeAisLabel">Carregando...</span>
-        </div>
+        <button class="icon-btn" id="openDocsBtn" type="button" title="Documentação da Solução" aria-label="Documentação">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+          </svg>
+        </button>
+        <button class="icon-btn" id="openSettingsBtn" type="button" title="Configurações do Ultron" aria-label="Configurações">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
       </div>
     </header>
 
@@ -52,44 +54,36 @@
     <div class="main-grid">
       <!-- LEFT SIDEBAR -->
       <aside class="sidebar">
-        <div class="sidebar-section">
+        <div class="sidebar-section hidden" id="favoritesSection">
           <div class="section-label-row">
-            <span class="section-label" style="margin:0;padding:0">SESSÕES RECENTES</span>
-            <button class="link-btn" id="newSessionBtn">+ Nova</button>
+            <span class="section-label" style="margin:0;padding:0">★ FAVORITOS</span>
           </div>
-          <div id="sessionList" class="session-list"></div>
+          <div id="favoritesList" class="session-list"></div>
         </div>
 
-        <div class="sidebar-section">
-          <div class="section-label">AMBIENTE</div>
-          <nav class="nav-list" id="navList">
-            <button class="nav-item active" data-view="terminal">
-              <span class="nav-glyph">&gt;_</span> Terminal
-            </button>
-            <button class="nav-item" data-view="workspace">
-              <span class="nav-glyph">◆</span> Workspace
-            </button>
-            <button class="nav-item" data-view="dag">
-              <span class="nav-glyph">◎</span> Orquestração (DAG)
-            </button>
-            <button class="nav-item" data-view="memory">
-              <span class="nav-glyph">❖</span> Memória &amp; RAG (MCP)
-            </button>
-            <button class="nav-item" data-view="quality">
-              <span class="nav-glyph">✓</span> Quality Gate &amp; Scores
-            </button>
-            <button class="nav-item" data-view="meta">
-              <span class="nav-glyph">⚡</span> Meta-Harness
-            </button>
-            <button class="nav-item" data-view="providers">
-              <span class="nav-glyph">⚙</span> Provedores &amp; Auth
-            </button>
-          </nav>
+        <div class="sidebar-section" id="projectsSection">
+          <div class="section-label-row">
+            <span class="section-label" style="margin:0;padding:0">PROJETOS</span>
+            <button class="link-btn" id="newProjectBtn" type="button">+ Novo</button>
+          </div>
+          <div id="projectsList" class="projects-list"></div>
         </div>
 
         <div class="sidebar-section flex-grow">
-          <div class="section-label">CHECKPOINTS</div>
-          <div id="checkpointList" class="checkpoint-list"></div>
+          <div class="section-label-row">
+            <span class="section-label" id="sessionsSectionLabel" style="margin:0;padding:0">SESSÕES RECENTES</span>
+            <button class="link-btn" id="newSessionBtn" type="button">+ Nova</button>
+          </div>
+          <div id="sessionList" class="session-list">
+            <div class="session-loading" role="status" aria-live="polite">
+              <div class="session-loading-head">
+                <span class="ultron-spinner"></span>
+                <span>Carregando sessões...</span>
+              </div>
+              <div class="skeleton-row"></div>
+              <div class="skeleton-row short"></div>
+            </div>
+          </div>
         </div>
 
         <footer class="sidebar-footer">
@@ -221,15 +215,47 @@
             <div class="terminal-instances-bar" id="terminalInstancesBar"></div>
             <div class="terminal-chrome">
               <span class="mono terminal-title" id="terminalTitle">ultron-cli · assisted mode</span>
-              <div class="terminal-quick-bar">
-                <button class="term-chip chip-highlight" data-term-cmd="ultron claude">⚡ ultron claude</button>
-                <button class="term-chip" data-term-cmd="ultron orchestrate --demo">▶ orchestrate --demo</button>
-                <button class="term-chip" data-term-cmd="ultron bridge status">bridge status</button>
-                <button class="term-chip" data-term-cmd="ultron auth status">auth status</button>
-                <button class="term-chip" data-term-cmd="ultron models">models</button>
-                <button class="term-chip" data-term-cmd="git status --short">git status</button>
-                <button class="term-chip" id="compactSessionBtn">compactar</button>
-                <button class="term-chip" data-term-cmd="clear">clear</button>
+              <div class="quick-actions-dropdown" id="quickActionsDropdown">
+                <button class="quick-actions-trigger" id="quickActionsBtn" type="button" aria-haspopup="menu" aria-expanded="false">
+                  <span>⚡ Ações rápidas</span>
+                  <span class="quick-actions-caret">▾</span>
+                </button>
+                <div class="quick-actions-menu hidden" id="quickActionsMenu" role="menu">
+                  <button class="quick-action-item highlight" role="menuitem" data-term-cmd="ultron claude">
+                    <span>⚡ ultron claude</span>
+                    <span class="quick-action-hint">Meta-Harness + MCP</span>
+                  </button>
+                  <button class="quick-action-item" role="menuitem" data-term-cmd="ultron orchestrate --demo">
+                    <span>▶ orchestrate --demo</span>
+                    <span class="quick-action-hint">DAG paralelo</span>
+                  </button>
+                  <div class="quick-action-divider"></div>
+                  <button class="quick-action-item" role="menuitem" data-term-cmd="ultron bridge status">
+                    <span>bridge status</span>
+                    <span class="quick-action-hint">MCPs ativos</span>
+                  </button>
+                  <button class="quick-action-item" role="menuitem" data-term-cmd="ultron auth status">
+                    <span>auth status</span>
+                    <span class="quick-action-hint">Provedores</span>
+                  </button>
+                  <button class="quick-action-item" role="menuitem" data-term-cmd="ultron models">
+                    <span>models</span>
+                    <span class="quick-action-hint">Catálogo</span>
+                  </button>
+                  <button class="quick-action-item" role="menuitem" data-term-cmd="git status --short">
+                    <span>git status</span>
+                    <span class="quick-action-hint">Repositório</span>
+                  </button>
+                  <div class="quick-action-divider"></div>
+                  <button class="quick-action-item" role="menuitem" id="compactSessionBtn">
+                    <span>compactar</span>
+                    <span class="quick-action-hint">Condensar sessão</span>
+                  </button>
+                  <button class="quick-action-item" role="menuitem" data-term-cmd="clear">
+                    <span>clear</span>
+                    <span class="quick-action-hint">Limpar tela</span>
+                  </button>
+                </div>
               </div>
             </div>
             <div class="subagent-bar" id="subagentTabs">
@@ -241,103 +267,108 @@
           </div>
         </section>
       </main>
+    </div>
+  </div>
 
-      <!-- RIGHT INSPECTOR -->
-      <aside class="inspector">
-        <div class="inspector-tabs" id="inspectorTabs">
-          <button class="tab-btn active" data-tab="quality">Quality Gate</button>
-          <button class="tab-btn" data-tab="memory">Memória MCP</button>
-          <button class="tab-btn" data-tab="diffs">Diffs</button>
+  <div id="docsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="docsModalTitle">
+    <div class="docs-modal-card">
+      <div class="settings-modal-header">
+        <div>
+          <div class="eyebrow">ULTRON · DOCUMENTAÇÃO DA SOLUÇÃO</div>
+          <h2 id="docsModalTitle" class="settings-modal-title">Guia Completo — Web, CLI &amp; MCP Standalone</h2>
         </div>
-
-        <!-- TAB: QUALITY GATE -->
-        <div id="tab-quality" class="inspector-panel">
-          <div class="card score-card">
-            <div class="card-title">SCORE COMPOSTO (3 NÍVEIS)</div>
-            <div class="score-hero">
-              <div class="score-number"><span id="heroScore">--</span><small>/100</small></div>
-              <span class="score-badge pass" id="heroDecision">✓ APTO P/ MERGE</span>
-            </div>
-
-            <div class="level-bars">
-              <div class="level-row">
-                <div class="level-head">
-                  <span>N1 · Determinístico (50%)</span>
-                  <span class="mono pass-text" id="n1Pct">--%</span>
-                </div>
-                <div class="progress-track"><div class="progress-fill pass" id="n1Bar" style="width: 0%"></div></div>
-                <div class="level-sub">Build · Lint · Testes · Escopo · DLP</div>
-              </div>
-
-              <div class="level-row">
-                <div class="level-head">
-                  <span>N2 · Consistência MCP (25%)</span>
-                  <span class="mono cyan-text" id="n2Pct">--%</span>
-                </div>
-                <div class="progress-track"><div class="progress-fill cyan" id="n2Bar" style="width: 0%"></div></div>
-                <div class="level-sub">Aderência a decisões e objetivo</div>
-              </div>
-
-              <div class="level-row">
-                <div class="level-head">
-                  <span>N3 · Cross-Model Judge (25%)</span>
-                  <span class="mono gold-text" id="n3Pct">Sob demanda</span>
-                </div>
-                <div class="progress-track"><div class="progress-fill gold" id="n3Bar" style="width: 75%"></div></div>
-                <div class="level-sub">Revisão cruzada entre provedores</div>
-              </div>
-            </div>
-          </div>
-
-          <div class="card guardrails-card">
-            <div class="card-title">GUARDRAILS ATIVOS (5 PILARES)</div>
-            <ul class="guardrail-list" id="guardrailList">
-              <li><span class="pass-text">✓</span> Secret Scanner (DLP local ativo)</li>
-              <li><span class="pass-text">✓</span> Arquivos sensíveis bloqueados (.env, *.key)</li>
-              <li><span class="pass-text">✓</span> Worktrees isoladas (main protegida)</li>
-              <li><span class="pass-text">✓</span> Circuit Breaker (2 retries + 1 fallback)</li>
-            </ul>
-            <div class="guardrail-foot" id="guardrailModeFoot">Modo assisted: merge aguarda aprovação</div>
-          </div>
-
-          <div class="card meta-card">
-            <div class="meta-kicker"><span class="endorse-dot"></span> META-HARNESS · CALIBRAÇÃO</div>
-            <div class="meta-headline" id="metaHeadline">Coletando telemetria do projeto...</div>
-            <div class="meta-sub" id="metaSub">Pesos do Router calibrados dinamicamente por categoria.</div>
-          </div>
-
-          <button class="btn-outline-full" id="copyHandoffBtn">
-            Copiar Handoff Pack (Markdown)
-          </button>
+        <div class="settings-header-controls">
+          <input id="docsSearchInput" class="docs-search-input" type="text" placeholder="Filtrar tópicos..." autocomplete="off" />
+          <button class="term-instance-close" id="closeDocsBtn" type="button" title="Fechar (Esc)" aria-label="Fechar documentação">×</button>
         </div>
+      </div>
+      <div class="docs-layout">
+        <nav class="docs-nav" id="docsNav"></nav>
+        <article class="docs-content" id="docsContent"></article>
+      </div>
+    </div>
+  </div>
 
-        <!-- TAB: MEMORY MCP -->
-        <div id="tab-memory" class="inspector-panel hidden">
-          <div class="card">
-            <div class="card-title">DECISÕES ARQUITETURAIS</div>
-            <div id="inspectorDecisions" class="inspector-list"></div>
-          </div>
-          <div class="card">
-            <div class="card-title">TAREFAS REGISTRADAS</div>
-            <div id="inspectorTasks" class="inspector-list"></div>
-          </div>
+  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <div class="settings-modal-card">
+      <div class="settings-modal-header">
+        <div>
+          <div class="eyebrow">ULTRON · CONFIGURAÇÕES</div>
+          <h2 id="settingsModalTitle" class="settings-modal-title">Configurações do Ambiente</h2>
         </div>
+        <div class="settings-header-controls">
+          <button class="btn-secondary mono" id="openTerminalQuickBtn" title="Abrir Ultron Web Terminal (Ctrl+`)">&gt;_ Terminal</button>
+          <div class="autonomy-switch" id="autonomySwitch" role="group" aria-label="Modo de Autonomia">
+            <button data-mode="safe">safe</button>
+            <button data-mode="assisted" class="active">assisted</button>
+            <button data-mode="autonomous">auto</button>
+          </div>
+          <div class="active-ais-pill" id="activeAisPill">
+            <span class="status-dot pass"></span>
+            <span id="activeAisLabel">Carregando...</span>
+          </div>
+          <button class="term-instance-close" id="closeSettingsBtn" type="button" title="Fechar (Esc)" aria-label="Fechar configurações">×</button>
+        </div>
+      </div>
 
-        <!-- TAB: DIFFS -->
-        <div id="tab-diffs" class="inspector-panel hidden">
-          <div class="card">
-            <div class="card-title">STATUS GIT &amp; DIFFS</div>
-            <div class="mono muted" id="gitBranchLabel">branch: --</div>
-            <pre id="gitDiffBox" class="code-output small"></pre>
-          </div>
+      <div class="settings-tabs" id="settingsTabs" role="tablist">
+        <button class="settings-tab active" data-settings-tab="providers" role="tab">Provedores &amp; Auth</button>
+        <button class="settings-tab" data-settings-tab="general" role="tab">Geral &amp; Terminal</button>
+        <button class="settings-tab" data-settings-tab="bridge" role="tab">MCP Bridge</button>
+        <button class="settings-tab" data-settings-tab="meta" role="tab">Memória, RAG &amp; Meta</button>
+      </div>
+
+      <div class="settings-body" id="settingsBody"></div>
+    </div>
+  </div>
+
+  <div id="createProjectModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="createProjectTitle">
+    <div class="modal-card">
+      <h3 id="createProjectTitle" class="modal-title">Novo Projeto</h3>
+      <div class="project-form">
+        <label class="project-form-label" for="projectNameInput">Nome do projeto</label>
+        <input id="projectNameInput" class="env-input" type="text" placeholder="Ex: Backend API, Migração Cloud, Estudos..." maxlength="60" autocomplete="off" />
+        <label class="project-form-label">Cor de identificação</label>
+        <div class="color-swatches" id="projectColorSwatches">
+          <button type="button" class="color-swatch active" data-color="#00A6E2" style="background:#00A6E2" aria-label="Ciano"></button>
+          <button type="button" class="color-swatch" data-color="#FFC400" style="background:#FFC400" aria-label="Ouro"></button>
+          <button type="button" class="color-swatch" data-color="#10B981" style="background:#10B981" aria-label="Esmeralda"></button>
+          <button type="button" class="color-swatch" data-color="#C084FC" style="background:#C084FC" aria-label="Roxo"></button>
+          <button type="button" class="color-swatch" data-color="#F97316" style="background:#F97316" aria-label="Laranja"></button>
         </div>
-      </aside>
+      </div>
+      <div class="modal-actions">
+        <button class="btn-secondary" id="cancelProjectBtn" type="button">Cancelar</button>
+        <button class="btn-primary" id="saveProjectBtn" type="button">Criar Projeto</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="confirmModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle">
+    <div class="modal-card">
+      <h3 id="confirmModalTitle" class="modal-title">Confirmar fechamento</h3>
+      <p id="confirmModalMessage" class="modal-message"></p>
+      <div class="modal-actions">
+        <button class="btn-secondary" id="confirmModalCancel" type="button">Cancelar</button>
+        <button class="btn-danger" id="confirmModalOk" type="button">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="appLoadingOverlay" class="app-loading-overlay" role="status" aria-live="polite">
+    <div class="app-loading-box">
+      <div class="app-loading-ring">
+        <img src="/favicon.svg" alt="Ultron" class="app-loading-logo" />
+      </div>
+      <div class="app-loading-title">Ultron</div>
+      <div class="app-loading-sub">Carregando sessões recentes...</div>
     </div>
   </div>
 
   <div id="toast" class="toast hidden"></div>
   <script src="/vendor/xterm/xterm.js"></script>
   <script src="/vendor/xterm/addon-fit.js"></script>
+  <script src="/docs-view.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

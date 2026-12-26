@@ -10,8 +10,10 @@ const state = {
   activeTerminalId: null,
   terminalCounter: 0,
   tabCounter: 0,
-  terminalLayout: "2x2",
+  terminalLayout: (typeof localStorage !== "undefined" && localStorage.getItem("ultronTerminalLayout")) || "2x2",
   activePersistentSessionId: null,
+  activeSettingsTab: "providers",
+  selectedProjectId: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -102,67 +104,328 @@ function renderOverview(data) {
   }
   if (prevVal) select.value = prevVal;
 
-  // Sessions List (Persistent Multi-Day Memory)
-  const sessList = $("sessionList");
+  // Projects, Favorites & Sessions List (Persistent Multi-Day Memory)
   const savedSessions = data.sessions || [];
-  sessList.innerHTML =
-    savedSessions.length === 0
-      ? `<div class="muted" style="font-size:11.5px;padding:0 4px">Nenhuma sessão salva ainda.</div>`
-      : savedSessions
-          .slice(0, 6)
-          .map(
-            (s) => `
-          <div class="session-item ${state.activePersistentSessionId === s.id ? "active" : ""}" data-open-session="${s.id}">
-            <div class="session-item-main">
-              <div class="session-item-title">${s.title}</div>
-              <div class="session-item-meta">${s.last_provider || "ia"} · ${s.message_count} msgs · ${formatTime(s.updated_at)}</div>
-            </div>
-            <button class="session-del-btn" data-del-session="${s.id}" title="Remover sessão">×</button>
-          </div>`
-          )
-          .join("");
+  const savedProjects = data.projects || [];
+  const projectMap = new Map(savedProjects.map((p) => [p.id, p]));
+  const sessionMap = new Map(savedSessions.map((s) => [s.id, s]));
 
-  sessList.querySelectorAll("[data-open-session]").forEach((el) => {
-    el.addEventListener("click", (e) => {
-      if (e.target.closest("[data-del-session]")) return;
-      const sid = el.getAttribute("data-open-session");
-      if (sid && window.__ultronLoadSession) window.__ultronLoadSession(sid);
+  // Reset filter if selected project was deleted
+  if (state.selectedProjectId && !projectMap.has(state.selectedProjectId)) {
+    state.selectedProjectId = null;
+  }
+
+  const projectsListEl = $("projectsList");
+  if (projectsListEl) {
+    const allItem = `
+      <div class="project-item ${!state.selectedProjectId ? "active" : ""}" data-filter-project="">
+        <div class="project-item-left">
+          <span class="project-dot" style="background:#64748B"></span>
+          <span class="project-name">Todos os chats</span>
+        </div>
+        <div class="project-item-right">
+          <span class="project-count">${savedSessions.length}</span>
+        </div>
+      </div>`;
+
+    const projectItems = savedProjects
+      .map(
+        (p) => `
+        <div class="project-item ${state.selectedProjectId === p.id ? "active" : ""}" data-filter-project="${p.id}">
+          <div class="project-item-left">
+            <span class="project-dot" style="background:${p.color || "#00A6E2"}"></span>
+            <span class="project-name" data-project-name="${p.id}"></span>
+          </div>
+          <div class="project-item-right">
+            <span class="project-count">${p.session_count ?? 0}</span>
+            <button class="session-del-btn" data-del-project="${p.id}" title="Remover projeto (mantém os chats)">×</button>
+          </div>
+        </div>`
+      )
+      .join("");
+
+    projectsListEl.innerHTML = allItem + projectItems;
+    projectsListEl.querySelectorAll("[data-project-name]").forEach((el) => {
+      const proj = projectMap.get(el.getAttribute("data-project-name"));
+      if (proj) el.textContent = proj.name;
     });
-  });
 
-  sessList.querySelectorAll("[data-del-session]").forEach((btn) => {
-    btn.addEventListener("click", async (e) => {
-      e.stopPropagation();
-      const sid = btn.getAttribute("data-del-session");
-      try {
-        await api(`/api/sessions/${encodeURIComponent(sid)}`, "DELETE");
-        if (state.activePersistentSessionId === sid) {
-          state.activePersistentSessionId = null;
+    projectsListEl.querySelectorAll("[data-filter-project]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        if (e.target.closest("[data-del-project]")) return;
+        const pid = el.getAttribute("data-filter-project") || null;
+        state.selectedProjectId = pid;
+        renderOverview(state.overview);
+      });
+    });
+
+    projectsListEl.querySelectorAll("[data-del-project]").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const pid = btn.getAttribute("data-del-project");
+        const proj = projectMap.get(pid);
+        try {
+          await api(`/api/projects/${encodeURIComponent(pid)}`, "DELETE");
+          if (state.selectedProjectId === pid) state.selectedProjectId = null;
+          showToast(`Projeto "${proj?.name || pid}" removido (sessões mantidas).`);
+          refresh();
+        } catch (err) {
+          showToast(`Erro ao remover projeto: ${err.message}`);
         }
-        showToast(`Sessão removida: ${sid}`);
-        refresh();
+      });
+    });
+  }
+
+  const sessionPencilSvg = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 2.5l2 2-8 8H3.5v-2l8-8z"/></svg>`;
+  const startInlineSessionRename = (session, titleEl) => {
+    if (!titleEl || titleEl.dataset.editing === "1") return;
+    titleEl.dataset.editing = "1";
+    const original = session.title || "Sessão sem título";
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "session-rename-input";
+    input.value = original;
+    input.maxLength = 80;
+    input.setAttribute("aria-label", "Renomear sessão");
+
+    titleEl.textContent = "";
+    titleEl.appendChild(input);
+    input.focus();
+    input.select();
+
+    let finished = false;
+    const finish = async (save) => {
+      if (finished) return;
+      finished = true;
+      delete titleEl.dataset.editing;
+      const next = input.value.trim();
+      if (!save || !next || next === original) {
+        titleEl.textContent = original;
+        return;
+      }
+      titleEl.textContent = next;
+      try {
+        await api(`/api/sessions/${encodeURIComponent(session.id)}`, "PATCH", { title: next });
+        session.title = next;
+        showToast("Sessão renomeada!");
+        renderOverview(state.overview);
       } catch (err) {
-        showToast(`Erro ao remover sessão: ${err.message}`);
+        titleEl.textContent = original;
+        showToast(`Erro ao renomear sessão: ${err.message}`);
+      }
+    };
+
+    input.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") {
+        e.preventDefault();
+        void finish(true);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        void finish(false);
       }
     });
-  });
+    input.addEventListener("click", (e) => e.stopPropagation());
+    input.addEventListener("blur", () => void finish(true));
+  };
 
-  // Checkpoints
+  const renderSessionCardList = (container, list, emptyMsg) => {
+    if (!container) return;
+    container.innerHTML =
+      list.length === 0
+        ? `<div class="muted" style="font-size:11.5px;padding:0 4px">${emptyMsg}</div>`
+        : list
+            .map((s) => {
+              const proj = s.project_id ? projectMap.get(s.project_id) : null;
+              const projBadge = proj
+                ? `<div class="session-project-badge" data-assign-project="${s.id}" title="Clique para mover de projeto"><span class="project-dot" style="background:${proj.color}"></span><span></span></div>`
+                : savedProjects.length > 0
+                  ? `<div class="session-project-badge muted" data-assign-project="${s.id}" title="Associar a um projeto">+ projeto</div>`
+                  : "";
+              return `
+            <div class="session-item ${state.activePersistentSessionId === s.id ? "active" : ""}" data-open-session="${s.id}">
+              <div class="session-item-main">
+                <div class="session-item-title" data-session-title="${s.id}" title="Clique duas vezes para renomear"></div>
+                <div class="session-item-meta">${s.last_provider || "ia"} · ${s.message_count} msgs · ${formatTime(s.updated_at)}</div>
+                ${projBadge}
+              </div>
+              <div class="session-item-actions">
+                <button class="session-fav-btn ${s.is_favorite ? "favorited" : ""}" data-fav-session="${s.id}" title="${s.is_favorite ? "Remover dos favoritos" : "Favoritar chat"}" aria-label="Favoritar">${s.is_favorite ? "★" : "☆"}</button>
+                <button class="session-rename-btn" data-rename-session="${s.id}" title="Renomear sessão" aria-label="Renomear sessão">${sessionPencilSvg}</button>
+                <button class="session-del-btn" data-del-session="${s.id}" title="Remover sessão">×</button>
+              </div>
+            </div>`;
+            })
+            .join("");
+
+    container.querySelectorAll("[data-session-title]").forEach((titleEl) => {
+      const sid = titleEl.getAttribute("data-session-title");
+      const sess = sessionMap.get(sid);
+      if (!sess) return;
+      titleEl.textContent = sess.title;
+      titleEl.addEventListener("dblclick", (e) => {
+        e.stopPropagation();
+        startInlineSessionRename(sess, titleEl);
+      });
+    });
+
+    container.querySelectorAll("[data-assign-project]").forEach((badge) => {
+      const sid = badge.getAttribute("data-assign-project");
+      const sess = sessionMap.get(sid);
+      const proj = sess?.project_id ? projectMap.get(sess.project_id) : null;
+      if (proj) {
+        const nameSpan = badge.querySelector("span:last-child");
+        if (nameSpan) nameSpan.textContent = proj.name;
+      }
+      badge.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (!sess) return;
+        const selectEl = document.createElement("select");
+        selectEl.className = "session-project-select";
+        const noneOpt = document.createElement("option");
+        noneOpt.value = "";
+        noneOpt.textContent = "Sem projeto";
+        selectEl.appendChild(noneOpt);
+        for (const p of savedProjects) {
+          const opt = document.createElement("option");
+          opt.value = p.id;
+          opt.textContent = p.name;
+          if (sess.project_id === p.id) opt.selected = true;
+          selectEl.appendChild(opt);
+        }
+        badge.replaceWith(selectEl);
+        selectEl.focus();
+
+        const commit = async () => {
+          const nextPid = selectEl.value || null;
+          if (nextPid === (sess.project_id || null)) {
+            renderOverview(state.overview);
+            return;
+          }
+          try {
+            await api(`/api/sessions/${encodeURIComponent(sess.id)}`, "PATCH", { project_id: nextPid });
+            showToast(nextPid ? "Chat movido para o projeto!" : "Chat removido do projeto.");
+            refresh();
+          } catch (err) {
+            showToast(`Erro ao mover chat: ${err.message}`);
+            renderOverview(state.overview);
+          }
+        };
+        selectEl.addEventListener("click", (ev) => ev.stopPropagation());
+        selectEl.addEventListener("change", () => void commit());
+        selectEl.addEventListener("blur", () => renderOverview(state.overview));
+      });
+    });
+
+    container.querySelectorAll("[data-open-session]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        if (
+          e.target.closest("[data-del-session]") ||
+          e.target.closest("[data-rename-session]") ||
+          e.target.closest("[data-fav-session]") ||
+          e.target.closest("[data-assign-project]") ||
+          e.target.closest(".session-rename-input") ||
+          e.target.closest(".session-project-select")
+        ) {
+          return;
+        }
+        const sid = el.getAttribute("data-open-session");
+        if (sid && window.__ultronLoadSession) window.__ultronLoadSession(sid);
+      });
+    });
+
+    container.querySelectorAll("[data-fav-session]").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const sid = btn.getAttribute("data-fav-session");
+        const sess = sessionMap.get(sid);
+        if (!sess) return;
+        const nextFav = !sess.is_favorite;
+        try {
+          await api(`/api/sessions/${encodeURIComponent(sid)}`, "PATCH", { is_favorite: nextFav });
+          sess.is_favorite = nextFav;
+          showToast(nextFav ? "Adicionado aos favoritos ★" : "Removido dos favoritos");
+          renderOverview(state.overview);
+        } catch (err) {
+          showToast(`Erro ao favoritar: ${err.message}`);
+        }
+      });
+    });
+
+    container.querySelectorAll("[data-rename-session]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const sid = btn.getAttribute("data-rename-session");
+        const sess = sessionMap.get(sid);
+        const titleEl = container.querySelector(`[data-session-title="${sid}"]`);
+        if (sess && titleEl) startInlineSessionRename(sess, titleEl);
+      });
+    });
+
+    container.querySelectorAll("[data-del-session]").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const sid = btn.getAttribute("data-del-session");
+        try {
+          await api(`/api/sessions/${encodeURIComponent(sid)}`, "DELETE");
+          if (state.activePersistentSessionId === sid) {
+            state.activePersistentSessionId = null;
+          }
+          showToast(`Sessão removida: ${sid}`);
+          refresh();
+        } catch (err) {
+          showToast(`Erro ao remover sessão: ${err.message}`);
+        }
+      });
+    });
+  };
+
+  // Favorites section (visible when >= 1 starred chat)
+  const favSection = $("favoritesSection");
+  const favList = $("favoritesList");
+  const favoriteSessions = savedSessions.filter((s) => s.is_favorite);
+  if (favSection && favList) {
+    favSection.classList.toggle("hidden", favoriteSessions.length === 0);
+    if (favoriteSessions.length > 0) {
+      renderSessionCardList(favList, favoriteSessions, "");
+    }
+  }
+
+  // Recent sessions (filtered by active project if selected)
+  const sessList = $("sessionList");
+  const sectionLabel = $("sessionsSectionLabel");
+  const activeProj = state.selectedProjectId ? projectMap.get(state.selectedProjectId) : null;
+  if (sectionLabel) {
+    sectionLabel.textContent = activeProj ? `PROJETO · ${activeProj.name.toUpperCase()}` : "SESSÕES RECENTES";
+  }
+  const filteredSessions = state.selectedProjectId
+    ? savedSessions.filter((s) => s.project_id === state.selectedProjectId)
+    : savedSessions;
+  renderSessionCardList(
+    sessList,
+    filteredSessions.slice(0, 25),
+    activeProj ? "Nenhuma sessão neste projeto ainda." : "Nenhuma sessão salva ainda."
+  );
+
+  // Checkpoints (optional if present in sidebar)
   const cpList = $("checkpointList");
-  const checkpoints = data.memory.checkpoints || [];
-  cpList.innerHTML =
-    checkpoints.length === 0
-      ? `<div class="muted" style="font-size:12px">Nenhum checkpoint salvo.</div>`
-      : checkpoints
-          .slice(0, 4)
-          .map(
-            (cp) => `
+  if (cpList) {
+    const checkpoints = data.memory.checkpoints || [];
+    cpList.innerHTML =
+      checkpoints.length === 0
+        ? `<div class="muted" style="font-size:12px">Nenhum checkpoint salvo.</div>`
+        : checkpoints
+            .slice(0, 4)
+            .map(
+              (cp) => `
           <div class="checkpoint-item">
             <div class="checkpoint-title">${cp.summary.slice(0, 42)}${cp.summary.length > 42 ? "…" : ""}</div>
             <div class="checkpoint-sub">${cp.provider} · ${formatTime(cp.created_at)}</div>
           </div>`
-          )
-          .join("");
+            )
+            .join("");
+  }
 
   // DAG Workers
   const dagWorkers = $("dagWorkers");
@@ -215,28 +478,13 @@ function renderOverview(data) {
   const recent = data.telemetry.recent_events || [];
   const latest = recent[0];
   const avgTotal = latest ? Math.round(latest.total_score) : 95;
-  const n1 = latest ? Math.round(latest.level1_score) : 100;
-  const n2 = latest ? Math.round(latest.level2_score) : 92;
 
   $("dagAvgScore").textContent = avgTotal;
-  $("heroScore").textContent = avgTotal;
-  $("n1Pct").textContent = `${n1}%`;
-  $("n1Bar").style.width = `${n1}%`;
-  $("n2Pct").textContent = `${n2}%`;
-  $("n2Bar").style.width = `${n2}%`;
-
-  const badge = $("heroDecision");
   if (avgTotal >= 80) {
-    badge.className = "score-badge pass";
-    badge.textContent = "✓ APTO P/ MERGE";
     $("dagAvgStatus").textContent = "Aprovado no Quality Gate";
   } else if (avgTotal >= 50) {
-    badge.className = "score-badge warn";
-    badge.textContent = "▲ REFINAR";
     $("dagAvgStatus").textContent = "Requer refinamento";
   } else {
-    badge.className = "score-badge fail";
-    badge.textContent = "✕ ESCALAR";
     $("dagAvgStatus").textContent = "Bloqueado pelo Gate";
   }
 
@@ -264,43 +512,6 @@ function renderOverview(data) {
               </div>`;
           })
           .join("");
-
-  // Meta-Harness Insight Card
-  const calStats = data.calibration.provider_stats || [];
-  if (calStats.length > 0) {
-    const top = [...calStats].sort((a, b) => b.recommended_boost - a.recommended_boost)[0];
-    $("metaHeadline").textContent = `${top.provider.toUpperCase()} lidera em "${top.category}" (${top.avg_score}/100 · boost +${top.recommended_boost}).`;
-    $("metaSub").textContent = `Pesos do Router calibrados com base em ${data.telemetry.total_events} execuções deste projeto.`;
-  }
-
-  // Inspector Memory Tab
-  const decisions = data.memory.decisions || [];
-  $("inspectorDecisions").innerHTML =
-    decisions.length === 0
-      ? `<div class="muted">Nenhuma decisão registrada.</div>`
-      : decisions
-          .map(
-            (d) => `<div class="inspector-item"><strong>${d.title}</strong><div class="muted">${d.rationale}</div></div>`
-          )
-          .join("");
-
-  const tasks = data.memory.tasks || [];
-  $("inspectorTasks").innerHTML =
-    tasks.length === 0
-      ? `<div class="muted">Nenhuma tarefa registrada.</div>`
-      : tasks
-          .map(
-            (t) => `<div class="inspector-item">[${t.status}] ${t.title}</div>`
-          )
-          .join("");
-
-  // Inspector Diffs Tab
-  $("gitBranchLabel").textContent = `branch: ${data.project.git.branch}`;
-  const changed = data.project.git.changedFiles || [];
-  $("gitDiffBox").textContent =
-    changed.length === 0
-      ? "Working tree limpa (nenhuma alteração pendente)."
-      : `${changed.join("\n")}\n\n${data.project.git.diffPreview || ""}`;
 }
 
 function renderSecondaryView(view) {
@@ -422,7 +633,41 @@ function renderSecondaryView(view) {
   }
 }
 
-async function refresh() {
+function renderSessionsLoading() {
+  const sessList = $("sessionList");
+  if (!sessList) return;
+  sessList.innerHTML = `
+    <div class="session-loading" role="status" aria-live="polite">
+      <div class="session-loading-head">
+        <span class="ultron-spinner"></span>
+        <span>Carregando sessões...</span>
+      </div>
+      <div class="skeleton-row"></div>
+      <div class="skeleton-row short"></div>
+    </div>`;
+}
+
+function setFullScreenLoading(visible) {
+  const overlay = $("appLoadingOverlay");
+  if (!overlay) return;
+  if (visible) {
+    overlay.classList.remove("hidden", "fade-out");
+  } else {
+    overlay.classList.add("fade-out");
+    setTimeout(() => {
+      if (overlay.classList.contains("fade-out")) {
+        overlay.classList.add("hidden");
+      }
+    }, 240);
+  }
+}
+
+async function refresh(showLoading = false) {
+  const useFullLoading = showLoading || !state.overview;
+  if (useFullLoading) {
+    setFullScreenLoading(true);
+    renderSessionsLoading();
+  }
   try {
     const data = await api("/api/overview");
     renderOverview(data);
@@ -430,7 +675,14 @@ async function refresh() {
       renderSecondaryView(state.activeView);
     }
   } catch (err) {
+    if (!state.overview && $("sessionList")) {
+      $("sessionList").innerHTML = `<div class="muted" style="font-size:11.5px;padding:4px">Erro ao carregar sessões.</div>`;
+    }
     showToast(`Erro ao carregar dados: ${err.message}`);
+  } finally {
+    if (useFullLoading) {
+      setFullScreenLoading(false);
+    }
   }
 }
 
@@ -471,12 +723,6 @@ document.addEventListener("DOMContentLoaded", () => {
     state.autonomyMode = btn.dataset.mode;
     document.querySelectorAll("#autonomySwitch button").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
-    const labels = {
-      safe: "Modo safe: toda edição e comando pede aprovação",
-      assisted: "Modo assisted: merge aguarda aprovação humana",
-      autonomous: "Modo auto: auto-merge se N1 OK e Score >= 85",
-    };
-    $("guardrailModeFoot").textContent = labels[state.autonomyMode];
     $("terminalTitle").textContent = `ultron-cli · ${state.autonomyMode} mode`;
     showToast(`Autonomia alterada para: ${state.autonomyMode}`);
   });
@@ -500,17 +746,23 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  $("navList").addEventListener("click", (e) => {
-    const btn = e.target.closest("button[data-view]");
-    if (!btn) return;
-    switchView(btn.dataset.view);
-  });
+  const navListEl = $("navList");
+  if (navListEl) {
+    navListEl.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-view]");
+      if (!btn) return;
+      switchView(btn.dataset.view);
+    });
+  }
 
   $("backToWorkspaceBtn").addEventListener("click", () => switchView("terminal"));
   if ($("openProvidersSetupBtn")) {
     $("openProvidersSetupBtn").addEventListener("click", () => switchView("providers"));
   }
-  $("openTerminalQuickBtn").addEventListener("click", () => switchView("terminal"));
+  $("openTerminalQuickBtn").addEventListener("click", () => {
+    closeSettingsModal();
+    switchView("terminal");
+  });
 
   // Multi-Terminal Real ConPTY + xterm.js Matrix Grid (1x1, 1x2, 2x2) + Auto-Tabs
 
@@ -617,14 +869,70 @@ document.addEventListener("DOMContentLoaded", () => {
     return inst;
   }
 
-  function closeTerminalInstance(id) {
-    if (state.terminals.length <= 1) {
-      showToast("Pelo menos 1 terminal deve permanecer aberto.");
-      return;
-    }
+  function confirmAction(title, message, confirmLabel = "Fechar") {
+    return new Promise((resolve) => {
+      const modal = $("confirmModal");
+      const titleEl = $("confirmModalTitle");
+      const msgEl = $("confirmModalMessage");
+      const cancelBtn = $("confirmModalCancel");
+      const okBtn = $("confirmModalOk");
+      if (!modal || !titleEl || !msgEl || !cancelBtn || !okBtn) {
+        resolve(window.confirm(message));
+        return;
+      }
+
+      titleEl.textContent = title;
+      msgEl.textContent = message;
+      okBtn.textContent = confirmLabel;
+      modal.classList.remove("hidden");
+      okBtn.focus();
+
+      const cleanup = (result) => {
+        modal.classList.add("hidden");
+        cancelBtn.removeEventListener("click", onCancel);
+        okBtn.removeEventListener("click", onOk);
+        modal.removeEventListener("click", onBackdrop);
+        document.removeEventListener("keydown", onKey);
+        resolve(result);
+      };
+
+      const onCancel = () => cleanup(false);
+      const onOk = () => cleanup(true);
+      const onBackdrop = (e) => {
+        if (e.target === modal) cleanup(false);
+      };
+      const onKey = (e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          cleanup(false);
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          cleanup(true);
+        }
+      };
+
+      cancelBtn.addEventListener("click", onCancel);
+      okBtn.addEventListener("click", onOk);
+      modal.addEventListener("click", onBackdrop);
+      document.addEventListener("keydown", onKey);
+    });
+  }
+
+  async function closeTerminalInstance(id) {
     const idx = state.terminals.findIndex((t) => t.id === id);
     if (idx === -1) return;
-    const [removed] = state.terminals.splice(idx, 1);
+    const target = state.terminals[idx];
+    const isLast = state.terminals.length <= 1;
+    const msg = isLast
+      ? `Deseja realmente fechar "${target.title}"? O processo em execução será encerrado e um novo terminal limpo será aberto.`
+      : `Deseja realmente fechar "${target.title}"? Qualquer processo em execução neste terminal será encerrado.`;
+
+    const confirmed = await confirmAction("Fechar terminal", msg, "Fechar terminal");
+    if (!confirmed) return;
+
+    const currentIdx = state.terminals.findIndex((t) => t.id === id);
+    if (currentIdx === -1) return;
+    const [removed] = state.terminals.splice(currentIdx, 1);
     disposeXtermUi(removed);
     // Kill underlying ConPTY process cleanly
     api(`/api/pty/${encodeURIComponent(id)}`, "DELETE").catch(() => {});
@@ -632,18 +940,66 @@ document.addEventListener("DOMContentLoaded", () => {
     const parentTab = state.terminalTabs.find((tab) => tab.terminalIds.includes(id));
     if (parentTab) {
       parentTab.terminalIds = parentTab.terminalIds.filter((tid) => tid !== id);
-      if (parentTab.terminalIds.length === 0 && state.terminalTabs.length > 1) {
+      if (parentTab.terminalIds.length === 0) {
         const tabIdx = state.terminalTabs.findIndex((t) => t.id === parentTab.id);
         state.terminalTabs.splice(tabIdx, 1);
-        const fallbackTab = state.terminalTabs[Math.max(0, tabIdx - 1)] || state.terminalTabs[0];
-        state.activeTerminalTabId = fallbackTab.id;
+        const fallbackTab = state.terminalTabs[Math.max(0, tabIdx - 1)] || state.terminalTabs[0] || null;
+        state.activeTerminalTabId = fallbackTab ? fallbackTab.id : null;
       }
+    }
+
+    if (state.terminals.length === 0) {
+      createTerminalInstance();
+      return;
     }
 
     const activeTab = getActiveTab();
     if (state.activeTerminalId === id && activeTab) {
       const nextId = activeTab.terminalIds[activeTab.terminalIds.length - 1] || state.terminals[0]?.id;
       state.activeTerminalId = nextId;
+    }
+    renderActiveTerminal();
+  }
+
+  async function closeTerminalTab(tabId) {
+    const tabIdx = state.terminalTabs.findIndex((t) => t.id === tabId);
+    if (tabIdx === -1) return;
+    const tab = state.terminalTabs[tabIdx];
+    const count = tab.terminalIds.length;
+    const isLastTab = state.terminalTabs.length <= 1;
+    const termLabel = count === 1 ? "1 terminal em execução" : `${count} terminais em execução`;
+    const msg = isLastTab
+      ? `Deseja realmente fechar "${tab.name}" e encerrar ${termLabel}? Uma nova aba limpa será aberta em seguida.`
+      : `Deseja realmente fechar "${tab.name}" e encerrar ${termLabel}?`;
+
+    const confirmed = await confirmAction("Fechar aba", msg, "Fechar aba");
+    if (!confirmed) return;
+
+    const freshIdx = state.terminalTabs.findIndex((t) => t.id === tabId);
+    if (freshIdx === -1) return;
+    const [removedTab] = state.terminalTabs.splice(freshIdx, 1);
+
+    for (const tid of removedTab.terminalIds) {
+      const idx = state.terminals.findIndex((t) => t.id === tid);
+      if (idx !== -1) {
+        const [removedTerm] = state.terminals.splice(idx, 1);
+        disposeXtermUi(removedTerm);
+        api(`/api/pty/${encodeURIComponent(tid)}`, "DELETE").catch(() => {});
+      }
+    }
+
+    if (state.terminals.length === 0 || state.terminalTabs.length === 0) {
+      state.terminalTabs = [];
+      state.activeTerminalTabId = null;
+      state.activeTerminalId = null;
+      createTerminalInstance();
+      return;
+    }
+
+    if (state.activeTerminalTabId === tabId) {
+      const fallbackTab = state.terminalTabs[Math.max(0, freshIdx - 1)] || state.terminalTabs[0];
+      state.activeTerminalTabId = fallbackTab.id;
+      state.activeTerminalId = fallbackTab.terminalIds[0] || state.terminals[0]?.id;
     }
     renderActiveTerminal();
   }
@@ -666,6 +1022,7 @@ document.addEventListener("DOMContentLoaded", () => {
           <div class="term-instance-tab ${isActive ? "active" : ""}" data-select-tab="${tab.id}">
             <span class="status-dot pass"></span>
             <span class="term-instance-title">${tab.name} (${terms.length}/${cap})</span>
+            <button class="term-instance-close" data-close-tab="${tab.id}" title="Fechar aba e seus terminais" aria-label="Fechar ${tab.name}">×</button>
           </div>`;
       })
       .join("");
@@ -693,7 +1050,8 @@ document.addEventListener("DOMContentLoaded", () => {
       </div>`;
 
     bar.querySelectorAll("[data-select-tab]").forEach((el) => {
-      el.addEventListener("click", () => {
+      el.addEventListener("click", (e) => {
+        if (e.target.closest("[data-close-tab]")) return;
         const tabId = el.getAttribute("data-select-tab");
         state.activeTerminalTabId = tabId;
         const tab = getActiveTab();
@@ -702,6 +1060,14 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         renderActiveTerminal();
         setTimeout(() => focusInlineTerminalInput(), 50);
+      });
+    });
+
+    bar.querySelectorAll("[data-close-tab]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const tabId = btn.getAttribute("data-close-tab");
+        if (tabId) void closeTerminalTab(tabId);
       });
     });
 
@@ -815,6 +1181,52 @@ document.addEventListener("DOMContentLoaded", () => {
     term.ws = ws;
   }
 
+  function startInlineTerminalRename(term, titleEl) {
+    if (!titleEl || titleEl.dataset.editing === "1") return;
+    titleEl.dataset.editing = "1";
+    const original = term.title;
+
+    const input = document.createElement("input");
+    input.type = "text";
+    input.className = "terminal-rename-input";
+    input.value = original;
+    input.maxLength = 48;
+    input.setAttribute("aria-label", "Renomear terminal");
+
+    titleEl.textContent = "";
+    titleEl.appendChild(input);
+    input.focus();
+    input.select();
+
+    let finished = false;
+    const finish = (save) => {
+      if (finished) return;
+      finished = true;
+      delete titleEl.dataset.editing;
+      const next = input.value.trim();
+      if (save && next) {
+        term.title = next;
+      }
+      titleEl.textContent = term.title;
+      if (term.xterm) {
+        setTimeout(() => term.xterm.focus(), 20);
+      }
+    };
+
+    input.addEventListener("keydown", (e) => {
+      e.stopPropagation();
+      if (e.key === "Enter") {
+        e.preventDefault();
+        finish(true);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        finish(false);
+      }
+    });
+    input.addEventListener("mousedown", (e) => e.stopPropagation());
+    input.addEventListener("blur", () => finish(true));
+  }
+
   function renderTerminalGrid() {
     const grid = $("terminalGrid");
     const activeTab = getActiveTab();
@@ -829,21 +1241,21 @@ document.addEventListener("DOMContentLoaded", () => {
     grid.className = `terminal-grid grid-${Math.min(4, Math.max(1, terms.length))}`;
     grid.innerHTML = "";
 
+    const pencilSvg = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 2.5l2 2-8 8H3.5v-2l8-8z"/></svg>`;
+
     for (const term of terms) {
       const pane = document.createElement("div");
       pane.className = `terminal-pane ${term.id === state.activeTerminalId ? "active" : ""}`;
       pane.setAttribute("data-pane-id", term.id);
 
-      const closeBtn =
-        state.terminals.length > 1
-          ? `<button class="term-instance-close" data-close-pane="${term.id}" title="Fechar terminal">×</button>`
-          : "";
+      const closeBtn = `<button class="term-instance-close" data-close-pane="${term.id}" title="Fechar terminal">×</button>`;
 
       pane.innerHTML = `
         <div class="terminal-pane-header">
           <div class="terminal-pane-left">
             <span class="status-dot pass"></span>
-            <span>${term.title}</span>
+            <span class="terminal-pane-title" data-title-pane="${term.id}" title="Clique duas vezes para renomear"></span>
+            <button class="terminal-rename-btn" data-rename-pane="${term.id}" title="Renomear terminal" aria-label="Renomear terminal">${pencilSvg}</button>
             <span class="muted">· git-bash (ConPTY)</span>
           </div>
           ${closeBtn}
@@ -851,8 +1263,25 @@ document.addEventListener("DOMContentLoaded", () => {
         <div class="terminal-screen" data-screen-id="${term.id}"></div>
       `;
 
+      const titleEl = pane.querySelector("[data-title-pane]");
+      if (titleEl) {
+        titleEl.textContent = term.title;
+        titleEl.addEventListener("dblclick", (e) => {
+          e.stopPropagation();
+          startInlineTerminalRename(term, titleEl);
+        });
+      }
+
+      const renameBtn = pane.querySelector("[data-rename-pane]");
+      if (renameBtn && titleEl) {
+        renameBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          startInlineTerminalRename(term, titleEl);
+        });
+      }
+
       pane.addEventListener("mousedown", (e) => {
-        if (e.target.closest("[data-close-pane]")) return;
+        if (e.target.closest("[data-close-pane]") || e.target.closest("[data-rename-pane]") || e.target.closest(".terminal-rename-input")) return;
         setActiveTerminal(term.id);
       });
 
@@ -911,7 +1340,35 @@ document.addEventListener("DOMContentLoaded", () => {
     refresh();
   });
 
+  const quickActionsBtn = $("quickActionsBtn");
+  const quickActionsMenu = $("quickActionsMenu");
+  const closeQuickActionsMenu = () => {
+    if (!quickActionsMenu || !quickActionsBtn) return;
+    quickActionsMenu.classList.add("hidden");
+    quickActionsBtn.setAttribute("aria-expanded", "false");
+  };
+
+  if (quickActionsBtn && quickActionsMenu) {
+    quickActionsBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = quickActionsMenu.classList.contains("hidden");
+      quickActionsMenu.classList.toggle("hidden", !willOpen);
+      quickActionsBtn.setAttribute("aria-expanded", String(willOpen));
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!e.target.closest("#quickActionsDropdown")) {
+        closeQuickActionsMenu();
+      }
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeQuickActionsMenu();
+    });
+  }
+
   $("compactSessionBtn").addEventListener("click", async () => {
+    closeQuickActionsMenu();
     const term = getActiveTerminal();
     if (!term || !term.persistentSessionId) {
       return showToast("Nenhuma sessão persistida ativa neste terminal para compactar.");
@@ -925,9 +1382,10 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  document.querySelectorAll(".term-chip[data-term-cmd]").forEach((chip) => {
-    chip.addEventListener("click", () => {
-      runTerminalCommand(chip.getAttribute("data-term-cmd"));
+  document.querySelectorAll("[data-term-cmd]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      closeQuickActionsMenu();
+      runTerminalCommand(btn.getAttribute("data-term-cmd"));
     });
   });
 
@@ -936,18 +1394,6 @@ document.addEventListener("DOMContentLoaded", () => {
       e.preventDefault();
       switchView(state.activeView === "terminal" ? "workspace" : "terminal");
     }
-  });
-
-  // Inspector Tabs
-  $("inspectorTabs").addEventListener("click", (e) => {
-    const btn = e.target.closest("button[data-tab]");
-    if (!btn) return;
-    const tab = btn.dataset.tab;
-    document.querySelectorAll("#inspectorTabs .tab-btn").forEach((b) => b.classList.remove("active"));
-    btn.classList.add("active");
-    ["quality", "memory", "diffs"].forEach((t) => {
-      $(`tab-${t}`).classList.toggle("hidden", t !== tab);
-    });
   });
 
   // Global Search (Enter or Ctrl+K)
@@ -1004,18 +1450,6 @@ document.addEventListener("DOMContentLoaded", () => {
       showToast(`Erro na validação: ${err.message}`);
     } finally {
       btn.disabled = false;
-    }
-  });
-
-  // Copy Handoff Pack
-  $("copyHandoffBtn").addEventListener("click", async () => {
-    const task = $("promptInput").value.trim() || "Continuar desenvolvimento do projeto";
-    try {
-      const res = await api("/api/handoff", "POST", { targetProvider: "gemini", task });
-      await navigator.clipboard.writeText(res.markdown);
-      showToast(`Handoff Pack copiado! (${res.dlp_redactions_count} redações DLP)`);
-    } catch (err) {
-      showToast(`Erro ao gerar handoff: ${err.message}`);
     }
   });
 
@@ -1081,6 +1515,503 @@ document.addEventListener("DOMContentLoaded", () => {
     } finally {
       btn.disabled = false;
       btn.textContent = "Enviar ↵";
+    }
+  });
+
+  // SETTINGS MODAL (4 TABS: Providers & Auth · General & Terminal · MCP Bridge · Memory/RAG & Meta)
+  const settingsModal = $("settingsModal");
+  const settingsBody = $("settingsBody");
+
+  function openSettingsModal(tab = state.activeSettingsTab || "providers") {
+    if (!settingsModal) return;
+    state.activeSettingsTab = tab;
+    document.querySelectorAll("#settingsTabs .settings-tab").forEach((b) => {
+      b.classList.toggle("active", b.dataset.settingsTab === tab);
+    });
+    settingsModal.classList.remove("hidden");
+    void renderSettingsTab(tab);
+  }
+
+  function closeSettingsModal() {
+    if (!settingsModal) return;
+    settingsModal.classList.add("hidden");
+  }
+
+  async function renderSettingsTab(tab) {
+    if (!settingsBody) return;
+    const data = state.overview;
+
+    if (tab === "providers") {
+      const guides = data?.providerGuides || [];
+      settingsBody.innerHTML = `
+        <div class="muted" style="font-size:12.5px">
+          Configure <strong>Claude</strong>, <strong>ChatGPT/Codex</strong> e <strong>Gemini/Antigravity</strong> via OAuth ou Variáveis de Ambiente. Nenhuma chave é gravada no código do projeto.
+        </div>
+        <div class="providers-setup-grid">
+          ${guides
+            .map((g) => {
+              const authLabel = Array.isArray(g.configuredVia) && g.configuredVia.length > 0
+                ? g.configuredVia.join(" + ")
+                : "Configurado";
+              const loginCmd = g.oauth?.loginCommand || g.oauth?.cliName || "";
+              const oauthStatus = g.oauth?.installed
+                ? `CLI instalada (${g.oauth.version || g.oauth.cliName})`
+                : `CLI não instalada — instale com: ${g.oauth?.installCommand || ""}`;
+              return `
+            <div class="card setup-card">
+              <div class="card-header">
+                <span class="card-title">${g.displayName}</span>
+                <span class="chip ${g.configured ? "chip-cyan" : ""}">${g.configured ? `✓ ${authLabel}` : "Não configurado"}</span>
+              </div>
+              <div class="setup-row">
+                <div class="muted" style="font-size:11.5px"><strong>1. OAuth (recomendado):</strong> ${oauthStatus}</div>
+                ${
+                  loginCmd
+                    ? `<div class="oauth-cmd-row">
+                        <code class="mono">${loginCmd}</code>
+                        <button class="btn-secondary small-btn" data-copy-cmd="${loginCmd}">Copiar</button>
+                      </div>`
+                    : ""
+                }
+              </div>
+              <div class="setup-row">
+                <div class="muted" style="font-size:11.5px"><strong>2. Variável de Ambiente:</strong> ${(g.envVars || []).map((e) => `<code>${e.name}</code>${e.isSet ? " ✓" : ""}`).join(", ")}</div>
+                ${(g.envVars || [])
+                  .map(
+                    (e) => `
+                  <div class="env-input-row">
+                    <input type="password" class="env-input" id="settings-env-${e.name}" placeholder="${e.isSet ? `${e.name} configurada (substituir...)` : `Cole ${e.name}...`}" autocomplete="off" />
+                    <button class="btn-primary small-btn" data-settings-save-env="${e.name}">Salvar</button>
+                  </div>`
+                  )
+                  .join("")}
+              </div>
+            </div>`;
+            })
+            .join("")}
+        </div>`;
+
+      settingsBody.querySelectorAll("[data-copy-cmd]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const cmd = btn.getAttribute("data-copy-cmd");
+          try {
+            await navigator.clipboard.writeText(cmd);
+            showToast(`Comando copiado: ${cmd}`);
+          } catch {
+            showToast(`Execute no terminal: ${cmd}`);
+          }
+        });
+      });
+
+      settingsBody.querySelectorAll("[data-settings-save-env]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const varName = btn.getAttribute("data-settings-save-env");
+          const inputEl = $(`settings-env-${varName}`);
+          const value = inputEl ? inputEl.value.trim() : "";
+          if (!value) return showToast(`Cole o valor para ${varName} antes de salvar.`);
+          btn.disabled = true;
+          try {
+            const res = await api("/api/providers/env", "POST", { varName, value });
+            inputEl.value = "";
+            showToast(res.message || `${varName} salva com sucesso!`);
+            await refresh();
+            void renderSettingsTab("providers");
+          } catch (err) {
+            showToast(`Erro ao salvar ${varName}: ${err.message}`);
+          } finally {
+            btn.disabled = false;
+          }
+        });
+      });
+      return;
+    }
+
+    if (tab === "general") {
+      const cfg = data?.config || { interactionStyle: "direct", autonomyMode: state.autonomyMode, defaultProvider: "claude" };
+      settingsBody.innerHTML = `
+        <div class="settings-grid">
+          <div class="settings-field">
+            <label for="cfgInteraction">Estilo de interação padrão</label>
+            <select id="cfgInteraction">
+              <option value="direct" ${cfg.interactionStyle === "direct" ? "selected" : ""}>direct (resposta imediata)</option>
+              <option value="conversational" ${cfg.interactionStyle === "conversational" ? "selected" : ""}>conversational (perguntas de clarificação)</option>
+            </select>
+            <span class="muted" style="font-size:11px">Define se o Ultron responde direto ou faz perguntas antes.</span>
+          </div>
+
+          <div class="settings-field">
+            <label for="cfgAutonomy">Modo de autonomia padrão</label>
+            <select id="cfgAutonomy">
+              <option value="safe" ${(cfg.autonomyMode || state.autonomyMode) === "safe" ? "selected" : ""}>safe (aprovação para cada ação)</option>
+              <option value="assisted" ${(cfg.autonomyMode || state.autonomyMode) === "assisted" ? "selected" : ""}>assisted (merge aguarda aprovação)</option>
+              <option value="autonomous" ${(cfg.autonomyMode || state.autonomyMode) === "autonomous" ? "selected" : ""}>auto (auto-merge se N1 OK e Score >= 85)</option>
+            </select>
+            <span class="muted" style="font-size:11px">Sincronizado com o seletor da barra superior.</span>
+          </div>
+
+          <div class="settings-field">
+            <label for="cfgProvider">Provedor padrão</label>
+            <select id="cfgProvider">
+              <option value="claude" ${cfg.defaultProvider === "claude" ? "selected" : ""}>Claude (Anthropic)</option>
+              <option value="codex" ${cfg.defaultProvider === "codex" ? "selected" : ""}>ChatGPT / Codex (OpenAI)</option>
+              <option value="gemini" ${cfg.defaultProvider === "gemini" ? "selected" : ""}>Gemini / Antigravity (Google)</option>
+            </select>
+            <span class="muted" style="font-size:11px">Usado quando o roteamento automático não sobrescreve.</span>
+          </div>
+
+          <div class="settings-field">
+            <label for="cfgLayout">Layout inicial dos terminais</label>
+            <select id="cfgLayout">
+              <option value="1x1" ${state.terminalLayout === "1x1" ? "selected" : ""}>1×1 (1 terminal por aba)</option>
+              <option value="1x2" ${state.terminalLayout === "1x2" ? "selected" : ""}>1×2 (2 terminais lado a lado)</option>
+              <option value="2x2" ${state.terminalLayout === "2x2" ? "selected" : ""}>2×2 (matriz até 4 terminais)</option>
+            </select>
+            <span class="muted" style="font-size:11px">Aplicado imediatamente e salvo neste navegador.</span>
+          </div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:10px">
+          <button class="btn-primary" id="saveGeneralSettingsBtn" type="button">Salvar Configurações</button>
+        </div>`;
+
+      $("saveGeneralSettingsBtn").addEventListener("click", async () => {
+        const btn = $("saveGeneralSettingsBtn");
+        btn.disabled = true;
+        try {
+          const interactionStyle = $("cfgInteraction").value;
+          const autonomyMode = $("cfgAutonomy").value;
+          const defaultProvider = $("cfgProvider").value;
+          const layout = $("cfgLayout").value;
+
+          const res = await api("/api/config", "POST", { interactionStyle, autonomyMode, defaultProvider, scope: "global" });
+          if (state.overview) state.overview.config = res.config;
+
+          state.autonomyMode = autonomyMode;
+          document.querySelectorAll("#autonomySwitch button").forEach((b) => {
+            b.classList.toggle("active", b.dataset.mode === autonomyMode);
+          });
+          $("terminalTitle").textContent = `ultron-cli · ${autonomyMode} mode`;
+
+          try {
+            localStorage.setItem("ultronTerminalLayout", layout);
+          } catch {
+            // Ignore storage errors
+          }
+          if (layout !== state.terminalLayout) {
+            state.terminalLayout = layout;
+            reorganizeTerminalTabs();
+            renderActiveTerminal();
+          }
+
+          showToast("Configurações salvas com sucesso!");
+        } catch (err) {
+          showToast(`Erro ao salvar configurações: ${err.message}`);
+        } finally {
+          btn.disabled = false;
+        }
+      });
+      return;
+    }
+
+    if (tab === "bridge") {
+      settingsBody.innerHTML = `<div class="session-loading-head"><span class="ultron-spinner"></span><span>Verificando status dos MCPs em Claude, Codex e Gemini/Antigravity...</span></div>`;
+      try {
+        const st = await api("/api/bridge/status");
+        const pill = (ok) => (ok ? `<span class="status-pill-ok">✓ ATIVO</span>` : `<span class="status-pill-off">não configurado</span>`);
+        settingsBody.innerHTML = `
+          <div class="muted" style="font-size:12.5px">
+            Conecta os dois servidores MCP do Ultron (<code>ultron-memory-rag</code> + <code>ultron-meta-harness</code>) dentro de cada CLI para compartilhar memória, sessões e economizar tokens.
+          </div>
+          <div class="settings-grid">
+            <div class="bridge-provider-card">
+              <strong>Claude CLI</strong>
+              <div class="bridge-row"><span>ultron-memory-rag</span>${pill(st.claude.memoryMcp)}</div>
+              <div class="bridge-row"><span>ultron-meta-harness</span>${pill(st.claude.metaMcp)}</div>
+              <div class="bridge-row"><span>Hooks SessionStart/End</span>${pill(st.claude.hooks)}</div>
+            </div>
+            <div class="bridge-provider-card">
+              <strong>ChatGPT / Codex CLI</strong>
+              <div class="bridge-row"><span>ultron-memory-rag</span>${pill(st.codex.memoryMcp)}</div>
+              <div class="bridge-row"><span>ultron-meta-harness</span>${pill(st.codex.metaMcp)}</div>
+            </div>
+            <div class="bridge-provider-card">
+              <strong>Gemini / Antigravity (agy)</strong>
+              <div class="bridge-row"><span>ultron-memory-rag</span>${pill(st.gemini.memoryMcp)}</div>
+              <div class="bridge-row"><span>ultron-meta-harness</span>${pill(st.gemini.metaMcp)}</div>
+            </div>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
+            <button class="btn-secondary" data-bridge-install="claude" type="button">Atualizar Claude</button>
+            <button class="btn-secondary" data-bridge-install="codex" type="button">Atualizar Codex</button>
+            <button class="btn-secondary" data-bridge-install="gemini" type="button">Atualizar Gemini (agy)</button>
+            <button class="btn-primary" data-bridge-install="all" type="button">Instalar / Atualizar Todos</button>
+          </div>`;
+
+        settingsBody.querySelectorAll("[data-bridge-install]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const target = btn.getAttribute("data-bridge-install");
+            btn.disabled = true;
+            const orig = btn.textContent;
+            btn.textContent = "Instalando...";
+            try {
+              const res = await api("/api/bridge/install", "POST", { target });
+              showToast(res.ok ? `Bridge atualizada (${target})!` : `Falha ao atualizar bridge (${target}).`);
+              void renderSettingsTab("bridge");
+            } catch (err) {
+              showToast(`Erro na bridge: ${err.message}`);
+              btn.disabled = false;
+              btn.textContent = orig;
+            }
+          });
+        });
+      } catch (err) {
+        settingsBody.innerHTML = `<div class="muted">Erro ao consultar bridge: ${err.message}</div>`;
+      }
+      return;
+    }
+
+    if (tab === "meta") {
+      const calStats = data?.calibration?.provider_stats || [];
+      const totalEvents = data?.telemetry?.total_events ?? 0;
+      const guardrails = data?.guardrails || {};
+      settingsBody.innerHTML = `
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">ÍNDICE RAG HÍBRIDO (FTS5 + TF-IDF)</span>
+            <button class="btn-primary small-btn" id="settingsReindexRagBtn" type="button">Reindexar RAG agora</button>
+          </div>
+          <div class="muted" style="font-size:12px">
+            Projeto: <code>${data?.project?.root || "--"}</code> · Memória compartilhada ativa em <code>.ultron/memory.sqlite</code>.
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">META-HARNESS · TELEMETRIA &amp; CALIBRAÇÃO</span>
+            <span class="chip chip-cyan">${totalEvents} avaliações registradas</span>
+          </div>
+          ${
+            calStats.length === 0
+              ? `<div class="muted" style="font-size:12px">Ainda sem amostras suficientes para recalibrar pesos.</div>`
+              : `<pre class="code-output small">${JSON.stringify(calStats, null, 2)}</pre>`
+          }
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">GUARDRAILS &amp; DLP ATIVOS</span>
+          </div>
+          <pre class="code-output small">${JSON.stringify(guardrails, null, 2)}</pre>
+        </div>`;
+
+      $("settingsReindexRagBtn").addEventListener("click", async () => {
+        const btn = $("settingsReindexRagBtn");
+        btn.disabled = true;
+        btn.textContent = "Indexando...";
+        try {
+          const res = await api("/api/rag/index", "POST");
+          showToast(`RAG reindexado: ${res.files_indexed} arquivos, ${res.chunks_indexed} chunks!`);
+          refresh();
+        } catch (err) {
+          showToast(`Erro ao reindexar RAG: ${err.message}`);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "Reindexar RAG agora";
+        }
+      });
+    }
+  }
+
+  const openSettingsBtn = $("openSettingsBtn");
+  if (openSettingsBtn) {
+    openSettingsBtn.addEventListener("click", () => openSettingsModal());
+  }
+  const closeSettingsBtn = $("closeSettingsBtn");
+  if (closeSettingsBtn) {
+    closeSettingsBtn.addEventListener("click", closeSettingsModal);
+  }
+  if (settingsModal) {
+    settingsModal.addEventListener("click", (e) => {
+      if (e.target === settingsModal) closeSettingsModal();
+    });
+  }
+  const settingsTabsEl = $("settingsTabs");
+  if (settingsTabsEl) {
+    settingsTabsEl.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-settings-tab]");
+      if (!btn) return;
+      openSettingsModal(btn.dataset.settingsTab);
+    });
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && settingsModal && !settingsModal.classList.contains("hidden")) {
+      closeSettingsModal();
+    }
+  });
+
+  // CREATE PROJECT MODAL
+  const createProjectModal = $("createProjectModal");
+  const projectNameInput = $("projectNameInput");
+  const projectColorSwatches = $("projectColorSwatches");
+  let chosenProjectColor = "#00A6E2";
+
+  function openCreateProjectModal() {
+    if (!createProjectModal || !projectNameInput) return;
+    projectNameInput.value = "";
+    createProjectModal.classList.remove("hidden");
+    projectNameInput.focus();
+  }
+
+  function closeCreateProjectModal() {
+    if (createProjectModal) createProjectModal.classList.add("hidden");
+  }
+
+  if (projectColorSwatches) {
+    projectColorSwatches.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-color]");
+      if (!btn) return;
+      chosenProjectColor = btn.getAttribute("data-color") || "#00A6E2";
+      projectColorSwatches.querySelectorAll(".color-swatch").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+    });
+  }
+
+  async function submitCreateProject() {
+    const name = projectNameInput ? projectNameInput.value.trim() : "";
+    if (!name) return showToast("Digite um nome para o projeto.");
+    const btn = $("saveProjectBtn");
+    if (btn) btn.disabled = true;
+    try {
+      const created = await api("/api/projects", "POST", { name, color: chosenProjectColor });
+      closeCreateProjectModal();
+      state.selectedProjectId = created.id;
+      showToast(`Projeto "${created.name}" criado!`);
+      refresh();
+    } catch (err) {
+      showToast(`Erro ao criar projeto: ${err.message}`);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  const newProjectBtn = $("newProjectBtn");
+  if (newProjectBtn) newProjectBtn.addEventListener("click", openCreateProjectModal);
+  const cancelProjectBtn = $("cancelProjectBtn");
+  if (cancelProjectBtn) cancelProjectBtn.addEventListener("click", closeCreateProjectModal);
+  const saveProjectBtn = $("saveProjectBtn");
+  if (saveProjectBtn) saveProjectBtn.addEventListener("click", () => void submitCreateProject());
+  if (projectNameInput) {
+    projectNameInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        void submitCreateProject();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        closeCreateProjectModal();
+      }
+    });
+  }
+  if (createProjectModal) {
+    createProjectModal.addEventListener("click", (e) => {
+      if (e.target === createProjectModal) closeCreateProjectModal();
+    });
+  }
+
+  // SOLUTION DOCUMENTATION MODAL
+  const docsModal = $("docsModal");
+  const docsNav = $("docsNav");
+  const docsContent = $("docsContent");
+  const docsSearchInput = $("docsSearchInput");
+  let activeDocsId = "overview";
+
+  function renderDocsView(filterText = "") {
+    const sections = Array.isArray(window.ULTRON_DOCS_SECTIONS) ? window.ULTRON_DOCS_SECTIONS : [];
+    const q = filterText.trim().toLowerCase();
+    const visible = q
+      ? sections.filter(
+          (s) =>
+            s.title.toLowerCase().includes(q) ||
+            s.subtitle.toLowerCase().includes(q) ||
+            s.html.toLowerCase().includes(q)
+        )
+      : sections;
+
+    if (visible.length > 0 && !visible.some((s) => s.id === activeDocsId)) {
+      activeDocsId = visible[0].id;
+    }
+
+    if (docsNav) {
+      docsNav.innerHTML =
+        visible.length === 0
+          ? `<div class="muted" style="font-size:12px;padding:8px">Nenhum tópico encontrado.</div>`
+          : visible
+              .map(
+                (s) =>
+                  `<button class="docs-nav-btn ${s.id === activeDocsId ? "active" : ""}" data-doc-id="${s.id}" type="button">${s.title}</button>`
+              )
+              .join("");
+
+      docsNav.querySelectorAll("[data-doc-id]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          activeDocsId = btn.getAttribute("data-doc-id");
+          renderDocsView(docsSearchInput ? docsSearchInput.value : "");
+        });
+      });
+    }
+
+    const active = visible.find((s) => s.id === activeDocsId) || visible[0];
+    if (docsContent) {
+      if (!active) {
+        docsContent.innerHTML = `<div class="muted">Nenhum conteúdo corresponde à busca "${filterText}".</div>`;
+        return;
+      }
+      docsContent.innerHTML = `
+        <div class="eyebrow">${active.kicker}</div>
+        <h3>${active.title}</h3>
+        <div class="docs-subtitle">${active.subtitle}</div>
+        ${active.html}
+      `;
+      docsContent.scrollTop = 0;
+
+      docsContent.querySelectorAll("[data-copy]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const text = btn.getAttribute("data-copy");
+          try {
+            await navigator.clipboard.writeText(text);
+            showToast(`Copiado: ${text}`);
+          } catch {
+            showToast(`Comando: ${text}`);
+          }
+        });
+      });
+    }
+  }
+
+  function openDocsModal(sectionId) {
+    if (!docsModal) return;
+    if (sectionId) activeDocsId = sectionId;
+    docsModal.classList.remove("hidden");
+    renderDocsView(docsSearchInput ? docsSearchInput.value : "");
+  }
+
+  function closeDocsModal() {
+    if (docsModal) docsModal.classList.add("hidden");
+  }
+
+  const openDocsBtn = $("openDocsBtn");
+  if (openDocsBtn) openDocsBtn.addEventListener("click", () => openDocsModal());
+  const closeDocsBtn = $("closeDocsBtn");
+  if (closeDocsBtn) closeDocsBtn.addEventListener("click", closeDocsModal);
+  if (docsModal) {
+    docsModal.addEventListener("click", (e) => {
+      if (e.target === docsModal) closeDocsModal();
+    });
+  }
+  if (docsSearchInput) {
+    docsSearchInput.addEventListener("input", () => renderDocsView(docsSearchInput.value));
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && docsModal && !docsModal.classList.contains("hidden")) {
+      closeDocsModal();
     }
   });
 });
