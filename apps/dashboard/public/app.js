@@ -584,7 +584,10 @@ document.addEventListener("DOMContentLoaded", () => {
   if ($("openProvidersSetupBtn")) {
     $("openProvidersSetupBtn").addEventListener("click", () => switchView("providers"));
   }
-  $("openTerminalQuickBtn").addEventListener("click", () => switchView("terminal"));
+  $("openTerminalQuickBtn").addEventListener("click", () => {
+    closeSettingsModal();
+    switchView("terminal");
+  });
 
   // Multi-Terminal Real ConPTY + xterm.js Matrix Grid (1x1, 1x2, 2x2) + Auto-Tabs
 
