@@ -10,8 +10,9 @@ const state = {
   activeTerminalId: null,
   terminalCounter: 0,
   tabCounter: 0,
-  terminalLayout: "2x2",
+  terminalLayout: (typeof localStorage !== "undefined" && localStorage.getItem("ultronTerminalLayout")) || "2x2",
   activePersistentSessionId: null,
+  activeSettingsTab: "providers",
 };
 
 const $ = (id) => document.getElementById(id);
@@ -1336,6 +1337,325 @@ document.addEventListener("DOMContentLoaded", () => {
     } finally {
       btn.disabled = false;
       btn.textContent = "Enviar ↵";
+    }
+  });
+
+  // SETTINGS MODAL (4 TABS: Providers & Auth · General & Terminal · MCP Bridge · Memory/RAG & Meta)
+  const settingsModal = $("settingsModal");
+  const settingsBody = $("settingsBody");
+
+  function openSettingsModal(tab = state.activeSettingsTab || "providers") {
+    if (!settingsModal) return;
+    state.activeSettingsTab = tab;
+    document.querySelectorAll("#settingsTabs .settings-tab").forEach((b) => {
+      b.classList.toggle("active", b.dataset.settingsTab === tab);
+    });
+    settingsModal.classList.remove("hidden");
+    void renderSettingsTab(tab);
+  }
+
+  function closeSettingsModal() {
+    if (!settingsModal) return;
+    settingsModal.classList.add("hidden");
+  }
+
+  async function renderSettingsTab(tab) {
+    if (!settingsBody) return;
+    const data = state.overview;
+
+    if (tab === "providers") {
+      const guides = data?.providerGuides || [];
+      settingsBody.innerHTML = `
+        <div class="muted" style="font-size:12.5px">
+          Configure <strong>Claude</strong>, <strong>ChatGPT/Codex</strong> e <strong>Gemini/Antigravity</strong> via OAuth ou Variáveis de Ambiente. Nenhuma chave é gravada no código do projeto.
+        </div>
+        <div class="providers-setup-grid">
+          ${guides
+            .map(
+              (g) => `
+            <div class="card setup-card">
+              <div class="card-header">
+                <span class="card-title">${g.displayName}</span>
+                <span class="chip ${g.configured ? "chip-cyan" : ""}">${g.configured ? `✓ ${g.authSource.toUpperCase()}` : "Não configurado"}</span>
+              </div>
+              <div class="setup-row">
+                <div class="muted" style="font-size:11.5px"><strong>1. OAuth (recomendado):</strong> ${g.oauthNote}</div>
+                <div class="oauth-cmd-row">
+                  <code class="mono">${g.oauthCommand}</code>
+                  <button class="btn-secondary small-btn" data-copy-cmd="${g.oauthCommand}">Copiar</button>
+                </div>
+              </div>
+              <div class="setup-row">
+                <div class="muted" style="font-size:11.5px"><strong>2. Variável de Ambiente:</strong> ${g.envVars.map((e) => `<code>${e.name}</code>${e.isSet ? " ✓" : ""}`).join(", ")}</div>
+                ${g.envVars
+                  .map(
+                    (e) => `
+                  <div class="env-input-row">
+                    <input type="password" class="env-input" id="settings-env-${e.name}" placeholder="${e.isSet ? `${e.name} configurada (substituir...)` : `Cole ${e.name}...`}" autocomplete="off" />
+                    <button class="btn-primary small-btn" data-settings-save-env="${e.name}">Salvar</button>
+                  </div>`
+                  )
+                  .join("")}
+              </div>
+            </div>`
+            )
+            .join("")}
+        </div>`;
+
+      settingsBody.querySelectorAll("[data-copy-cmd]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const cmd = btn.getAttribute("data-copy-cmd");
+          try {
+            await navigator.clipboard.writeText(cmd);
+            showToast(`Comando copiado: ${cmd}`);
+          } catch {
+            showToast(`Execute no terminal: ${cmd}`);
+          }
+        });
+      });
+
+      settingsBody.querySelectorAll("[data-settings-save-env]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const varName = btn.getAttribute("data-settings-save-env");
+          const inputEl = $(`settings-env-${varName}`);
+          const value = inputEl ? inputEl.value.trim() : "";
+          if (!value) return showToast(`Cole o valor para ${varName} antes de salvar.`);
+          btn.disabled = true;
+          try {
+            const res = await api("/api/providers/env", "POST", { varName, value });
+            inputEl.value = "";
+            showToast(res.message || `${varName} salva com sucesso!`);
+            await refresh();
+            void renderSettingsTab("providers");
+          } catch (err) {
+            showToast(`Erro ao salvar ${varName}: ${err.message}`);
+          } finally {
+            btn.disabled = false;
+          }
+        });
+      });
+      return;
+    }
+
+    if (tab === "general") {
+      const cfg = data?.config || { interactionStyle: "direct", autonomyMode: state.autonomyMode, defaultProvider: "claude" };
+      settingsBody.innerHTML = `
+        <div class="settings-grid">
+          <div class="settings-field">
+            <label for="cfgInteraction">Estilo de interação padrão</label>
+            <select id="cfgInteraction">
+              <option value="direct" ${cfg.interactionStyle === "direct" ? "selected" : ""}>direct (resposta imediata)</option>
+              <option value="conversational" ${cfg.interactionStyle === "conversational" ? "selected" : ""}>conversational (perguntas de clarificação)</option>
+            </select>
+            <span class="muted" style="font-size:11px">Define se o Ultron responde direto ou faz perguntas antes.</span>
+          </div>
+
+          <div class="settings-field">
+            <label for="cfgAutonomy">Modo de autonomia padrão</label>
+            <select id="cfgAutonomy">
+              <option value="safe" ${(cfg.autonomyMode || state.autonomyMode) === "safe" ? "selected" : ""}>safe (aprovação para cada ação)</option>
+              <option value="assisted" ${(cfg.autonomyMode || state.autonomyMode) === "assisted" ? "selected" : ""}>assisted (merge aguarda aprovação)</option>
+              <option value="autonomous" ${(cfg.autonomyMode || state.autonomyMode) === "autonomous" ? "selected" : ""}>auto (auto-merge se N1 OK e Score >= 85)</option>
+            </select>
+            <span class="muted" style="font-size:11px">Sincronizado com o seletor da barra superior.</span>
+          </div>
+
+          <div class="settings-field">
+            <label for="cfgProvider">Provedor padrão</label>
+            <select id="cfgProvider">
+              <option value="claude" ${cfg.defaultProvider === "claude" ? "selected" : ""}>Claude (Anthropic)</option>
+              <option value="codex" ${cfg.defaultProvider === "codex" ? "selected" : ""}>ChatGPT / Codex (OpenAI)</option>
+              <option value="gemini" ${cfg.defaultProvider === "gemini" ? "selected" : ""}>Gemini / Antigravity (Google)</option>
+            </select>
+            <span class="muted" style="font-size:11px">Usado quando o roteamento automático não sobrescreve.</span>
+          </div>
+
+          <div class="settings-field">
+            <label for="cfgLayout">Layout inicial dos terminais</label>
+            <select id="cfgLayout">
+              <option value="1x1" ${state.terminalLayout === "1x1" ? "selected" : ""}>1×1 (1 terminal por aba)</option>
+              <option value="1x2" ${state.terminalLayout === "1x2" ? "selected" : ""}>1×2 (2 terminais lado a lado)</option>
+              <option value="2x2" ${state.terminalLayout === "2x2" ? "selected" : ""}>2×2 (matriz até 4 terminais)</option>
+            </select>
+            <span class="muted" style="font-size:11px">Aplicado imediatamente e salvo neste navegador.</span>
+          </div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:10px">
+          <button class="btn-primary" id="saveGeneralSettingsBtn" type="button">Salvar Configurações</button>
+        </div>`;
+
+      $("saveGeneralSettingsBtn").addEventListener("click", async () => {
+        const btn = $("saveGeneralSettingsBtn");
+        btn.disabled = true;
+        try {
+          const interactionStyle = $("cfgInteraction").value;
+          const autonomyMode = $("cfgAutonomy").value;
+          const defaultProvider = $("cfgProvider").value;
+          const layout = $("cfgLayout").value;
+
+          const res = await api("/api/config", "POST", { interactionStyle, autonomyMode, defaultProvider, scope: "global" });
+          if (state.overview) state.overview.config = res.config;
+
+          state.autonomyMode = autonomyMode;
+          document.querySelectorAll("#autonomySwitch button").forEach((b) => {
+            b.classList.toggle("active", b.dataset.mode === autonomyMode);
+          });
+          $("terminalTitle").textContent = `ultron-cli · ${autonomyMode} mode`;
+
+          try {
+            localStorage.setItem("ultronTerminalLayout", layout);
+          } catch {
+            // Ignore storage errors
+          }
+          if (layout !== state.terminalLayout) {
+            state.terminalLayout = layout;
+            reorganizeTerminalTabs();
+            renderActiveTerminal();
+          }
+
+          showToast("Configurações salvas com sucesso!");
+        } catch (err) {
+          showToast(`Erro ao salvar configurações: ${err.message}`);
+        } finally {
+          btn.disabled = false;
+        }
+      });
+      return;
+    }
+
+    if (tab === "bridge") {
+      settingsBody.innerHTML = `<div class="session-loading-head"><span class="ultron-spinner"></span><span>Verificando status dos MCPs em Claude, Codex e Gemini/Antigravity...</span></div>`;
+      try {
+        const st = await api("/api/bridge/status");
+        const pill = (ok) => (ok ? `<span class="status-pill-ok">✓ ATIVO</span>` : `<span class="status-pill-off">não configurado</span>`);
+        settingsBody.innerHTML = `
+          <div class="muted" style="font-size:12.5px">
+            Conecta os dois servidores MCP do Ultron (<code>ultron-memory-rag</code> + <code>ultron-meta-harness</code>) dentro de cada CLI para compartilhar memória, sessões e economizar tokens.
+          </div>
+          <div class="settings-grid">
+            <div class="bridge-provider-card">
+              <strong>Claude CLI</strong>
+              <div class="bridge-row"><span>ultron-memory-rag</span>${pill(st.claude.memoryMcp)}</div>
+              <div class="bridge-row"><span>ultron-meta-harness</span>${pill(st.claude.metaMcp)}</div>
+              <div class="bridge-row"><span>Hooks SessionStart/End</span>${pill(st.claude.hooks)}</div>
+            </div>
+            <div class="bridge-provider-card">
+              <strong>ChatGPT / Codex CLI</strong>
+              <div class="bridge-row"><span>ultron-memory-rag</span>${pill(st.codex.memoryMcp)}</div>
+              <div class="bridge-row"><span>ultron-meta-harness</span>${pill(st.codex.metaMcp)}</div>
+            </div>
+            <div class="bridge-provider-card">
+              <strong>Gemini / Antigravity (agy)</strong>
+              <div class="bridge-row"><span>ultron-memory-rag</span>${pill(st.gemini.memoryMcp)}</div>
+              <div class="bridge-row"><span>ultron-meta-harness</span>${pill(st.gemini.metaMcp)}</div>
+            </div>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
+            <button class="btn-secondary" data-bridge-install="claude" type="button">Atualizar Claude</button>
+            <button class="btn-secondary" data-bridge-install="codex" type="button">Atualizar Codex</button>
+            <button class="btn-secondary" data-bridge-install="gemini" type="button">Atualizar Gemini (agy)</button>
+            <button class="btn-primary" data-bridge-install="all" type="button">Instalar / Atualizar Todos</button>
+          </div>`;
+
+        settingsBody.querySelectorAll("[data-bridge-install]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const target = btn.getAttribute("data-bridge-install");
+            btn.disabled = true;
+            const orig = btn.textContent;
+            btn.textContent = "Instalando...";
+            try {
+              const res = await api("/api/bridge/install", "POST", { target });
+              showToast(res.ok ? `Bridge atualizada (${target})!` : `Falha ao atualizar bridge (${target}).`);
+              void renderSettingsTab("bridge");
+            } catch (err) {
+              showToast(`Erro na bridge: ${err.message}`);
+              btn.disabled = false;
+              btn.textContent = orig;
+            }
+          });
+        });
+      } catch (err) {
+        settingsBody.innerHTML = `<div class="muted">Erro ao consultar bridge: ${err.message}</div>`;
+      }
+      return;
+    }
+
+    if (tab === "meta") {
+      const calStats = data?.calibration?.provider_stats || [];
+      const totalEvents = data?.telemetry?.total_events ?? 0;
+      const guardrails = data?.guardrails || {};
+      settingsBody.innerHTML = `
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">ÍNDICE RAG HÍBRIDO (FTS5 + TF-IDF)</span>
+            <button class="btn-primary small-btn" id="settingsReindexRagBtn" type="button">Reindexar RAG agora</button>
+          </div>
+          <div class="muted" style="font-size:12px">
+            Projeto: <code>${data?.project?.root || "--"}</code> · Memória compartilhada ativa em <code>.ultron/memory.sqlite</code>.
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">META-HARNESS · TELEMETRIA &amp; CALIBRAÇÃO</span>
+            <span class="chip chip-cyan">${totalEvents} avaliações registradas</span>
+          </div>
+          ${
+            calStats.length === 0
+              ? `<div class="muted" style="font-size:12px">Ainda sem amostras suficientes para recalibrar pesos.</div>`
+              : `<pre class="code-output small">${JSON.stringify(calStats, null, 2)}</pre>`
+          }
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <span class="card-title">GUARDRAILS &amp; DLP ATIVOS</span>
+          </div>
+          <pre class="code-output small">${JSON.stringify(guardrails, null, 2)}</pre>
+        </div>`;
+
+      $("settingsReindexRagBtn").addEventListener("click", async () => {
+        const btn = $("settingsReindexRagBtn");
+        btn.disabled = true;
+        btn.textContent = "Indexando...";
+        try {
+          const res = await api("/api/rag/index", "POST");
+          showToast(`RAG reindexado: ${res.files_indexed} arquivos, ${res.chunks_indexed} chunks!`);
+          refresh();
+        } catch (err) {
+          showToast(`Erro ao reindexar RAG: ${err.message}`);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "Reindexar RAG agora";
+        }
+      });
+    }
+  }
+
+  const openSettingsBtn = $("openSettingsBtn");
+  if (openSettingsBtn) {
+    openSettingsBtn.addEventListener("click", () => openSettingsModal());
+  }
+  const closeSettingsBtn = $("closeSettingsBtn");
+  if (closeSettingsBtn) {
+    closeSettingsBtn.addEventListener("click", closeSettingsModal);
+  }
+  if (settingsModal) {
+    settingsModal.addEventListener("click", (e) => {
+      if (e.target === settingsModal) closeSettingsModal();
+    });
+  }
+  const settingsTabsEl = $("settingsTabs");
+  if (settingsTabsEl) {
+    settingsTabsEl.addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-settings-tab]");
+      if (!btn) return;
+      openSettingsModal(btn.dataset.settingsTab);
+    });
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && settingsModal && !settingsModal.classList.contains("hidden")) {
+      closeSettingsModal();
     }
   });
 });

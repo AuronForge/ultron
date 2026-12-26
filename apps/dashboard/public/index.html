@@ -45,6 +45,12 @@
           <span class="status-dot pass"></span>
           <span id="activeAisLabel">Carregando...</span>
         </div>
+        <button class="icon-btn" id="openSettingsBtn" type="button" title="Configurações do Ultron" aria-label="Configurações">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
       </div>
     </header>
 
@@ -250,6 +256,27 @@
           </div>
         </section>
       </main>
+    </div>
+  </div>
+
+  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <div class="settings-modal-card">
+      <div class="settings-modal-header">
+        <div>
+          <div class="eyebrow">ULTRON · CONFIGURAÇÕES</div>
+          <h2 id="settingsModalTitle" class="settings-modal-title">Configurações do Ambiente</h2>
+        </div>
+        <button class="term-instance-close" id="closeSettingsBtn" type="button" title="Fechar (Esc)" aria-label="Fechar configurações">×</button>
+      </div>
+
+      <div class="settings-tabs" id="settingsTabs" role="tablist">
+        <button class="settings-tab active" data-settings-tab="providers" role="tab">Provedores &amp; Auth</button>
+        <button class="settings-tab" data-settings-tab="general" role="tab">Geral &amp; Terminal</button>
+        <button class="settings-tab" data-settings-tab="bridge" role="tab">MCP Bridge</button>
+        <button class="settings-tab" data-settings-tab="meta" role="tab">Memória, RAG &amp; Meta</button>
+      </div>
+
+      <div class="settings-body" id="settingsBody"></div>
     </div>
   </div>
 

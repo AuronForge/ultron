@@ -1,10 +1,11 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
-import { AutonomyMode, ProviderId } from "@ultron/shared";
+import { AutonomyMode, InteractionStyle, ProviderId } from "@ultron/shared";
 import {
   detectProviders,
   EvaluatorClient,
@@ -12,10 +13,12 @@ import {
   GuardrailsEngine,
   LeadOrchestrator,
   listAvailableModels,
+  loadUltronConfig,
   McpMemoryClient,
   persistUserEnvVar,
   ProviderRunner,
   resolveModelForProvider,
+  saveUltronConfig,
   SessionManager,
   TaskRouter,
 } from "@ultron/harness";
@@ -183,6 +186,102 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
           telemetry,
           calibration,
           guardrails: guardrails.getConfig(),
+          config: loadUltronConfig(projectRoot),
+        });
+        return;
+      }
+
+      if (pathname === "/api/config" && req.method === "GET") {
+        sendJson(res, 200, { config: loadUltronConfig(projectRoot) });
+        return;
+      }
+
+      if (pathname === "/api/config" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const scope = body.scope === "project" ? "project" : "global";
+        const patch: {
+          interactionStyle?: InteractionStyle;
+          autonomyMode?: AutonomyMode;
+          defaultProvider?: ProviderId;
+        } = {};
+        if (body.interactionStyle === "direct" || body.interactionStyle === "conversational") {
+          patch.interactionStyle = body.interactionStyle;
+        }
+        if (body.autonomyMode === "safe" || body.autonomyMode === "assisted" || body.autonomyMode === "autonomous") {
+          patch.autonomyMode = body.autonomyMode;
+        }
+        if (body.defaultProvider === "claude" || body.defaultProvider === "codex" || body.defaultProvider === "gemini") {
+          patch.defaultProvider = body.defaultProvider;
+        }
+        const saved = saveUltronConfig(patch, { scope, projectRoot });
+        sendJson(res, 200, { ok: true, path: saved.path, config: loadUltronConfig(projectRoot) });
+        return;
+      }
+
+      if (pathname === "/api/bridge/status" && req.method === "GET") {
+        const mcpPath = path.join(projectRoot, ".mcp.json");
+        let mcpServers: Record<string, unknown> = {};
+        if (fs.existsSync(mcpPath)) {
+          try {
+            const parsed = JSON.parse(fs.readFileSync(mcpPath, "utf8")) as { mcpServers?: Record<string, unknown> };
+            mcpServers = parsed.mcpServers ?? {};
+          } catch {
+            // Ignore malformed JSON
+          }
+        }
+        const settingsPath = path.join(projectRoot, ".claude", "settings.local.json");
+        const settingsRaw = fs.existsSync(settingsPath) ? fs.readFileSync(settingsPath, "utf8") : "";
+
+        const runQuiet = (bin: string, args: string[]) => {
+          const isCmd = process.platform === "win32" && bin.toLowerCase().endsWith(".cmd");
+          const r = spawnSync(bin, args, { cwd: projectRoot, encoding: "utf8", shell: isCmd, timeout: 10000 });
+          return r.status === 0 ? r.stdout ?? "" : "";
+        };
+
+        const codexBin = process.platform === "win32" ? "codex.cmd" : "codex";
+        const codexOut = runQuiet(codexBin, ["mcp", "list"]);
+
+        const localAppData = process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local");
+        const agyCandidate = path.join(localAppData, "agy", "bin", "agy.exe");
+        const agyBin = process.platform === "win32" && fs.existsSync(agyCandidate) ? agyCandidate : "agy";
+        const agyOut = runQuiet(agyBin, ["mcp", "list"]);
+
+        sendJson(res, 200, {
+          projectRoot,
+          claude: {
+            memoryMcp: Boolean(mcpServers["ultron-memory-rag"]),
+            metaMcp: Boolean(mcpServers["ultron-meta-harness"]),
+            hooks: settingsRaw.includes("bridge hook session-start") && settingsRaw.includes("bridge hook session-end"),
+          },
+          codex: {
+            memoryMcp: codexOut.includes("ultron-memory-rag"),
+            metaMcp: codexOut.includes("ultron-meta-harness"),
+          },
+          gemini: {
+            memoryMcp: agyOut.includes("ultron-memory-rag"),
+            metaMcp: agyOut.includes("ultron-meta-harness"),
+          },
+        });
+        return;
+      }
+
+      if (pathname === "/api/bridge/install" && req.method === "POST") {
+        const body = await readJsonBody(req);
+        const rawTarget = String(body.target ?? "all").toLowerCase();
+        const target =
+          rawTarget === "claude" || rawTarget === "codex" || rawTarget === "gemini" || rawTarget === "all"
+            ? rawTarget
+            : "all";
+        const cliBin = path.join(ULTRON_ROOT, "packages", "cli", "dist", "bin.js");
+        const r = spawnSync("node", [cliBin, "bridge", "install", target, "--project", projectRoot], {
+          cwd: projectRoot,
+          encoding: "utf8",
+          timeout: 30000,
+        });
+        sendJson(res, r.status === 0 ? 200 : 500, {
+          ok: r.status === 0,
+          target,
+          output: (r.stdout || r.stderr || "").trim(),
         });
         return;
       }
