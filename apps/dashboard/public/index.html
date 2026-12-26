@@ -20,6 +20,16 @@
           <img src="/favicon.svg" alt="Ultron Orbital Core" class="brand-icon" />
           <span class="brand-name">Ultron</span>
         </div>
+
+        <div class="workspace-switcher" id="workspaceSwitcher">
+          <button class="workspace-switcher-btn" id="workspaceSwitcherBtn" type="button" aria-haspopup="menu" aria-expanded="false" title="Trocar repositório / workspace">
+            <span class="project-dot" id="activeWorkspaceDot" style="background:#00A6E2"></span>
+            <span class="workspace-switcher-name" id="activeWorkspaceName">Carregando...</span>
+            <span class="workspace-branch-pill" id="activeWorkspaceBranch"></span>
+            <span class="quick-actions-caret">▾</span>
+          </button>
+          <div class="workspace-menu hidden" id="workspaceMenu" role="menu"></div>
+        </div>
       </div>
 
       <div class="topbar-center">
@@ -319,6 +329,48 @@
       </div>
 
       <div class="settings-body" id="settingsBody"></div>
+    </div>
+  </div>
+
+  <div id="addWorkspaceModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="addWorkspaceTitle">
+    <div class="settings-modal-card" style="max-width:620px">
+      <div class="settings-modal-header">
+        <div>
+          <div class="eyebrow">MULTI-REPOSITÓRIO · WORKSPACES</div>
+          <h3 id="addWorkspaceTitle" class="settings-modal-title">Adicionar Pasta / Repositório</h3>
+        </div>
+        <button class="term-instance-close" id="closeAddWorkspaceBtn" type="button" title="Fechar (Esc)" aria-label="Fechar">×</button>
+      </div>
+      <div class="settings-body">
+        <div class="project-form">
+          <label class="project-form-label" for="workspacePathInput">Caminho da pasta no disco</label>
+          <div class="env-input-row">
+            <input id="workspacePathInput" class="env-input mono" type="text" placeholder="Ex: D:\workspace\git\projetos\meu-projeto" autocomplete="off" />
+            <button class="btn-secondary small-btn" id="browseWorkspaceBtn" type="button">Explorar</button>
+          </div>
+          <div id="folderBrowserBox" class="folder-browser hidden">
+            <div class="folder-browser-head">
+              <button class="btn-secondary small-btn" id="folderBrowserUpBtn" type="button">⬆ Subir pasta</button>
+              <span class="mono muted folder-browser-current" id="folderBrowserCurrent"></span>
+            </div>
+            <div class="folder-browser-list" id="folderBrowserList"></div>
+          </div>
+          <label class="project-form-label" for="workspaceNameInput">Nome de exibição (opcional)</label>
+          <input id="workspaceNameInput" class="env-input" type="text" placeholder="Padrão: nome da pasta" maxlength="60" autocomplete="off" />
+          <label class="project-form-label">Cor de identificação</label>
+          <div class="color-swatches" id="workspaceColorSwatches">
+            <button type="button" class="color-swatch active" data-color="#00A6E2" style="background:#00A6E2" aria-label="Ciano"></button>
+            <button type="button" class="color-swatch" data-color="#FFC400" style="background:#FFC400" aria-label="Ouro"></button>
+            <button type="button" class="color-swatch" data-color="#10B981" style="background:#10B981" aria-label="Esmeralda"></button>
+            <button type="button" class="color-swatch" data-color="#C084FC" style="background:#C084FC" aria-label="Roxo"></button>
+            <button type="button" class="color-swatch" data-color="#F97316" style="background:#F97316" aria-label="Laranja"></button>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button class="btn-secondary" id="cancelAddWorkspaceBtn" type="button">Cancelar</button>
+          <button class="btn-primary" id="saveAddWorkspaceBtn" type="button">Abrir Workspace</button>
+        </div>
+      </div>
     </div>
   </div>
 
