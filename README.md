@@ -32,7 +32,8 @@ O **Ultron** resolve essas dores mantendo o estado do projeto em uma **memória 
 - **Orquestrador Paralelo & Git Worktrees (`ultron orchestrate`):** resolve DAGs de subtarefas (*fan-out / fan-in*), executa subagentes em paralelo com isolamento de erro por worker e cria `git worktree` isolada para subagentes escritores.
 - **Quality Gate em 3 Níveis + Meta-Harness (`ultron validate` / `ultron telemetry` / `ultron calibrate`):** pontuação composta (`0–100`) combinando Nível 1 (determinístico), Nível 2 (consistência com a memória) e Nível 3 (*Cross-Model Judge* entre provedores diferentes), recalibrando automaticamente os pesos do `TaskRouter`.
 - **Guardrails de Segurança (5 Pilares):** DLP Secret Scanner (9 regras idênticas em TS e Python), bloqueio de arquivos sensíveis, Hard Deny de comandos destrutivos, contrato de escopo e circuit breakers.
-- **Dashboard Web Local (`ultron ui`):** interface visual dark mode fiel ao Brand Kit **Orbital Core (by AuronForge v0.4.0)** consumindo diretamente o mesmo núcleo em `http://127.0.0.1:4310`.
+- **Dashboard Web Local (`ultron ui`):** interface visual dark mode fiel ao Brand Kit **Orbital Core (by AuronForge v0.4.0)** em `http://127.0.0.1:4310`, com matriz multi-terminal Git Bash real (**Windows ConPTY + `xterm.js`** em `1×1`, `1×2` e `2×2`), **Favoritos**, **Projetos**, menu **Ações rápidas**, **Configurações** e **Documentação interativa** integrada.
+- **Modo MCP Standalone (`ultron bridge install all`):** use os 2 servidores MCP (`ultron-memory-rag` + `ultron-meta-harness`) diretamente dentro do **Claude CLI**, **ChatGPT/Codex CLI** e **Gemini/Antigravity CLI (`agy`)** — mesmo sem abrir a interface web.
 
 ---
 
@@ -160,6 +161,8 @@ python -m unittest discover -s services/evaluator-meta/tests -t services/evaluat
 
 | Documento | Conteúdo |
 | :--- | :--- |
+| [docs/usage-guide.md](./docs/usage-guide.md) | **Guia Prático de Uso:** fluxos do dia a dia na Web, CLI, `ultron claude`, Favoritos, Projetos e Handoff. |
+| [docs/mcp-standalone.md](./docs/mcp-standalone.md) | **Usando Apenas os MCPs (sem Interface Web):** instalação automática/manual para Claude, Codex, Gemini (`agy`) e IDEs. |
 | [docs/architecture.md](./docs/architecture.md) | Arquitetura poliglota, diagramas Mermaid, protocolo MCP, RAG híbrido e Quality Gate. |
 | [docs/guardrails.md](./docs/guardrails.md) | Os 5 pilares de guardrails, modos de autonomia, DLP e circuit breakers. |
 | [docs/cli-reference.md](./docs/cli-reference.md) | Referência completa de todos os comandos da CLI `ultron`, flags e exemplos. |

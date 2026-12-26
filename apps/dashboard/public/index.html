@@ -35,6 +35,12 @@
       </div>
 
       <div class="topbar-right">
+        <button class="icon-btn" id="openDocsBtn" type="button" title="Documentação da Solução" aria-label="Documentação">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+          </svg>
+        </button>
         <button class="icon-btn" id="openSettingsBtn" type="button" title="Configurações do Ultron" aria-label="Configurações">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="3"/>
@@ -264,6 +270,25 @@
     </div>
   </div>
 
+  <div id="docsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="docsModalTitle">
+    <div class="docs-modal-card">
+      <div class="settings-modal-header">
+        <div>
+          <div class="eyebrow">ULTRON · DOCUMENTAÇÃO DA SOLUÇÃO</div>
+          <h2 id="docsModalTitle" class="settings-modal-title">Guia Completo — Web, CLI &amp; MCP Standalone</h2>
+        </div>
+        <div class="settings-header-controls">
+          <input id="docsSearchInput" class="docs-search-input" type="text" placeholder="Filtrar tópicos..." autocomplete="off" />
+          <button class="term-instance-close" id="closeDocsBtn" type="button" title="Fechar (Esc)" aria-label="Fechar documentação">×</button>
+        </div>
+      </div>
+      <div class="docs-layout">
+        <nav class="docs-nav" id="docsNav"></nav>
+        <article class="docs-content" id="docsContent"></article>
+      </div>
+    </div>
+  </div>
+
   <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
     <div class="settings-modal-card">
       <div class="settings-modal-header">
@@ -343,6 +368,7 @@
   <div id="toast" class="toast hidden"></div>
   <script src="/vendor/xterm/xterm.js"></script>
   <script src="/vendor/xterm/addon-fit.js"></script>
+  <script src="/docs-view.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

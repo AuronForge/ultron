@@ -1915,4 +1915,103 @@ document.addEventListener("DOMContentLoaded", () => {
       if (e.target === createProjectModal) closeCreateProjectModal();
     });
   }
+
+  // SOLUTION DOCUMENTATION MODAL
+  const docsModal = $("docsModal");
+  const docsNav = $("docsNav");
+  const docsContent = $("docsContent");
+  const docsSearchInput = $("docsSearchInput");
+  let activeDocsId = "overview";
+
+  function renderDocsView(filterText = "") {
+    const sections = Array.isArray(window.ULTRON_DOCS_SECTIONS) ? window.ULTRON_DOCS_SECTIONS : [];
+    const q = filterText.trim().toLowerCase();
+    const visible = q
+      ? sections.filter(
+          (s) =>
+            s.title.toLowerCase().includes(q) ||
+            s.subtitle.toLowerCase().includes(q) ||
+            s.html.toLowerCase().includes(q)
+        )
+      : sections;
+
+    if (visible.length > 0 && !visible.some((s) => s.id === activeDocsId)) {
+      activeDocsId = visible[0].id;
+    }
+
+    if (docsNav) {
+      docsNav.innerHTML =
+        visible.length === 0
+          ? `<div class="muted" style="font-size:12px;padding:8px">Nenhum tópico encontrado.</div>`
+          : visible
+              .map(
+                (s) =>
+                  `<button class="docs-nav-btn ${s.id === activeDocsId ? "active" : ""}" data-doc-id="${s.id}" type="button">${s.title}</button>`
+              )
+              .join("");
+
+      docsNav.querySelectorAll("[data-doc-id]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          activeDocsId = btn.getAttribute("data-doc-id");
+          renderDocsView(docsSearchInput ? docsSearchInput.value : "");
+        });
+      });
+    }
+
+    const active = visible.find((s) => s.id === activeDocsId) || visible[0];
+    if (docsContent) {
+      if (!active) {
+        docsContent.innerHTML = `<div class="muted">Nenhum conteúdo corresponde à busca "${filterText}".</div>`;
+        return;
+      }
+      docsContent.innerHTML = `
+        <div class="eyebrow">${active.kicker}</div>
+        <h3>${active.title}</h3>
+        <div class="docs-subtitle">${active.subtitle}</div>
+        ${active.html}
+      `;
+      docsContent.scrollTop = 0;
+
+      docsContent.querySelectorAll("[data-copy]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const text = btn.getAttribute("data-copy");
+          try {
+            await navigator.clipboard.writeText(text);
+            showToast(`Copiado: ${text}`);
+          } catch {
+            showToast(`Comando: ${text}`);
+          }
+        });
+      });
+    }
+  }
+
+  function openDocsModal(sectionId) {
+    if (!docsModal) return;
+    if (sectionId) activeDocsId = sectionId;
+    docsModal.classList.remove("hidden");
+    renderDocsView(docsSearchInput ? docsSearchInput.value : "");
+  }
+
+  function closeDocsModal() {
+    if (docsModal) docsModal.classList.add("hidden");
+  }
+
+  const openDocsBtn = $("openDocsBtn");
+  if (openDocsBtn) openDocsBtn.addEventListener("click", () => openDocsModal());
+  const closeDocsBtn = $("closeDocsBtn");
+  if (closeDocsBtn) closeDocsBtn.addEventListener("click", closeDocsModal);
+  if (docsModal) {
+    docsModal.addEventListener("click", (e) => {
+      if (e.target === docsModal) closeDocsModal();
+    });
+  }
+  if (docsSearchInput) {
+    docsSearchInput.addEventListener("input", () => renderDocsView(docsSearchInput.value));
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && docsModal && !docsModal.classList.contains("hidden")) {
+      closeDocsModal();
+    }
+  });
 });
