@@ -2,7 +2,7 @@ export type ProviderId = "claude" | "codex" | "gemini";
 
 export type AutonomyMode = "safe" | "assisted" | "autonomous";
 
-export type InteractionStyle = "direct" | "conversational";
+export type InteractionStyle = "auto" | "direct" | "conversational";
 
 export interface UltronConfig {
   interactionStyle: InteractionStyle;

@@ -208,7 +208,9 @@ function main(): void {
       ? "direct"
       : flags.chat
         ? "conversational"
-        : undefined;
+        : flags.auto
+          ? "auto"
+          : undefined;
     void runInteractiveChat({
       initialPrompt: positional.join(" ").trim(),
       projectRoot,
@@ -695,7 +697,7 @@ function main(): void {
         const key = positional[1];
         const value = positional[2];
         const scope = flags.project ? "project" : "global";
-        if (key === "interaction" && (value === "direct" || value === "conversational")) {
+        if (key === "interaction" && (value === "auto" || value === "direct" || value === "conversational")) {
           const saved = saveUltronConfig({ interactionStyle: value }, { scope, projectRoot });
           console.log(`Configuração salva em ${saved.path}: interactionStyle = ${value}`);
         } else if (key === "autonomy" && (value === "safe" || value === "assisted" || value === "autonomous")) {
@@ -706,7 +708,7 @@ function main(): void {
           console.log(`Configuração salva em ${saved.path}: defaultProvider = ${value}`);
         } else {
           console.error(
-            "Uso:\n  ultron config set interaction direct|conversational [--project]\n  ultron config set autonomy safe|assisted|autonomous [--project]\n  ultron config set provider claude|codex|gemini [--project]"
+            "Uso:\n  ultron config set interaction auto|direct|conversational [--project]\n  ultron config set autonomy safe|assisted|autonomous [--project]\n  ultron config set provider claude|codex|gemini [--project]"
           );
           process.exitCode = 1;
         }

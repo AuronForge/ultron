@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { AutonomyMode, ProviderId } from "@ultron/shared";
+import { AutonomyMode, InteractionStyle, ProviderId } from "@ultron/shared";
 import {
   AgentStreamEvent,
   createAgentEvent,
@@ -11,6 +11,7 @@ import {
   LeadOrchestrator,
   loadUltronConfig,
   ProviderRunner,
+  resolveInteractionStyle,
   resolveModelForProvider,
   saveUltronConfig,
   SessionManager,
@@ -692,9 +693,10 @@ export class WebTerminalEngine {
     projectRoot: string,
     guardrails: GuardrailsEngine,
     start: number,
-    styleOverride?: "direct" | "conversational"
+    styleOverride?: InteractionStyle
   ): Promise<TerminalExecResponse> {
-    const style = styleOverride ?? loadUltronConfig(projectRoot).interactionStyle;
+    const configuredStyle = styleOverride ?? loadUltronConfig(projectRoot).interactionStyle;
+    const style = resolveInteractionStyle(configuredStyle, userText).style;
     const sm = new SessionManager(projectRoot);
     session.history.push({ role: "user", content: userText });
     const prompt = buildWebChatPrompt(session.history, style, session.summary);
