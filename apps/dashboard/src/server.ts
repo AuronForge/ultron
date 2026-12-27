@@ -353,7 +353,11 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
           autonomyMode?: AutonomyMode;
           defaultProvider?: ProviderId;
         } = {};
-        if (body.interactionStyle === "direct" || body.interactionStyle === "conversational") {
+        if (
+          body.interactionStyle === "auto" ||
+          body.interactionStyle === "direct" ||
+          body.interactionStyle === "conversational"
+        ) {
           patch.interactionStyle = body.interactionStyle;
         }
         if (body.autonomyMode === "safe" || body.autonomyMode === "assisted" || body.autonomyMode === "autonomous") {

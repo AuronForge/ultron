@@ -7,6 +7,7 @@ import {
   loadUltronConfig,
   McpMemoryClient,
   ProviderRunner,
+  resolveInteractionStyle,
   resolveModelForProvider,
   TaskRouter,
 } from "@ultron/harness";
@@ -30,11 +31,13 @@ function buildConversationalPrompt(
   style: InteractionStyle,
   projectContextMarkdown?: string
 ): string {
+  const latestUserText = [...history].reverse().find((t) => t.role === "user")?.content ?? "";
+  const effective = resolveInteractionStyle(style, latestUserText).style;
   const systemLines = [
     "Você é o Ultron, assistente inteligente multi-provedor no terminal.",
     "Regras de conversa:",
     "- Seja natural, claro e direto, respondendo no mesmo idioma do usuário.",
-    style === "direct"
+    effective === "direct"
       ? "- MODO DIRETO ATIVO: entregue imediatamente a resposta final completa e pronta para uso, sem fazer perguntas de clarificação."
       : "- MODO CONVERSACIONAL ATIVO: se faltarem detalhes importantes (nome, tom, contexto), faça primeiro de 1 a 3 perguntas curtas antes de entregar a versão final.",
     "- Não mencione detalhes internos de arquivos, git ou checkpoints a menos que o usuário peça sobre código.",

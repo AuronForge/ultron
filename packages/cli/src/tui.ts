@@ -21,6 +21,7 @@ import {
   loadUltronConfig,
   McpMemoryClient,
   ProviderRunner,
+  resolveInteractionStyle,
   resolveModelForProvider,
   saveUltronConfig,
   SessionManager,
@@ -348,13 +349,16 @@ export async function runUltronTui(
       ? [{ role: "user", content: expandedPrompt, timestamp: new Date().toISOString() }]
       : [...chatHistory, { role: "user", content: expandedPrompt, timestamp: new Date().toISOString() }];
 
+    const resolved = resolveInteractionStyle(interactionStyle, userInput);
+    const effectiveStyle = resolved.style;
+
     const systemDirective = [
       "Você é o Ultron CLI (estilo Devin CLI), assistente multi-provedor no terminal.",
       planMode
         ? "MODO PLAN ATIVO: produza um plano estruturado (objetivo, etapas, riscos, arquivos afetados) antes de qualquer implementação."
-        : interactionStyle === "direct"
+        : effectiveStyle === "direct"
           ? "MODO DIRETO ATIVO: entregue imediatamente a resposta final pronta para uso, sem fazer perguntas de clarificação."
-          : "Se faltarem detalhes importantes (nome, tom, requisitos), faça de 1 a 3 perguntas curtas antes da resposta final.",
+          : "MODO CONVERSACIONAL ATIVO: se faltarem detalhes importantes (nome, tom, requisitos), faça de 1 a 3 perguntas curtas antes da resposta final.",
       opts.sidechain
         ? "Esta é uma pergunta lateral (/btw): responda de forma curta e objetiva sem mudar o rumo principal."
         : "",
@@ -376,8 +380,12 @@ export async function runUltronTui(
     ];
 
     const start = Date.now();
+    const styleNote =
+      interactionStyle === "auto"
+        ? ` · estilo=${effectiveStyle} (auto:${resolved.analysis?.score ?? 0})`
+        : ` · estilo=${effectiveStyle}`;
     console.log(
-      `${C.sky}  ▸ ${activeProvider.toUpperCase()}${activeModel ? ` (${activeModel})` : ""} · categoria=${cat}${opts.sidechain ? " · /btw" : ""} · pensando...${C.reset}`
+      `${C.sky}  ▸ ${activeProvider.toUpperCase()}${activeModel ? ` (${activeModel})` : ""} · categoria=${cat}${styleNote}${opts.sidechain ? " · /btw" : ""} · pensando...${C.reset}`
     );
 
     for (let i = 0; i < providersToTry.length; i++) {
@@ -502,8 +510,9 @@ export async function runUltronTui(
         continue;
       }
 
-      if (trimmed === "/direct" || trimmed === "/conversational" || trimmed === "/conv") {
-        interactionStyle = trimmed === "/direct" ? "direct" : "conversational";
+      if (trimmed === "/auto" || trimmed === "/direct" || trimmed === "/conversational" || trimmed === "/conv") {
+        interactionStyle =
+          trimmed === "/auto" ? "auto" : trimmed === "/direct" ? "direct" : "conversational";
         saveUltronConfig({ interactionStyle }, { scope: "global", projectRoot });
         console.log(`${C.green}✓ Estilo de interação salvo como: ${interactionStyle}${C.reset}\n`);
         continue;
@@ -512,7 +521,7 @@ export async function runUltronTui(
       if (trimmed === "/config") {
         const cfg = loadUltronConfig(projectRoot);
         drawCard("CONFIGURAÇÃO ATIVA DO ULTRON", [
-          `interactionStyle: ${C.gold}${cfg.interactionStyle}${C.reset}  (use /direct ou /conversational)`,
+          `interactionStyle: ${C.gold}${cfg.interactionStyle}${C.reset}  (use /auto, /direct ou /conversational)`,
           `autonomyMode:     ${C.cyan}${cfg.autonomyMode}${C.reset}  (use /mode safe|assisted|autonomous)`,
           `defaultProvider:  ${C.sky}${cfg.defaultProvider ?? "auto (router)"}${C.reset}`,
         ], C.cyan);

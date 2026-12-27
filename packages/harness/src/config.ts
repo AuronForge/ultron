@@ -4,8 +4,8 @@ import path from "node:path";
 import { UltronConfig } from "@ultron/shared";
 
 export const DEFAULT_ULTRON_CONFIG: UltronConfig = {
-  // Default to direct responses; future "auto" mode will classify whether clarification is needed
-  interactionStyle: "direct",
+  // Adaptive mode: classifies prompt ambiguity to choose direct vs conversational automatically
+  interactionStyle: "auto",
   autonomyMode: "assisted",
 };
 

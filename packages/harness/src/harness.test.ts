@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { analyzePromptAmbiguity, resolveInteractionStyle } from "./ambiguity.js";
 import { loadUltronConfig, saveUltronConfig } from "./config.js";
 import { GuardrailsEngine } from "./guardrails.js";
 import { parseJudgeJsonScore, selectCrossModelJudge } from "./judge.js";
@@ -180,11 +181,42 @@ test("getProviderSetupGuides masks env vars and reports required variables per p
 test("saveUltronConfig and loadUltronConfig persist project interactionStyle", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ultron-cfg-"));
   try {
-    saveUltronConfig({ interactionStyle: "direct", autonomyMode: "safe" }, { scope: "project", projectRoot: tmpDir });
+    saveUltronConfig({ interactionStyle: "auto", autonomyMode: "safe" }, { scope: "project", projectRoot: tmpDir });
     const loaded = loadUltronConfig(tmpDir);
-    assert.equal(loaded.interactionStyle, "direct");
+    assert.equal(loaded.interactionStyle, "auto");
     assert.equal(loaded.autonomyMode, "safe");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("analyzePromptAmbiguity classifies vague creative requests as conversational and concrete technical prompts as direct", () => {
+  const vague1 = analyzePromptAmbiguity("Crie uma mensagem de natal para a minha esposa");
+  assert.equal(vague1.resolvedStyle, "conversational");
+  assert.equal(vague1.ambiguous, true);
+
+  const vague2 = analyzePromptAmbiguity("Preciso parabenizar um colega por seu aniversário, pode me ajudar?");
+  assert.equal(vague2.resolvedStyle, "conversational");
+
+  const vague3 = analyzePromptAmbiguity("Quero criar uma ferramenta de leitura de commits");
+  assert.equal(vague3.resolvedStyle, "conversational");
+
+  const direct1 = analyzePromptAmbiguity("Qual o comando git para desfazer o último commit mantendo as alterações?");
+  assert.equal(direct1.resolvedStyle, "direct");
+  assert.equal(direct1.ambiguous, false);
+
+  const direct2 = analyzePromptAmbiguity("Crie um regex para validar placas Mercosul em TypeScript");
+  assert.equal(direct2.resolvedStyle, "direct");
+
+  const direct3 = analyzePromptAmbiguity(
+    "Escreva um email formal para o diretor João cancelando a reunião de amanhã às 10h para email corporativo"
+  );
+  assert.equal(direct3.resolvedStyle, "direct");
+
+  const resolvedAuto = resolveInteractionStyle("auto", "Crie uma mensagem de natal para a minha esposa");
+  assert.equal(resolvedAuto.style, "conversational");
+  assert.ok(resolvedAuto.analysis);
+
+  const resolvedForced = resolveInteractionStyle("direct", "Crie uma mensagem de natal para a minha esposa");
+  assert.equal(resolvedForced.style, "direct");
 });

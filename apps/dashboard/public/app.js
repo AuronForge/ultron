@@ -1943,16 +1943,17 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     if (tab === "general") {
-      const cfg = data?.config || { interactionStyle: "direct", autonomyMode: state.autonomyMode, defaultProvider: "claude" };
+      const cfg = data?.config || { interactionStyle: "auto", autonomyMode: state.autonomyMode, defaultProvider: "claude" };
       settingsBody.innerHTML = `
         <div class="settings-grid">
           <div class="settings-field">
             <label for="cfgInteraction">Estilo de interação padrão</label>
             <select id="cfgInteraction">
-              <option value="direct" ${cfg.interactionStyle === "direct" ? "selected" : ""}>direct (resposta imediata)</option>
-              <option value="conversational" ${cfg.interactionStyle === "conversational" ? "selected" : ""}>conversational (perguntas de clarificação)</option>
+              <option value="auto" ${cfg.interactionStyle === "auto" ? "selected" : ""}>auto (detectar ambiguidade automaticamente)</option>
+              <option value="direct" ${cfg.interactionStyle === "direct" ? "selected" : ""}>direct (sempre resposta imediata)</option>
+              <option value="conversational" ${cfg.interactionStyle === "conversational" ? "selected" : ""}>conversational (sempre perguntas de clarificação)</option>
             </select>
-            <span class="muted" style="font-size:11px">Define se o Ultron responde direto ou faz perguntas antes.</span>
+            <span class="muted" style="font-size:11px">No modo auto, pedidos claros vão direto e pedidos abertos fazem 1–3 perguntas antes.</span>
           </div>
 
           <div class="settings-field">
