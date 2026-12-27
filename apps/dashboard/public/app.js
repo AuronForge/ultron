@@ -1338,6 +1338,10 @@ document.addEventListener("DOMContentLoaded", () => {
           xterm.write(msg.data);
         } else if (msg.type === "exit") {
           xterm.write(`\r\n\x1b[33m[processo encerrado com código ${msg.code}]\x1b[0m\r\n`);
+        } else if (msg.type === "quota_alert" && msg.provider) {
+          if (window.__ultronOnLiveQuotaAlert) {
+            window.__ultronOnLiveQuotaAlert(msg);
+          }
         }
       } catch {
         // Ignore
@@ -2724,4 +2728,52 @@ document.addEventListener("DOMContentLoaded", () => {
       closeEconomyModal();
     }
   });
+
+  // LIVE QUOTA GUARD FLOATING BANNER (Assisted Mode — Option A)
+  const liveQuotaBanner = $("liveQuotaBanner");
+  const liveQuotaTitle = $("liveQuotaTitle");
+  const liveQuotaReason = $("liveQuotaReason");
+  const liveQuotaHandoffBtn = $("liveQuotaHandoffBtn");
+  const liveQuotaOpenPanelBtn = $("liveQuotaOpenPanelBtn");
+  const closeLiveQuotaBtn = $("closeLiveQuotaBtn");
+  let lastLiveQuotaEvent = null;
+
+  function hideLiveQuotaBanner() {
+    if (liveQuotaBanner) liveQuotaBanner.classList.add("hidden");
+  }
+
+  window.__ultronOnLiveQuotaAlert = (msg) => {
+    lastLiveQuotaEvent = msg;
+    const prov = String(msg.provider || "claude").toUpperCase();
+    const fb = String(msg.recommendedFallback || "gemini").toUpperCase();
+
+    // Update topbar pill immediately without page refresh
+    const pill = $("economyPillBtn");
+    const label = $("economyPillLabel");
+    if (pill && label) {
+      pill.classList.add("alert");
+      label.textContent = `⚠ Quota (${prov})`;
+    }
+
+    if (liveQuotaTitle) liveQuotaTitle.textContent = `⚠ Quota Guard · Limite em ${prov}`;
+    if (liveQuotaReason) liveQuotaReason.textContent = msg.reason || `Limite de uso detectado no ${prov}.`;
+    if (liveQuotaHandoffBtn) liveQuotaHandoffBtn.textContent = `⚡ Handoff em 1 clique → ${fb}`;
+    if (liveQuotaBanner) liveQuotaBanner.classList.remove("hidden");
+  };
+
+  if (closeLiveQuotaBtn) closeLiveQuotaBtn.addEventListener("click", hideLiveQuotaBanner);
+  if (liveQuotaOpenPanelBtn) {
+    liveQuotaOpenPanelBtn.addEventListener("click", () => {
+      hideLiveQuotaBanner();
+      openEconomyModal();
+    });
+  }
+  if (liveQuotaHandoffBtn) {
+    liveQuotaHandoffBtn.addEventListener("click", () => {
+      hideLiveQuotaBanner();
+      if (lastLiveQuotaEvent) {
+        void triggerOneClickHandoff(lastLiveQuotaEvent.provider, lastLiveQuotaEvent.recommendedFallback);
+      }
+    });
+  }
 });

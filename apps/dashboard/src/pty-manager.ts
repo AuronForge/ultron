@@ -1,15 +1,49 @@
 import fs from "node:fs";
 import * as pty from "node-pty";
 
+export type DetectedProvider = "claude" | "codex" | "gemini";
+
+export interface LiveQuotaEvent {
+  termId: string;
+  cwd: string;
+  provider: DetectedProvider;
+  reason: string;
+  recommendedFallback: DetectedProvider;
+}
+
 export interface ManagedPty {
   id: string;
+  cwd: string;
   process: pty.IPty;
   scrollback: string;
+  activeProvider: DetectedProvider | null;
+  inputLineBuffer: string;
+  lastQuotaAlertAt: Map<DetectedProvider, number>;
   listeners: Set<(data: string) => void>;
   exitListeners: Set<(code: number) => void>;
+  quotaListeners: Set<(event: LiveQuotaEvent) => void>;
 }
 
 const MAX_SCROLLBACK_CHARS = 65_536;
+const QUOTA_COOLDOWN_MS = 60_000;
+
+const QUOTA_PATTERNS: Record<DetectedProvider, RegExp> = {
+  claude: /hit your limit|usage limit reached|rate_limit_error|you['’]ve reached your.{0,40}limit|overloaded_error|\bHTTP\s*429\b/i,
+  codex: /insufficient_quota|usage_limit_reached|rate limit reached|429 Too Many Requests|quota exceeded/i,
+  gemini: /RESOURCE_EXHAUSTED|quota exceeded|out of quota|rate limit exceeded|\bHTTP\s*429\b/i,
+};
+
+function stripAnsi(input: string): string {
+  return input
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "");
+}
+
+function pickFallback(provider: DetectedProvider): DetectedProvider {
+  if (provider === "claude") return "gemini";
+  if (provider === "gemini") return "codex";
+  return "claude";
+}
 
 function resolveDefaultShell(): { shell: string; args: string[] } {
   if (process.platform === "win32") {
@@ -71,10 +105,15 @@ export class PtyTerminalManager {
 
     const managed: ManagedPty = {
       id,
+      cwd: targetCwd,
       process: proc,
       scrollback: "",
+      activeProvider: null,
+      inputLineBuffer: "",
+      lastQuotaAlertAt: new Map(),
       listeners: new Set(),
       exitListeners: new Set(),
+      quotaListeners: new Set(),
     };
 
     proc.onData((data) => {
@@ -82,6 +121,51 @@ export class PtyTerminalManager {
       if (managed.scrollback.length > MAX_SCROLLBACK_CHARS) {
         managed.scrollback = managed.scrollback.slice(-MAX_SCROLLBACK_CHARS);
       }
+
+      // Live provider banner detection + ANSI-stripped Quota Guard scanner
+      const clean = stripAnsi(data);
+      if (/Claude Code v\d/i.test(clean)) {
+        managed.activeProvider = "claude";
+      } else if (/OpenAI Codex|codex-cli/i.test(clean)) {
+        managed.activeProvider = "codex";
+      } else if (/Antigravity CLI|agy\s+v\d/i.test(clean)) {
+        managed.activeProvider = "gemini";
+      } else if (/(?:UCRT64|MINGW64|MINGW32)\s+\/[^\r\n]*\r?\n\$\s*$/.test(clean)) {
+        // Returned to Git Bash top-level prompt
+        managed.activeProvider = null;
+      }
+
+      if (managed.activeProvider) {
+        const provider = managed.activeProvider;
+        const match = clean.match(QUOTA_PATTERNS[provider]);
+        if (match) {
+          const now = Date.now();
+          const lastAt = managed.lastQuotaAlertAt.get(provider) ?? 0;
+          if (now - lastAt >= QUOTA_COOLDOWN_MS) {
+            managed.lastQuotaAlertAt.set(provider, now);
+            const matchedLine =
+              clean
+                .split(/\r?\n/)
+                .map((l) => l.trim())
+                .find((l) => QUOTA_PATTERNS[provider].test(l)) || match[0];
+            const event: LiveQuotaEvent = {
+              termId: id,
+              cwd: managed.cwd,
+              provider,
+              reason: matchedLine.slice(0, 180),
+              recommendedFallback: pickFallback(provider),
+            };
+            for (const qListener of managed.quotaListeners) {
+              try {
+                qListener(event);
+              } catch {
+                // Ignore broken subscriber
+              }
+            }
+          }
+        }
+      }
+
       for (const listener of managed.listeners) {
         try {
           listener(data);
@@ -108,9 +192,32 @@ export class PtyTerminalManager {
 
   write(id: string, data: string): void {
     const managed = this.ptys.get(id);
-    if (managed) {
-      managed.process.write(data);
+    if (!managed) return;
+
+    // Track typed commands so we know which AI CLI is active in this pane
+    for (const ch of data) {
+      if (ch === "\r" || ch === "\n") {
+        const cmd = managed.inputLineBuffer.trim();
+        managed.inputLineBuffer = "";
+        if (/^(?:ultron(?:\.cmd)?\s+)?claude(?:\.cmd)?(?:\s|$)/i.test(cmd)) {
+          managed.activeProvider = "claude";
+        } else if (/^codex(?:\.cmd)?(?:\s|$)/i.test(cmd)) {
+          managed.activeProvider = "codex";
+        } else if (/^agy(?:\.exe)?(?:\s|$)/i.test(cmd)) {
+          managed.activeProvider = "gemini";
+        } else if (/^(?:exit|quit|\/exit)$/i.test(cmd)) {
+          managed.activeProvider = null;
+        }
+      } else if (ch === "\x7f" || ch === "\b") {
+        managed.inputLineBuffer = managed.inputLineBuffer.slice(0, -1);
+      } else if (ch === "\x03") {
+        managed.inputLineBuffer = "";
+      } else if (ch >= " ") {
+        managed.inputLineBuffer = (managed.inputLineBuffer + ch).slice(-120);
+      }
     }
+
+    managed.process.write(data);
   }
 
   resize(id: string, cols: number, rows: number): void {
