@@ -277,4 +277,23 @@ ultron search "arquitetura"      # Busca decisões, tarefas e checkpoints</code>
       </div>
     `,
   },
+  {
+    id: "roadmap",
+    title: "10. Roadmap",
+    kicker: "EVOLUÇÃO DO PRODUTO (v0.1 → v1.0)",
+    subtitle: "O que já está entregue na develop e os próximos ciclos planejados.",
+    html: `
+      <table class="docs-table">
+        <thead><tr><th>Versão</th><th>Status</th><th>Principais Entregas</th></tr></thead>
+        <tbody>
+          <tr><td><code>v0.1 – v0.4</code></td><td><strong>✓ Concluído</strong></td><td>Monorepo poliglota, MCP Memory/RAG, Quality Gate N1–N3, Git Worktrees, Meta-Harness, CLI TUI, Sessões Multi-Dia e Dashboard Orbital Core.</td></tr>
+          <tr><td><code>v0.5</code></td><td><strong>✓ Concluído</strong></td><td>Matriz ConPTY (<code>1×1</code>/<code>1×2</code>/<code>2×2</code>), Reconexão pós-<code>F5</code>, Broadcast Mode, Multi-Repositório, 2 MCPs globais dinâmicos, Economia &amp; Quota Guard Ao Vivo, Favoritos/Projetos, Configurações, Docs e Modo <code>auto</code>.</td></tr>
+          <tr><td><code>v0.6</code></td><td><strong>◉ Próximo</strong></td><td><strong>Auto-Planner + Merge Visual de Worktrees</strong>, <strong>PWA + <code>ultron ui --daemon</code></strong> e <strong>Snippets/Macros personalizados</strong>.</td></tr>
+          <tr><td><code>v0.7</code></td><td><strong>○ Planejado</strong></td><td><strong>RAG com AST Chunking</strong>, embeddings locais opcionais, gráficos de Analytics/Economia e Memória Cross-Repo.</td></tr>
+          <tr><td><code>v1.0</code></td><td><strong>○ Visão</strong></td><td>App Desktop nativo (Tauri/Electron + system tray), suporte a LLMs locais (Ollama) e Playbooks/Plugins.</td></tr>
+        </tbody>
+      </table>
+      <p class="muted">Roadmap completo em Markdown disponível em <code>docs/roadmap.md</code> no repositório.</p>
+    `,
+  },
 ];
