@@ -157,6 +157,11 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
         }
       }
 
+      if (pathname === "/api/pty/active" && req.method === "GET") {
+        sendJson(res, 200, { ids: ptyManager.listActiveIds() });
+        return;
+      }
+
       const ptyDeleteMatch = pathname.match(/^\/api\/pty\/([^/]+)$/);
       if (ptyDeleteMatch && req.method === "DELETE") {
         const ptyId = decodeURIComponent(ptyDeleteMatch[1]);

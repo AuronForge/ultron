@@ -17,7 +17,54 @@ const state = {
   activeWorkspaceId: null,
   activeWorkspacePath: null,
   workspaceStates: {},
+  broadcastMode: false,
 };
+
+const TERMINAL_STORAGE_KEY = "ultronWorkspaceTerminalsV1";
+const SIDEBAR_WIDTH_KEY = "ultronSidebarWidth";
+
+function readPersistedTerminalMap() {
+  try {
+    const raw = localStorage.getItem(TERMINAL_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writePersistedTerminalMap(map) {
+  try {
+    localStorage.setItem(TERMINAL_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore quota/storage errors
+  }
+}
+
+function persistCurrentWorkspaceTerminals() {
+  const wsId = state.activeWorkspaceId || "default";
+  const map = readPersistedTerminalMap();
+  map[wsId] = {
+    terminals: state.terminals.map((t) => ({
+      id: t.id,
+      tabId: t.tabId,
+      title: t.title,
+      cwd: t.cwd || state.activeWorkspacePath || "",
+      persistentSessionId: t.persistentSessionId || null,
+    })),
+    terminalTabs: state.terminalTabs.map((tab) => ({
+      id: tab.id,
+      name: tab.name,
+      terminalIds: [...tab.terminalIds],
+    })),
+    activeTerminalTabId: state.activeTerminalTabId,
+    activeTerminalId: state.activeTerminalId,
+    terminalCounter: state.terminalCounter,
+    tabCounter: state.tabCounter,
+  };
+  writePersistedTerminalMap(map);
+}
 
 const $ = (id) => document.getElementById(id);
 
@@ -831,9 +878,22 @@ const XTERM_THEME = {
 
 // Event Wiring
 document.addEventListener("DOMContentLoaded", () => {
-  refresh();
-  ensureAtLeastOneTerminal();
-  setTimeout(() => focusInlineTerminalInput(), 50);
+  // Restore saved sidebar width immediately before paint
+  try {
+    const savedWidth = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
+    if (savedWidth >= 220 && savedWidth <= 560) {
+      document.documentElement.style.setProperty("--sidebar-width", `${savedWidth}px`);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
+  // Load overview first so we know activeWorkspaceId, then hydrate & reconnect live ConPTY terminals
+  (async () => {
+    await refresh();
+    await hydrateTerminalsForWorkspace(state.activeWorkspaceId || "default", true);
+    setTimeout(() => focusInlineTerminalInput(), 60);
+  })();
 
   // Autonomy Mode Switch
   $("autonomySwitch").addEventListener("click", (e) => {
@@ -1230,6 +1290,7 @@ document.addEventListener("DOMContentLoaded", () => {
     document.querySelectorAll(".terminal-pane").forEach((p) => {
       p.classList.toggle("active", p.getAttribute("data-pane-id") === termId);
     });
+    persistCurrentWorkspaceTerminals();
   }
 
   function fitVisibleTerminals() {
@@ -1284,7 +1345,15 @@ document.addEventListener("DOMContentLoaded", () => {
     };
 
     xterm.onData((data) => {
-      if (ws.readyState === WebSocket.OPEN) {
+      if (state.broadcastMode) {
+        const activeTab = getActiveTab();
+        const targets = activeTab ? getTabTerminals(activeTab) : [term];
+        for (const t of targets) {
+          if (t.ws && t.ws.readyState === WebSocket.OPEN) {
+            t.ws.send(JSON.stringify({ type: "input", data }));
+          }
+        }
+      } else if (ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: "input", data }));
       }
     });
@@ -1328,6 +1397,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const next = input.value.trim();
       if (save && next) {
         term.title = next;
+        persistCurrentWorkspaceTerminals();
       }
       titleEl.textContent = term.title;
       if (term.xterm) {
@@ -1360,7 +1430,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     const terms = getTabTerminals(activeTab);
-    grid.className = `terminal-grid grid-${Math.min(4, Math.max(1, terms.length))}`;
+    grid.className = `terminal-grid grid-${Math.min(4, Math.max(1, terms.length))}${state.broadcastMode ? " broadcast-active" : ""}`;
     grid.innerHTML = "";
 
     const pencilSvg = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M11.5 2.5l2 2-8 8H3.5v-2l8-8z"/></svg>`;
@@ -1430,6 +1500,51 @@ document.addEventListener("DOMContentLoaded", () => {
     renderTerminalInstanceTabs();
     renderSubagentTabs();
     renderTerminalGrid();
+    persistCurrentWorkspaceTerminals();
+  }
+
+  async function hydrateTerminalsForWorkspace(wsId, checkActiveOnServer = false) {
+    const savedMap = readPersistedTerminalMap();
+    const saved = savedMap[wsId];
+    if (saved && Array.isArray(saved.terminals) && saved.terminals.length > 0) {
+      let aliveIds = new Set();
+      if (checkActiveOnServer) {
+        try {
+          const res = await api("/api/pty/active");
+          aliveIds = new Set(res.ids || []);
+        } catch {
+          // Non-blocking
+        }
+      }
+
+      state.terminals = saved.terminals.map((t) => ({
+        id: t.id,
+        tabId: t.tabId,
+        title: t.title || "Terminal",
+        cwd: t.cwd || state.activeWorkspacePath || undefined,
+        persistentSessionId: t.persistentSessionId || null,
+        xterm: null,
+        fitAddon: null,
+        ws: null,
+        busy: false,
+      }));
+      state.terminalTabs = Array.isArray(saved.terminalTabs) && saved.terminalTabs.length > 0
+        ? saved.terminalTabs
+        : [{ id: "tab_1", name: "Aba 1", terminalIds: state.terminals.map((t) => t.id) }];
+      state.activeTerminalTabId = saved.activeTerminalTabId || state.terminalTabs[0]?.id || null;
+      state.activeTerminalId = saved.activeTerminalId || state.terminals[0]?.id || null;
+      state.terminalCounter = Number(saved.terminalCounter) || state.terminals.length;
+      state.tabCounter = Number(saved.tabCounter) || state.terminalTabs.length;
+
+      renderActiveTerminal();
+
+      const reconnected = state.terminals.filter((t) => aliveIds.has(t.id)).length;
+      if (checkActiveOnServer && reconnected > 0) {
+        showToast(`${reconnected} terminal(is) reconectado(s) sem perda de sessão!`);
+      }
+      return;
+    }
+    ensureAtLeastOneTerminal();
   }
 
   // Auto-refit all xterm panes whenever grid size changes
@@ -1440,12 +1555,87 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function runTerminalCommand(cmd) {
-    const term = getActiveTerminal();
-    if (!term || !term.ws || term.ws.readyState !== WebSocket.OPEN) return;
     const trimmed = cmd.trim();
     if (!trimmed) return;
+    if (state.broadcastMode) {
+      const activeTab = getActiveTab();
+      const targets = activeTab ? getTabTerminals(activeTab) : [];
+      for (const t of targets) {
+        if (t.ws && t.ws.readyState === WebSocket.OPEN) {
+          t.ws.send(JSON.stringify({ type: "input", data: `${trimmed}\r` }));
+        }
+      }
+      focusInlineTerminalInput();
+      return;
+    }
+    const term = getActiveTerminal();
+    if (!term || !term.ws || term.ws.readyState !== WebSocket.OPEN) return;
     term.ws.send(JSON.stringify({ type: "input", data: `${trimmed}\r` }));
     focusInlineTerminalInput(term.id);
+  }
+
+  // Broadcast Mode Toggle
+  const broadcastToggleBtn = $("broadcastToggleBtn");
+  if (broadcastToggleBtn) {
+    broadcastToggleBtn.addEventListener("click", () => {
+      state.broadcastMode = !state.broadcastMode;
+      broadcastToggleBtn.classList.toggle("active", state.broadcastMode);
+      broadcastToggleBtn.innerHTML = `<span>📡 Broadcast: ${state.broadcastMode ? "ON" : "OFF"}</span>`;
+      const grid = $("terminalGrid");
+      if (grid) grid.classList.toggle("broadcast-active", state.broadcastMode);
+      showToast(
+        state.broadcastMode
+          ? "Broadcast ON: tudo que você digitar será enviado para todos os terminais visíveis na aba."
+          : "Broadcast OFF: entrada voltou apenas para o terminal focado."
+      );
+      focusInlineTerminalInput();
+    });
+  }
+
+  // Draggable Left Sidebar Resizer
+  const sidebarResizer = $("sidebarResizer");
+  if (sidebarResizer) {
+    let dragging = false;
+    sidebarResizer.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      dragging = true;
+      sidebarResizer.classList.add("dragging");
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+    });
+    document.addEventListener("mousemove", (e) => {
+      if (!dragging) return;
+      const nextWidth = Math.min(560, Math.max(220, Math.round(e.clientX)));
+      document.documentElement.style.setProperty("--sidebar-width", `${nextWidth}px`);
+    });
+    document.addEventListener("mouseup", () => {
+      if (!dragging) return;
+      dragging = false;
+      sidebarResizer.classList.remove("dragging");
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      const currentVal = parseInt(
+        getComputedStyle(document.documentElement).getPropertyValue("--sidebar-width"),
+        10
+      );
+      if (currentVal >= 220 && currentVal <= 560) {
+        try {
+          localStorage.setItem(SIDEBAR_WIDTH_KEY, String(currentVal));
+        } catch {
+          // Ignore
+        }
+      }
+      setTimeout(() => fitVisibleTerminals(), 30);
+    });
+    sidebarResizer.addEventListener("dblclick", () => {
+      document.documentElement.style.setProperty("--sidebar-width", "340px");
+      try {
+        localStorage.setItem(SIDEBAR_WIDTH_KEY, "340");
+      } catch {
+        // Ignore
+      }
+      setTimeout(() => fitVisibleTerminals(), 30);
+    });
   }
 
   window.__ultronLoadSession = async (sid) => {
@@ -2184,7 +2374,7 @@ document.addEventListener("DOMContentLoaded", () => {
       state.activeTerminalId = null;
       state.terminalCounter = 0;
       state.tabCounter = 0;
-      createTerminalInstance();
+      void hydrateTerminalsForWorkspace(wsId, false);
     }
   }
 
