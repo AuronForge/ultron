@@ -66,9 +66,10 @@ window.ULTRON_DOCS_SECTIONS = [
       <h4>A. Iniciando o Ultron Dashboard Web</h4>
       <div class="docs-code-block"><pre><code>ultron ui --port 4310</code></pre><button class="docs-copy-btn" data-copy="ultron ui --port 4310">Copiar</button></div>
       <ul>
-        <li><strong>Matriz de terminais:</strong> use os ícones no canto superior direito da barra de abas para alternar entre <code>1×1</code>, <code>1×2</code> e <code>2×2</code>. Acima de 4 terminais, novas abas são criadas automaticamente.</li>
-        <li><strong>Renomear terminais e sessões:</strong> clique no ícone de lápis ou dê <strong>duplo clique</strong> no título.</li>
-        <li><strong>Favoritos & Projetos:</strong> clique na estrela (<code>☆</code>) para fixar chats importantes em <em>★ FAVORITOS</em>, crie pastas em <em>PROJETOS (+ Novo)</em> e mova chats clicando em <code>+ projeto</code>.</li>
+        <li><strong>Multi-Repositório (Workspaces):</strong> use o seletor ao lado da logo <strong>Ultron</strong> na topbar para alternar entre projetos reais do disco (ou clique em <em>+ Adicionar Pasta / Repositório → Explorar</em>). Cada repositório mantém seu próprio <code>.ultron/memory.sqlite</code>, RAG e terminais vivos em segundo plano.</li>
+        <li><strong>Matriz de terminais &amp; Reconexão pós-<code>F5</code>:</strong> alterne entre <code>1×1</code>, <code>1×2</code> e <code>2×2</code>. Acima de 4 terminais, novas abas são criadas automaticamente. Ao dar <code>F5</code>, abas, nomes personalizados e processos ConPTY vivos (<code>claude</code>, <code>codex</code>, <code>agy</code>) são reconectados automaticamente!</li>
+        <li><strong>Broadcast Mode &amp; Sidebar Redimensionável:</strong> clique em <code>📡 Broadcast: OFF/ON</code> para enviar um comando a todos os terminais visíveis na aba ao mesmo tempo, e arraste a divisória vertical da barra lateral para ajustar a largura (duplo clique reseta para <code>340px</code>).</li>
+        <li><strong>Favoritos &amp; Projetos:</strong> clique na estrela (<code>☆</code>) para fixar chats em <em>★ FAVORITOS</em>, crie pastas em <em>PROJETOS (+ Novo)</em>, mova chats clicando em <code>+ projeto</code> e renomeie com duplo clique ou ícone de lápis.</li>
         <li><strong>Ações rápidas:</strong> clique em <code>⚡ Ações rápidas ▾</code> para rodar <code>ultron claude</code>, <code>orchestrate --demo</code>, <code>bridge status</code>, <code>auth status</code>, <code>models</code> ou <code>git status</code> em 1 clique.</li>
       </ul>
 
@@ -121,8 +122,9 @@ ultron orchestrate --demo --judge</code></pre><button class="docs-copy-btn" data
         <li><strong>Node.js 20+</strong> apenas se quiser usar o instalador automático <code>ultron bridge</code> e a tool <code>ultron_delegate</code>.</li>
       </ul>
 
-      <h4>Opção 1 — Instalação automática em 1 comando (Recomendado)</h4>
-      <div class="docs-code-block"><pre><code># Instala ambos os MCPs no Claude, ChatGPT/Codex e Gemini/Antigravity de uma vez
+      <h4>Opção 1 — Instalação global em 1 comando (Recomendado)</h4>
+      <p>O instalador registra os dois MCPs <strong>globalmente com <code>cwd</code> dinâmico</strong> (<code>--scope user</code> no Claude, além de Codex e Antigravity <code>agy</code>). Assim, basta abrir <code>claude</code>, <code>codex</code> ou <code>agy</code> em <strong>qualquer repositório da sua máquina</strong> e ambos os MCPs já conectam automaticamente ao <code>.ultron/memory.sqlite</code> daquele projeto!</p>
+      <div class="docs-code-block"><pre><code># Instala ambos os MCPs globalmente no Claude, ChatGPT/Codex e Gemini/Antigravity
 ultron bridge install all
 
 # Ou escolha um provedor específico:
@@ -169,14 +171,29 @@ agy mcp add --env PYTHONPATH=D:/workspace/git/projetos/Ultron/services/evaluator
         <thead><tr><th>Servidor MCP</th><th>Tools</th><th>Função</th></tr></thead>
         <tbody>
           <tr><td><code>ultron-memory-rag</code></td><td><code>ultron_compact_brief</code>, <code>search_memory</code>, <code>search_codebase_rag</code>, <code>index_codebase</code>, <code>log_decision</code>, <code>save_checkpoint</code>, <code>prepare_handoff</code>, <code>list_sessions</code>, <code>create_project</code></td><td>Memória compartilhada, RAG híbrido, sessões multi-dia, favoritos e projetos (com DLP)</td></tr>
-          <tr><td><code>ultron-meta-harness</code></td><td><code>ultron_route</code>, <code>ultron_evaluate</code>, <code>ultron_telemetry</code>, <code>ultron_calibrate</code>, <code>ultron_delegate</code></td><td>Roteamento calibrado, escolha de modelo econômico, Quality Gate 0–100 e delegação cross-provider</td></tr>
+          <tr><td><code>ultron-meta-harness</code></td><td><code>ultron_route</code>, <code>ultron_evaluate</code>, <code>ultron_telemetry</code>, <code>ultron_calibrate</code>, <code>ultron_delegate</code>, <code>ultron_usage_report</code></td><td>Roteamento calibrado, escolha de modelo econômico, Quality Gate 0–100, delegação e relatório de economia/quota</td></tr>
         </tbody>
       </table>
     `,
   },
   {
+    id: "economy-quota",
+    title: "5. Economia & Quota Guard",
+    kicker: "ECONOMIA DE TOKENS & QUOTA GUARD AO VIVO",
+    subtitle: "Monitoramento em tempo real nos terminais ConPTY com Handoff em 1 clique.",
+    html: `
+      <p>O <strong>Painel de Economia &amp; Quota Guard</strong> (pílula <code>⚡ tok economizados</code> na topbar) acompanha o consumo estimado e os tokens poupados pelo Meta-Harness (<code>ultron_compact_brief</code>, seleção de <code>Haiku</code>/<code>Sonnet</code> via <code>ultron claude</code> e delegações via <code>ultron_delegate</code>).</p>
+      <h4>Detecção Automática de Quota no ConPTY (Modo Assistido)</h4>
+      <ul>
+        <li><strong>Zero falsos positivos:</strong> o <code>pty-manager</code> rastreia qual CLI de IA está ativa em cada painel (<code>claude</code>, <code>codex</code> ou <code>agy</code>) — comandos normais no Git Bash nunca disparam alerta.</li>
+        <li><strong>Push instantâneo via WebSocket:</strong> ao detectar mensagens reais de limite/429 (ex.: <em>hit your limit</em>, <em>insufficient_quota</em>, <em>RESOURCE_EXHAUSTED</em>), a pílula da topbar muda na hora para <code>⚠ Quota (PROVEDOR)</code> e exibe um banner discreto no canto inferior direito.</li>
+        <li><strong>Handoff em 1 clique:</strong> salva automaticamente um checkpoint, copia o Context Pack sanitizado (DLP) para o clipboard e abre um novo painel já executando o provedor fallback saudável (<code>agy</code>, <code>codex</code> ou <code>ultron claude</code>).</li>
+      </ul>
+    `,
+  },
+  {
     id: "providers",
-    title: "5. Provedores & Auth",
+    title: "6. Provedores & Auth",
     kicker: "AUTENTICAÇÃO & MODELOS",
     subtitle: "Suporte oficial ao trio do MVP: Claude, ChatGPT/Codex e Gemini/Antigravity.",
     html: `
@@ -196,7 +213,7 @@ ultron models         # Lista apenas modelos dos provedores configurados</code><
   },
   {
     id: "quality-guardrails",
-    title: "6. Quality Gate & Guardrails",
+    title: "7. Quality Gate & Guardrails",
     kicker: "VALIDAÇÃO, SEGURANÇA & META-HARNESS",
     subtitle: "Score composto 0–100, 5 pilares de proteção e aprendizado contínuo.",
     html: `
@@ -220,7 +237,7 @@ ultron models         # Lista apenas modelos dos provedores configurados</code><
   },
   {
     id: "memory-rag",
-    title: "7. Memória, Sessões & RAG",
+    title: "8. Memória, Sessões & RAG",
     kicker: "CONTINUIDADE MULTI-DIA",
     subtitle: "Auto-save, compactação anti-context-rot e busca híbrida FTS5 + vetores.",
     html: `
@@ -236,7 +253,7 @@ ultron search "arquitetura"      # Busca decisões, tarefas e checkpoints</code>
   },
   {
     id: "shortcuts",
-    title: "8. Atalhos & Dicas",
+    title: "9. Atalhos & Dicas",
     kicker: "PRODUTIVIDADE & TROUBLESHOOTING",
     subtitle: "Atalhos de teclado e dicas rápidas para Windows / Git Bash / ConPTY.",
     html: `

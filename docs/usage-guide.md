@@ -14,15 +14,23 @@ ultron ui --port 4310
 
 Acesse **http://127.0.0.1:4310**:
 
-- **Matriz de Terminais ConPTY (`1×1`, `1×2`, `2×2`):**
+- **Seletor Multi-Repositório (Workspaces Reais do Disco):**
+  - Ao lado da logo **Ultron**, alterne entre diferentes projetos do disco (ex.: `Ultron`, `tangerine-design-system`, `aqua-track`) ou clique em **`+ Adicionar Pasta / Repositório → Explorar`** para navegar visualmente pelas pastas.
+  - Cada repositório carrega seu próprio `.ultron/memory.sqlite`, RAG, branch Git e mantém seus terminais vivos em segundo plano quando você troca de projeto.
+- **Matriz de Terminais ConPTY (`1×1`, `1×2`, `2×2`) & Produtividade:**
   - Cada painel roda um **Git Bash real** (Windows ConPTY + `xterm.js`), permitindo executar `claude`, `codex`, `agy`, `ultron`, `git`, `vim` e `Tab` autocomplete nativamente.
   - Use os ícones no canto superior direito da barra de abas para alternar entre `1×1`, `1×2` e `2×2`. Ao abrir mais terminais que a capacidade do layout, uma nova aba é criada automaticamente.
-  - **Renomear terminal:** clique no ícone de lápis ou dê **duplo clique** no nome do terminal.
-  - **Fechar aba ou terminal:** clique no `×` (com confirmação antes de encerrar processos ativos).
-- **Barra Lateral Esquerda (Favoritos, Projetos & Sessões):**
+  - **Reconexão pós-`F5`:** ao recarregar o navegador, abas, nomes personalizados e processos ConPTY vivos no servidor são reconectados automaticamente com replay do buffer.
+  - **Broadcast Mode (`📡 Broadcast: OFF/ON`):** envia comandos digitados (ou via `⚡ Ações rápidas`) simultaneamente para todos os terminais visíveis na aba.
+  - **Renomear & Fechar:** clique no ícone de lápis ou dê **duplo clique** no nome do terminal para renomear; feche abas ou terminais com `×` (com confirmação antes de encerrar processos ativos).
+- **Barra Lateral Esquerda Redimensionável (Favoritos, Projetos & Sessões):**
+  - Arraste a borda vertical para ajustar a largura (`220px`–`560px`; duplo clique reseta para `340px`).
   - Clique em `☆` para favoritar um chat (ele aparece em **★ FAVORITOS** no topo).
   - Crie pastas em **PROJETOS (`+ Novo`)** com cor personalizada, filtre as sessões por projeto e mova qualquer chat clicando em `+ projeto`.
   - Renomeie sessões salvas clicando no ícone de lápis ou dando duplo clique no título.
+- **Painel de Economia de Tokens & Quota Guard Ao Vivo:**
+  - A pílula **`⚡ tok economizados`** na topbar mostra a economia acumulada (`Haiku`, `ultron_compact_brief` e `ultron_delegate`).
+  - Quando `claude`, `codex` ou `agy` atinge limite de quota dentro de um terminal ConPTY, a pílula muda em tempo real para **`⚠ Quota`** e um banner flutuante oferece **⚡ Handoff em 1 clique** (salva checkpoint, copia Context Pack DLP e já abre o provedor fallback em um novo painel).
 - **Menu `⚡ Ações rápidas ▾`:** dispara em 1 clique `ultron claude`, `ultron orchestrate --demo`, `ultron bridge status`, `ultron auth status`, `ultron models`, `git status`, `compactar` ou `clear`.
 - **Topbar:**
   - Busca global (`Ctrl + K`) sobre memória, decisões e RAG.

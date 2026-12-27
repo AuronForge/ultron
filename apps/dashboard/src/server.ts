@@ -816,9 +816,32 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
           ws.send(JSON.stringify({ type: "exit", code }));
         }
       };
+      const onQuota = (event: {
+        cwd: string;
+        provider: string;
+        reason: string;
+        recommendedFallback: string;
+      }) => {
+        try {
+          evaluator.setQuotaAlert(event.cwd || projectRoot, event.provider, true, event.reason);
+        } catch {
+          // Non-blocking persistence
+        }
+        if (ws.readyState === ws.OPEN) {
+          ws.send(
+            JSON.stringify({
+              type: "quota_alert",
+              provider: event.provider,
+              reason: event.reason,
+              recommendedFallback: event.recommendedFallback,
+            })
+          );
+        }
+      };
 
       managed.listeners.add(onData);
       managed.exitListeners.add(onExit);
+      managed.quotaListeners.add(onQuota);
 
       ws.on("message", (raw) => {
         try {
@@ -841,6 +864,7 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
       ws.on("close", () => {
         managed.listeners.delete(onData);
         managed.exitListeners.delete(onExit);
+        managed.quotaListeners.delete(onQuota);
       });
     });
   });

@@ -444,6 +444,18 @@
     </div>
   </div>
 
+  <div id="liveQuotaBanner" class="live-quota-banner hidden" role="alert" aria-live="assertive">
+    <div class="live-quota-banner-head">
+      <strong id="liveQuotaTitle">⚠ Limite de Quota Detectado</strong>
+      <button class="term-instance-close" id="closeLiveQuotaBtn" type="button" title="Dispensar">×</button>
+    </div>
+    <div id="liveQuotaReason" class="live-quota-reason"></div>
+    <div class="live-quota-actions">
+      <button class="btn-primary small-btn" id="liveQuotaHandoffBtn" type="button">⚡ Handoff em 1 clique</button>
+      <button class="btn-secondary small-btn" id="liveQuotaOpenPanelBtn" type="button">Abrir Painel</button>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden"></div>
   <script src="/vendor/xterm/xterm.js"></script>
   <script src="/vendor/xterm/addon-fit.js"></script>

@@ -16,12 +16,12 @@ Você **não precisa** abrir o Dashboard Web (`ultron ui`) para usar o cérebro 
 
 ---
 
-## Opção 1 — Instalação Automática em 1 Comando (Recomendado)
+## Opção 1 — Instalação Global em 1 Comando (Recomendado)
 
-No diretório do seu projeto:
+O instalador registra os dois servidores MCP **globalmente com `cwd` dinâmico** (`--scope user` em `~/.claude.json` no Claude, além do Codex e do Antigravity `agy`). Isso significa que ao abrir `claude`, `codex` ou `agy` em **qualquer repositório da sua máquina**, ambos os MCPs conectam automaticamente ao `.ultron/memory.sqlite` e `.ultron/telemetry.sqlite` **do repositório atual**!
 
 ```bash
-# Instala ambos os MCPs no Claude, ChatGPT/Codex e Gemini/Antigravity
+# Instala ambos os MCPs globalmente no Claude, ChatGPT/Codex e Gemini/Antigravity
 ultron bridge install all
 
 # Ou instale em apenas um provedor:
@@ -144,6 +144,7 @@ agy mcp list
 | `ultron_telemetry` | Consulta histórico de execuções e médias de score por provedor |
 | `ultron_calibrate` | Recalcula os boosts (`-10..+10`) aprendidos pelo Meta-Harness |
 | `ultron_delegate` | Delega uma subtarefa isolada para `codex` ou `gemini` poupando contexto e quota da sessão atual |
+| `ultron_usage_report` | Consulta consumo estimado, tokens economizados e alertas ativos do Quota Guard |
 
 ---
 
