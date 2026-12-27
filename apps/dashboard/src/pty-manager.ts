@@ -136,6 +136,10 @@ export class PtyTerminalManager {
     return true;
   }
 
+  listActiveIds(): string[] {
+    return Array.from(this.ptys.keys());
+  }
+
   killAll(): void {
     for (const id of Array.from(this.ptys.keys())) {
       this.kill(id);

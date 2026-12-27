@@ -107,6 +107,8 @@
         </footer>
       </aside>
 
+      <div class="sidebar-resizer" id="sidebarResizer" title="Arraste para redimensionar (duplo clique para padrão)" role="separator" aria-orientation="vertical"></div>
+
       <!-- CENTER CONTENT -->
       <main class="center-pane">
         <!-- SEARCH OVERLAY RESULTS -->
@@ -229,7 +231,11 @@
             <div class="terminal-instances-bar" id="terminalInstancesBar"></div>
             <div class="terminal-chrome">
               <span class="mono terminal-title" id="terminalTitle">ultron-cli · assisted mode</span>
-              <div class="quick-actions-dropdown" id="quickActionsDropdown">
+              <div class="terminal-chrome-actions">
+                <button class="broadcast-toggle-btn" id="broadcastToggleBtn" type="button" title="Enviar comandos simultaneamente para todos os terminais visíveis na aba">
+                  <span>📡 Broadcast: OFF</span>
+                </button>
+                <div class="quick-actions-dropdown" id="quickActionsDropdown">
                 <button class="quick-actions-trigger" id="quickActionsBtn" type="button" aria-haspopup="menu" aria-expanded="false">
                   <span>⚡ Ações rápidas</span>
                   <span class="quick-actions-caret">▾</span>
@@ -270,6 +276,7 @@
                     <span class="quick-action-hint">Limpar tela</span>
                   </button>
                 </div>
+              </div>
               </div>
             </div>
             <div class="subagent-bar" id="subagentTabs">

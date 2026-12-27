@@ -44,6 +44,34 @@ function runCliQuiet(bin: string, args: string[], cwd: string): { ok: boolean; s
   };
 }
 
+function resolveClaudeBin(): string {
+  return process.platform === "win32" ? "claude.cmd" : "claude";
+}
+
+function getDynamicGlobalMcpSpecs(projectRoot: string): Record<string, McpServerSpec> {
+  const full = getUltronMcpSpecs(projectRoot);
+  const dynamicSpecs: Record<string, McpServerSpec> = {};
+  for (const [name, spec] of Object.entries(full)) {
+    // Strip hardcoded --db and --project-root so each MCP server uses Path.cwd() of whichever repo the user opens!
+    const cleanArgs: string[] = [];
+    for (let i = 0; i < spec.args.length; i++) {
+      if (spec.args[i] === "--db" || spec.args[i] === "--project-root") {
+        i++;
+        continue;
+      }
+      cleanArgs.push(spec.args[i]);
+    }
+    const cleanEnv = { ...(spec.env ?? {}) };
+    delete cleanEnv.ULTRON_PROJECT_ROOT;
+    delete cleanEnv.ULTRON_MEMORY_DB;
+    dynamicSpecs[name] = {
+      command: spec.command,
+      args: cleanArgs,
+      env: cleanEnv,
+    };
+  }
+  return dynamicSpecs;
+}
 function getUltronMcpSpecs(projectRoot: string): Record<string, McpServerSpec> {
   const memory = new McpMemoryClient(projectRoot);
   if (!fs.existsSync(memory.getDbPath())) {
@@ -140,8 +168,22 @@ export function installClaudeBridge(projectRoot: string): void {
   existingSettings.hooks = hooks;
   writeJsonPretty(settingsPath, existingSettings);
 
+  // 3. Register globally in Claude user scope (~/.claude.json) with dynamic cwd so it works in EVERY repo!
+  const claudeBin = resolveClaudeBin();
+  const dynamicSpecs = getDynamicGlobalMcpSpecs(projectRoot);
+  for (const [name, spec] of Object.entries(dynamicSpecs)) {
+    runCliQuiet(claudeBin, ["mcp", "remove", "-s", "user", name], projectRoot);
+    const args: string[] = ["mcp", "add", "--scope", "user", name];
+    for (const [k, v] of Object.entries(spec.env ?? {})) {
+      args.push("-e", `${k}=${v}`);
+    }
+    args.push("--", spec.command, ...spec.args);
+    runCliQuiet(claudeBin, args, projectRoot);
+  }
+
   console.log("\nUltron ↔ Claude MCP Bridge instalada com sucesso!\n");
-  console.log(`  [OK] MCP Servers: ${mcpJsonPath}`);
+  console.log(`  [OK] Global User MCP: ~/.claude.json (ativo em TODOS os repositórios via cwd dinâmico!)`);
+  console.log(`  [OK] Projeto MCP:     ${mcpJsonPath}`);
   console.log("       • ultron-memory-rag   (Memória compartilhada, Sessões & RAG híbrido)");
   console.log("       • ultron-meta-harness (Router, Quality Gate N1+N2, Telemetria, Calibração & Delegação)");
   console.log(`  [OK] Hooks:       ${settingsPath} (SessionStart + SessionEnd)`);
@@ -194,9 +236,9 @@ export function uninstallClaudeBridge(projectRoot: string): void {
 }
 
 export function installCodexBridge(projectRoot: string): void {
-  const specs = getUltronMcpSpecs(projectRoot);
+  const specs = getDynamicGlobalMcpSpecs(projectRoot);
   const bin = resolveCodexBin();
-  console.log("\nRegistrando MCPs do Ultron no ChatGPT / Codex CLI...");
+  console.log("\nRegistrando MCPs do Ultron no ChatGPT / Codex CLI (cwd dinâmico p/ todos os projetos)...");
   for (const [name, spec] of Object.entries(specs)) {
     // Remove first for clean idempotent update
     runCliQuiet(bin, ["mcp", "remove", name], projectRoot);
@@ -223,9 +265,9 @@ export function uninstallCodexBridge(projectRoot: string): void {
 }
 
 export function installGeminiBridge(projectRoot: string): void {
-  const specs = getUltronMcpSpecs(projectRoot);
+  const specs = getDynamicGlobalMcpSpecs(projectRoot);
   const bin = resolveAgyBin();
-  console.log("\nRegistrando MCPs do Ultron no Gemini / Antigravity CLI (agy)...");
+  console.log("\nRegistrando MCPs do Ultron no Gemini / Antigravity CLI (agy — cwd dinâmico p/ todos os projetos)...");
   for (const [name, spec] of Object.entries(specs)) {
     const args: string[] = ["mcp", "add"];
     for (const [k, v] of Object.entries(spec.env ?? {})) {
