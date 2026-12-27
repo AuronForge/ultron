@@ -1,11 +1,13 @@
 import { stdin as input, stdout as output } from "node:process";
 import readline from "node:readline/promises";
-import { ProviderId } from "@ultron/shared";
+import { InteractionStyle, ProviderId } from "@ultron/shared";
 import {
   EvaluatorClient,
   GuardrailsEngine,
+  loadUltronConfig,
   McpMemoryClient,
   ProviderRunner,
+  resolveInteractionStyle,
   resolveModelForProvider,
   TaskRouter,
 } from "@ultron/harness";
@@ -21,18 +23,23 @@ export interface InteractiveChatOptions {
   provider?: ProviderId;
   model?: string;
   includeProjectContext?: boolean;
+  interactionStyle?: InteractionStyle;
 }
 
 function buildConversationalPrompt(
   history: ChatTurn[],
+  style: InteractionStyle,
   projectContextMarkdown?: string
 ): string {
+  const latestUserText = [...history].reverse().find((t) => t.role === "user")?.content ?? "";
+  const effective = resolveInteractionStyle(style, latestUserText).style;
   const systemLines = [
     "Você é o Ultron, assistente inteligente multi-provedor no terminal.",
     "Regras de conversa:",
     "- Seja natural, claro e direto, respondendo no mesmo idioma do usuário.",
-    "- Se faltarem detalhes importantes que deixariam o resultado muito melhor ou mais personalizado (por exemplo: nome de uma pessoa, tom desejado, ocasião, público-alvo ou restrições), faça primeiro de 1 a 3 perguntas curtas e objetivas e aguarde a resposta do usuário antes de gerar a versão final.",
-    "- Assim que tiver contexto suficiente (ou se o usuário pedir para gerar direto), entregue a resposta final completa e caprichada, pronta para uso.",
+    effective === "direct"
+      ? "- MODO DIRETO ATIVO: entregue imediatamente a resposta final completa e pronta para uso, sem fazer perguntas de clarificação."
+      : "- MODO CONVERSACIONAL ATIVO: se faltarem detalhes importantes (nome, tom, contexto), faça primeiro de 1 a 3 perguntas curtas antes de entregar a versão final.",
     "- Não mencione detalhes internos de arquivos, git ou checkpoints a menos que o usuário peça sobre código.",
   ];
 
@@ -62,7 +69,9 @@ export async function runInteractiveChat(options: InteractiveChatOptions): Promi
     | undefined;
   const rec = router.route(firstText || "conversa geral", { learnedBoosts });
 
-  let activeProvider: ProviderId = options.provider ?? rec.primary.provider;
+  const cfg = loadUltronConfig(options.projectRoot);
+  const style: InteractionStyle = options.interactionStyle ?? cfg.interactionStyle;
+  let activeProvider: ProviderId = options.provider ?? cfg.defaultProvider ?? rec.primary.provider;
   let activeModel: string | undefined = resolveModelForProvider(
     activeProvider,
     options.model,
@@ -113,7 +122,7 @@ export async function runInteractiveChat(options: InteractiveChatOptions): Promi
       }
     }
 
-    const prompt = buildConversationalPrompt(history, projectContextMarkdown);
+    const prompt = buildConversationalPrompt(history, style, projectContextMarkdown);
     const providersToTry: ProviderId[] = [
       activeProvider,
       ...fallbackOrder.filter((p) => p !== activeProvider),
@@ -154,6 +163,10 @@ export async function runInteractiveChat(options: InteractiveChatOptions): Promi
   try {
     if (firstText) {
       await sendTurn(firstText);
+      // In direct mode with an initial prompt, return immediately without entering a chat loop
+      if (style === "direct") {
+        return;
+      }
     }
 
     while (true) {

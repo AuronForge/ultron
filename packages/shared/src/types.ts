@@ -1,6 +1,14 @@
-export type ProviderId = "claude" | "codex" | "gemini" | "deepseek";
+export type ProviderId = "claude" | "codex" | "gemini";
 
 export type AutonomyMode = "safe" | "assisted" | "autonomous";
+
+export type InteractionStyle = "auto" | "direct" | "conversational";
+
+export interface UltronConfig {
+  interactionStyle: InteractionStyle;
+  autonomyMode: AutonomyMode;
+  defaultProvider?: ProviderId;
+}
 
 export type TaskCategory =
   | "architecture"

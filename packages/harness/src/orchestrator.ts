@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { AutonomyMode, ProviderId, ValidationScore } from "@ultron/shared";
+import { AgentStreamEvent, createAgentEvent } from "./events.js";
 import { EvaluatorClient } from "./evaluator-client.js";
 import { GuardrailsEngine } from "./guardrails.js";
 import { CrossModelJudge } from "./judge.js";
@@ -127,6 +128,7 @@ export interface OrchestratorOptions {
   maxParallelSubagents?: number;
   enableCrossModelJudge?: boolean;
   onLog?: (msg: string) => void;
+  onEvent?: (event: AgentStreamEvent) => void;
 }
 
 export class LeadOrchestrator {
@@ -140,6 +142,7 @@ export class LeadOrchestrator {
   private readonly worktrees: GitWorktreeManager;
   private readonly enableJudge: boolean;
   private readonly log: (msg: string) => void;
+  private readonly emitEvent: (event: AgentStreamEvent) => void;
 
   constructor(options: OrchestratorOptions) {
     this.projectRoot = options.projectRoot;
@@ -155,6 +158,7 @@ export class LeadOrchestrator {
     this.worktrees = new GitWorktreeManager(this.projectRoot);
     this.enableJudge = Boolean(options.enableCrossModelJudge);
     this.log = options.onLog ?? ((m) => console.error(m));
+    this.emitEvent = options.onEvent ?? (() => {});
   }
 
   async execute(plan: OrchestratorPlan): Promise<OrchestratorRunReport> {
@@ -169,11 +173,27 @@ export class LeadOrchestrator {
     this.log(
       `[Ultron Orchestrator] Run ${runId} — ${plan.subtasks.length} subtarefa(s) em ${waves.length} onda(s) (paralelismo máx: ${maxParallel}, modo: ${this.guardrails.getConfig().autonomyMode}).`
     );
+    this.emitEvent(
+      createAgentEvent({
+        type: "system",
+        agentId: "main",
+        status: "running",
+        text: `Orchestrator Run ${runId}: ${plan.goal} (${plan.subtasks.length} subtarefas em ${waves.length} onda(s))`,
+      })
+    );
 
     for (let wIdx = 0; wIdx < waves.length; wIdx++) {
       const wave = waves[wIdx];
       this.log(
         `[Ultron Wave ${wIdx + 1}/${waves.length}] Disparando em paralelo: ${wave.map((s) => s.id).join(", ")}`
+      );
+      this.emitEvent(
+        createAgentEvent({
+          type: "wave",
+          agentId: "main",
+          status: "running",
+          text: `Onda ${wIdx + 1}/${waves.length} — disparando em paralelo: ${wave.map((s) => s.id).join(", ")}`,
+        })
       );
 
       const waveResults = await runWithConcurrency(wave, maxParallel, (subtask) =>
@@ -264,6 +284,16 @@ export class LeadOrchestrator {
           : handoff.markdown;
 
         this.log(`[Subagent ${subtask.id}] Executando via ${prov.toUpperCase()}...`);
+        this.emitEvent(
+          createAgentEvent({
+            type: "subagent_start",
+            agentId: subtask.id,
+            title: subtask.title,
+            provider: prov,
+            status: "running",
+            text: `Executando "${subtask.title}" via ${prov.toUpperCase()}${model ? ` (${model})` : ""}...`,
+          })
+        );
         const res = await this.runner.runAsync(prov, fullPrompt, {
           cwd: execCwd,
           model,
@@ -281,6 +311,16 @@ export class LeadOrchestrator {
         if (i < orderedProviders.length - 1) {
           fallbackUsed = true;
           this.log(`[Subagent ${subtask.id}] ${prov.toUpperCase()} falhou; acionando fallback...`);
+          this.emitEvent(
+            createAgentEvent({
+              type: "subagent_fallback",
+              agentId: subtask.id,
+              title: subtask.title,
+              provider: prov,
+              status: "warn",
+              text: `${prov.toUpperCase()} falhou; acionando fallback para ${orderedProviders[i + 1].toUpperCase()}...`,
+            })
+          );
         }
       }
 
@@ -361,6 +401,19 @@ export class LeadOrchestrator {
 
       this.log(
         `[Subagent ${subtask.id}] Concluído (${finalProvider.toUpperCase()}) -> Score ${score.total}/100 (${score.decision.toUpperCase()})`
+      );
+      this.emitEvent(
+        createAgentEvent({
+          type: "subagent_done",
+          agentId: subtask.id,
+          title: subtask.title,
+          provider: finalProvider,
+          status: finalOk ? "done" : "error",
+          score: score.total,
+          durationMs,
+          text: `Concluído (${finalProvider.toUpperCase()}) -> Score ${score.total}/100 (${score.decision.toUpperCase()}) em ${durationMs}ms`,
+          output: finalOutput,
+        })
       );
 
       return {

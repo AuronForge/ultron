@@ -28,11 +28,12 @@ O **Ultron** resolve essas dores mantendo o estado do projeto em uma **memória 
 - **Memória Compartilhada via MCP (`services/memory-rag`):** banco SQLite local (`.ultron/memory.sqlite`) com decisões arquiteturais, tarefas, checkpoints e busca FTS5 expostos como servidor MCP padrão (`stdio`).
 - **Handoff Instantâneo (`ultron handoff`):** gera um *Context Pack* enxuto e sanitizado (com decisões, checkpoints e trechos relevantes do RAG) pronto para colar em outro provedor ou copiar com `--copy`.
 - **RAG Híbrido Local (`ultron index` / `ultron rag`):** indexa o repositório respeitando `.ultronignore` e combinando busca lexical (**SQLite FTS5 / BM25**) + similaridade vetorial (**Reciprocal Rank Fusion**).
-- **Descoberta Dinâmica de Provedores & Modelos (`ultron auth status` / `ultron models`):** lista exclusivamente os modelos disponíveis nos provedores instalados/configurados no ambiente (incluindo leitura live de `~/.codex/models_cache.json` e suporte extensível a provedores como DeepSeek).
+- **Descoberta Dinâmica de Provedores & Modelos (`ultron auth status` / `ultron models`):** lista exclusivamente os modelos disponíveis nos provedores instalados/configurados no ambiente (Claude, ChatGPT/Codex e Gemini, incluindo leitura live de `~/.codex/models_cache.json`).
 - **Orquestrador Paralelo & Git Worktrees (`ultron orchestrate`):** resolve DAGs de subtarefas (*fan-out / fan-in*), executa subagentes em paralelo com isolamento de erro por worker e cria `git worktree` isolada para subagentes escritores.
 - **Quality Gate em 3 Níveis + Meta-Harness (`ultron validate` / `ultron telemetry` / `ultron calibrate`):** pontuação composta (`0–100`) combinando Nível 1 (determinístico), Nível 2 (consistência com a memória) e Nível 3 (*Cross-Model Judge* entre provedores diferentes), recalibrando automaticamente os pesos do `TaskRouter`.
 - **Guardrails de Segurança (5 Pilares):** DLP Secret Scanner (9 regras idênticas em TS e Python), bloqueio de arquivos sensíveis, Hard Deny de comandos destrutivos, contrato de escopo e circuit breakers.
-- **Dashboard Web Local (`ultron ui`):** interface visual dark mode fiel ao Brand Kit **Orbital Core (by AuronForge v0.4.0)** consumindo diretamente o mesmo núcleo em `http://127.0.0.1:4310`.
+- **Dashboard Web Local (`ultron ui`):** interface visual dark mode fiel ao Brand Kit **Orbital Core (by AuronForge v0.4.0)** em `http://127.0.0.1:4310`, com **Seletor Multi-Repositório** (explorador de pastas + terminais persistentes por workspace), matriz multi-terminal Git Bash real (**Windows ConPTY + `xterm.js`** em `1×1`, `1×2` e `2×2`), **reconexão automática pós-`F5`**, **sidebar redimensionável**, **Broadcast Mode**, **Favoritos**, **Projetos**, menu **Ações rápidas**, **Painel de Economia & Quota Guard Ao Vivo**, **Configurações (4 abas)** e **Documentação interativa** integrada.
+- **Modo MCP Standalone Global (`ultron bridge install all`):** registra os 2 servidores MCP (`ultron-memory-rag` + `ultron-meta-harness`) globalmente com `cwd` dinâmico no **Claude CLI (`--scope user`)**, **ChatGPT/Codex CLI** e **Gemini/Antigravity CLI (`agy`)** — funcionando automaticamente em qualquer repositório, mesmo sem abrir a interface web.
 
 ---
 
@@ -56,15 +57,26 @@ Ultron/
 
 ---
 
-## Pré-requisitos
+## Pré-requisitos & Configuração de Provedores (OAuth ou Variáveis de Ambiente)
 
 - **Node.js** `>= 22.x`
 - **Python** `>= 3.11`
 - **Git** `>= 2.30`
-- **CLIs oficiais dos provedores** (autenticadas com suas assinaturas):
-  - **Claude Code:** `npm install -g @anthropic-ai/claude-code`
-  - **OpenAI Codex CLI:** `npm install -g @openai/codex`
-  - **Google Antigravity CLI (Gemini):** `irm https://antigravity.google/cli/install.ps1 | iex`
+
+Você pode conectar seus provedores por **OAuth (assinatura)** ou por **Variável de Ambiente (API Key)** — nunca armazenamos tokens no código:
+
+| Provedor | Via OAuth (Assinatura) | Variável de Ambiente (API Key) | Variável de Modelo (opcional) |
+| :--- | :--- | :--- | :--- |
+| **Claude (Anthropic)** | `claude` (`ultron auth login claude`) | `ANTHROPIC_API_KEY` | `ULTRON_CLAUDE_MODEL` |
+| **ChatGPT / Codex (OpenAI)** | `codex` (`ultron auth login codex`) | `OPENAI_API_KEY` | `ULTRON_CODEX_MODEL` |
+| **Gemini (Google / Antigravity)** | `agy` (`ultron auth login gemini`) | `GEMINI_API_KEY` *(ou `GOOGLE_API_KEY`)* | `ULTRON_GEMINI_MODEL` |
+
+Para ver o status atual, as variáveis faltantes ou abrir o assistente interativo:
+```powershell
+ultron.cmd auth status   # Status OAuth + Variáveis de Ambiente
+ultron.cmd auth env      # Guia completo das variáveis e comandos PowerShell/setx
+ultron.cmd auth setup    # Assistente interativo de configuração
+```
 
 ---
 
@@ -149,6 +161,8 @@ python -m unittest discover -s services/evaluator-meta/tests -t services/evaluat
 
 | Documento | Conteúdo |
 | :--- | :--- |
+| [docs/usage-guide.md](./docs/usage-guide.md) | **Guia Prático de Uso:** fluxos do dia a dia na Web, CLI, `ultron claude`, Favoritos, Projetos e Handoff. |
+| [docs/mcp-standalone.md](./docs/mcp-standalone.md) | **Usando Apenas os MCPs (sem Interface Web):** instalação automática/manual para Claude, Codex, Gemini (`agy`) e IDEs. |
 | [docs/architecture.md](./docs/architecture.md) | Arquitetura poliglota, diagramas Mermaid, protocolo MCP, RAG híbrido e Quality Gate. |
 | [docs/guardrails.md](./docs/guardrails.md) | Os 5 pilares de guardrails, modos de autonomia, DLP e circuit breakers. |
 | [docs/cli-reference.md](./docs/cli-reference.md) | Referência completa de todos os comandos da CLI `ultron`, flags e exemplos. |
@@ -162,5 +176,5 @@ python -m unittest discover -s services/evaluator-meta/tests -t services/evaluat
 - [x] **Fase 1:** Monorepo poliglota, MCP Server de Memória (SQLite + FTS5 + DLP), Router, Guardrails, detecção das 3 CLIs (`claude`, `codex`, `agy`) e CLI `ultron`.
 - [x] **Fase 2:** RAG Híbrido local (FTS5 + TF-IDF RRF), Validation & Score Engine (N1/N2) com telemetria e `ProviderRunner` com fallback de quota e `--model`.
 - [x] **Fase 3:** Orquestrador paralelo com DAG de subtarefas (*fan-out / fan-in*), isolamento em `git worktree`, Cross-Model Judge (N3), descoberta dinâmica de modelos (`ultron models`) e calibração automática do Router pelo Meta-Harness.
-- [x] **Fase 4:** Dashboard Web local (`apps/dashboard` + `ultron ui`) fiel ao Brand Kit **Orbital Core (by AuronForge v0.4.0)**.
-- [ ] **Fase 5 *(Backlog Futuro)*:** Auto-Planner (geração automática de DAG), streaming em tempo real + merge visual de worktrees, seletor multi-projeto, RAG com AST/embeddings densos e empacotamento desktop nativo (Tauri/Electron).
+- [x] **Fase 4:** Dashboard Web local (`apps/dashboard` + `ultron ui`) fiel ao Brand Kit **Orbital Core (by AuronForge v0.4.0)** com matriz ConPTY real (`1×1`, `1×2`, `2×2`), reconexão pós-`F5`, Broadcast Mode, Seletor Multi-Repositório, Favoritos/Projetos, Painel de Economia & Quota Guard Ao Vivo, Bridge MCP global (`Claude` · `Codex` · `agy`) e Documentação interativa.
+- [ ] **Fase 5 *(Backlog Futuro)*:** Modo Conversacional Adaptativo (auto-detecção de ambiguidade), Auto-Planner (geração automática de DAG + merge visual de worktrees), RAG com AST/embeddings densos e empacotamento desktop/PWA.

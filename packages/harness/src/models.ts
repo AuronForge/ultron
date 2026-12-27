@@ -71,41 +71,24 @@ const MODEL_CATALOG: Record<ProviderId, Omit<ModelInfo, "provider" | "source" | 
       recommendedFor: ["large-context", "analysis", "documentation"],
     },
   ],
-  deepseek: [
-    {
-      id: "deepseek-reasoner",
-      label: "DeepSeek R1 / Reasoner",
-      tier: "reasoning",
-      recommendedFor: ["architecture", "debugging", "complex logic"],
-    },
-    {
-      id: "deepseek-chat",
-      label: "DeepSeek V3 / Chat",
-      tier: "balanced",
-      recommendedFor: ["implementation", "testing", "documentation"],
-    },
-  ],
 };
 
 const PROVIDER_DISPLAY: Record<ProviderId, string> = {
   claude: "Claude (Anthropic)",
   codex: "ChatGPT / Codex (OpenAI)",
   gemini: "Gemini (Google / Antigravity)",
-  deepseek: "DeepSeek",
 };
 
 const PROVIDER_API_KEY_ENV: Record<ProviderId, string[]> = {
   claude: ["ANTHROPIC_API_KEY"],
   codex: ["OPENAI_API_KEY"],
   gemini: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
-  deepseek: ["DEEPSEEK_API_KEY"],
 };
 
 const PROVIDER_MODEL_ENV: Record<ProviderId, string> = {
   claude: "ULTRON_CLAUDE_MODEL",
   codex: "ULTRON_CODEX_MODEL",
   gemini: "ULTRON_GEMINI_MODEL",
-  deepseek: "ULTRON_DEEPSEEK_MODEL",
 };
 
 interface UltronProjectConfig {
@@ -205,7 +188,22 @@ export function resolveModelForProvider(
   if (cfgModel && cfgModel.trim()) {
     return cfgModel.trim();
   }
-  return readLocalCliDefaultModel(provider);
+  const localDefault = readLocalCliDefaultModel(provider);
+  if (provider === "codex") {
+    const liveModels = readCodexLiveCachedModels();
+    if (liveModels.length > 0) {
+      if (localDefault && liveModels.some((m) => m.id === localDefault)) {
+        return localDefault;
+      }
+      // Prefer balanced fast coding model if config.toml points to an unsupported legacy slug
+      const preferred =
+        liveModels.find((m) => m.id.includes("sol")) ??
+        liveModels.find((m) => m.tier === "flagship") ??
+        liveModels[0];
+      return preferred?.id;
+    }
+  }
+  return localDefault;
 }
 
 export interface ListModelsOptions {
@@ -221,7 +219,7 @@ export function listAvailableModels(options: ListModelsOptions = {}): ProviderMo
   const statusMap = new Map(statuses.map((s) => [s.provider, s]));
   const projectCfg = readUltronProjectConfig(options.projectRoot);
 
-  const allProviders: ProviderId[] = ["claude", "codex", "gemini", "deepseek"];
+  const allProviders: ProviderId[] = ["claude", "codex", "gemini"];
   const targetProviders = options.provider ? [options.provider] : allProviders;
   const groups: ProviderModelsGroup[] = [];
 

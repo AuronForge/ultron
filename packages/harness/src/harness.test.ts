@@ -1,13 +1,19 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
+import { analyzePromptAmbiguity, resolveInteractionStyle } from "./ambiguity.js";
+import { loadUltronConfig, saveUltronConfig } from "./config.js";
 import { GuardrailsEngine } from "./guardrails.js";
 import { parseJudgeJsonScore, selectCrossModelJudge } from "./judge.js";
 import { listAvailableModels, resolveModelForProvider } from "./models.js";
 import { resolveDagWaves } from "./orchestrator.js";
+import { getProviderSetupGuides } from "./provider-setup.js";
 import { TaskRouter } from "./router.js";
 
 test("listAvailableModels only returns configured/installed providers", () => {
-  const onlyClaudeAndDeepseek = listAvailableModels({
+  const onlyClaudeAndGemini = listAvailableModels({
     detectedStatuses: [
       {
         provider: "claude",
@@ -34,11 +40,11 @@ test("listAvailableModels only returns configured/installed providers", () => {
         loginCommand: "",
       },
     ],
-    env: { DEEPSEEK_API_KEY: "test-key" },
+    env: { GEMINI_API_KEY: "test-key" },
   });
 
-  const providers = onlyClaudeAndDeepseek.map((g) => g.provider);
-  assert.deepEqual(providers, ["claude", "deepseek"]);
+  const providers = onlyClaudeAndGemini.map((g) => g.provider);
+  assert.deepEqual(providers, ["claude", "gemini"]);
 });
 
 test("resolveModelForProvider prefers explicit --model over env var", () => {
@@ -138,4 +144,79 @@ test("resolveDagWaves rejects unknown dependency IDs and handles multi-wave fan-
   assert.deepEqual(waves[0].map((s) => s.id), ["w1a", "w1b"]);
   assert.deepEqual(waves[1].map((s) => s.id), ["w2"]);
   assert.deepEqual(waves[2].map((s) => s.id), ["w3"]);
+});
+
+test("getProviderSetupGuides masks env vars and reports required variables per provider", () => {
+  const guides = getProviderSetupGuides({
+    detectedStatuses: [
+      {
+        provider: "claude",
+        displayName: "Claude",
+        cliName: "claude",
+        installed: true,
+        installHint: "",
+        loginCommand: "claude",
+      },
+    ],
+    env: {
+      OPENAI_API_KEY: "sk-openai-1234567890abcd",
+    },
+  });
+
+  assert.equal(guides.length, 3);
+  const claude = guides.find((g) => g.provider === "claude");
+  const codex = guides.find((g) => g.provider === "codex");
+
+  assert.equal(claude?.configured, true);
+  assert.equal(claude?.supportsOAuth, true);
+  assert.equal(claude?.envVars[0].name, "ANTHROPIC_API_KEY");
+  assert.equal(claude?.envVars[0].isSet, false);
+
+  assert.equal(codex?.configured, true);
+  assert.equal(codex?.envVars[0].name, "OPENAI_API_KEY");
+  assert.equal(codex?.envVars[0].isSet, true);
+  assert.equal(codex?.envVars[0].maskedPreview, "sk-o...abcd");
+});
+
+test("saveUltronConfig and loadUltronConfig persist project interactionStyle", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ultron-cfg-"));
+  try {
+    saveUltronConfig({ interactionStyle: "auto", autonomyMode: "safe" }, { scope: "project", projectRoot: tmpDir });
+    const loaded = loadUltronConfig(tmpDir);
+    assert.equal(loaded.interactionStyle, "auto");
+    assert.equal(loaded.autonomyMode, "safe");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("analyzePromptAmbiguity classifies vague creative requests as conversational and concrete technical prompts as direct", () => {
+  const vague1 = analyzePromptAmbiguity("Crie uma mensagem de natal para a minha esposa");
+  assert.equal(vague1.resolvedStyle, "conversational");
+  assert.equal(vague1.ambiguous, true);
+
+  const vague2 = analyzePromptAmbiguity("Preciso parabenizar um colega por seu aniversário, pode me ajudar?");
+  assert.equal(vague2.resolvedStyle, "conversational");
+
+  const vague3 = analyzePromptAmbiguity("Quero criar uma ferramenta de leitura de commits");
+  assert.equal(vague3.resolvedStyle, "conversational");
+
+  const direct1 = analyzePromptAmbiguity("Qual o comando git para desfazer o último commit mantendo as alterações?");
+  assert.equal(direct1.resolvedStyle, "direct");
+  assert.equal(direct1.ambiguous, false);
+
+  const direct2 = analyzePromptAmbiguity("Crie um regex para validar placas Mercosul em TypeScript");
+  assert.equal(direct2.resolvedStyle, "direct");
+
+  const direct3 = analyzePromptAmbiguity(
+    "Escreva um email formal para o diretor João cancelando a reunião de amanhã às 10h para email corporativo"
+  );
+  assert.equal(direct3.resolvedStyle, "direct");
+
+  const resolvedAuto = resolveInteractionStyle("auto", "Crie uma mensagem de natal para a minha esposa");
+  assert.equal(resolvedAuto.style, "conversational");
+  assert.ok(resolvedAuto.analysis);
+
+  const resolvedForced = resolveInteractionStyle("direct", "Crie uma mensagem de natal para a minha esposa");
+  assert.equal(resolvedForced.style, "direct");
 });

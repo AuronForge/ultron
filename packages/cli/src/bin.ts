@@ -3,7 +3,22 @@ import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { AutonomyMode, ProviderId } from "@ultron/shared";
+import {
+  printAuthStatus,
+  printEnvVarsGuide,
+  runInteractiveAuthSetup,
+  runOAuthLoginCommand,
+} from "./auth-setup.js";
+import {
+  BridgeTarget,
+  installBridge,
+  launchSmartClaude,
+  printBridgeStatus,
+  runBridgeHook,
+  uninstallBridge,
+} from "./bridge.js";
 import { runInteractiveChat } from "./interactive.js";
+import { runUltronTui } from "./tui.js";
 import { startDashboardServer } from "@ultron/dashboard";
 import {
   detectProviders,
@@ -11,10 +26,13 @@ import {
   GuardrailsEngine,
   LeadOrchestrator,
   listAvailableModels,
+  loadUltronConfig,
   McpMemoryClient,
   OrchestratorPlan,
   ProviderRunner,
   resolveModelForProvider,
+  saveUltronConfig,
+  SessionManager,
   TaskRouter,
 } from "@ultron/harness";
 
@@ -53,8 +71,11 @@ function printHelp(): void {
 Ultron CLI v0.1.0 — Multi-Provider AI Harness & MCP Memory
 
 Comandos:
-  ultron "<sua instrução>" [--provider claude|codex|gemini] [--model <id>] [--context]
-      Modo conversacional direto! O Ultron pode fazer perguntas de clarificação antes de entregar a resposta final.
+  ultron "<sua instrução>" [--direct | --chat] [--provider claude|codex|gemini] [--model <id>] [--context]
+      Executa no estilo configurado (direct = resposta imediata; conversational = perguntas de clarificação).
+
+  ultron config show | set <interaction|autonomy|provider> <valor> [--global|--project]
+      Exibe ou persiste preferências do Ultron (ex: ultron config set interaction direct).
 
   ultron chat ["<instrução inicial>"] [--provider claude|codex|gemini] [--model <id>]
       Inicia uma sessão interativa multi-provedor com troca via /trocar sem perder contexto.
@@ -62,10 +83,10 @@ Comandos:
   ultron init [--name <nome>] [--desc <descricao>]
       Inicializa o banco de memória local (.ultron/memory.sqlite) no projeto atual.
 
-  ultron auth status
-      Verifica quais CLIs oficiais (claude, codex, gemini) estão instaladas e prontas.
+  ultron auth status | env | login <claude|codex|gemini> | setup
+      Verifica provedores (OAuth + Env Vars), lista variáveis necessárias, dispara OAuth ou abre assistente de setup.
 
-  ultron models [--provider claude|codex|gemini|deepseek] [--json]
+  ultron models [--provider claude|codex|gemini] [--json]
       Lista apenas os modelos disponíveis nos provedores instalados ou configurados no ambiente.
 
   ultron route "<tarefa>" [--large] [--exclude claude,codex]
@@ -110,6 +131,24 @@ Comandos:
   ultron mcp-config
       Exibe o JSON de configuração do servidor MCP para plugar no Claude CLI / IDEs.
 
+  ultron bridge install [claude|codex|gemini|all] | status | uninstall [claude|codex|gemini|all]
+      Conecta os 2 MCPs do Ultron (ultron-memory-rag + ultron-meta-harness) no Claude, Codex e Gemini/Antigravity.
+
+  ultron claude ["<tarefa>"] [--model auto|haiku|sonnet|opus|<id>] [--no-context]
+      Abre o Claude CLI nativo já plugado no MCP do Ultron, escolhendo o modelo mais econômico via Meta-Harness.
+
+  ultron sessions
+      Lista todas as sessões de chat salvas (auto-save multi-dia) com ID, título e último provedor.
+
+  ultron resume [session_id]
+      Retoma a última sessão (ou a sessão informada) diretamente na TUI com contexto compactado.
+
+  ultron rm-session <session_id>
+      Remove permanentemente uma sessão salva.
+
+  ultron tui
+      Abre a TUI interativa (estilo Claude/Devin CLI) com feed de comandos ao vivo e navegação entre subagentes.
+
   ultron ui [--port 4310]
       Inicia o Ultron Dashboard Web local (by AuronForge v0.4.0) consumindo o mesmo núcleo.
 `);
@@ -133,7 +172,14 @@ const KNOWN_COMMANDS = new Set([
   "run",
   "status",
   "mcp-config",
+  "bridge",
+  "claude",
+  "config",
+  "sessions",
+  "resume",
+  "rm-session",
   "ui",
+  "tui",
   "chat",
   "help",
   "--help",
@@ -144,7 +190,12 @@ function main(): void {
   const rawArgs = process.argv.slice(2);
   const [command, ...rest] = rawArgs;
 
-  if (!command || command === "help" || command === "--help" || command === "-h") {
+  if (!command) {
+    void runUltronTui(process.cwd());
+    return;
+  }
+
+  if (command === "help" || command === "--help" || command === "-h") {
     printHelp();
     return;
   }
@@ -153,12 +204,20 @@ function main(): void {
   if (!KNOWN_COMMANDS.has(command) && !command.startsWith("-")) {
     const { positional, flags } = parseFlags(rawArgs);
     const projectRoot = typeof flags.project === "string" ? path.resolve(flags.project) : process.cwd();
+    const interactionStyle = flags.direct
+      ? "direct"
+      : flags.chat
+        ? "conversational"
+        : flags.auto
+          ? "auto"
+          : undefined;
     void runInteractiveChat({
       initialPrompt: positional.join(" ").trim(),
       projectRoot,
       provider: typeof flags.provider === "string" ? (flags.provider as ProviderId) : undefined,
       model: typeof flags.model === "string" ? flags.model : undefined,
       includeProjectContext: Boolean(flags.context),
+      interactionStyle,
     });
     return;
   }
@@ -180,23 +239,15 @@ function main(): void {
     case "auth": {
       const sub = positional[0] ?? "status";
       if (sub === "status") {
-        const statuses = detectProviders();
-        console.log("\nStatus dos Provedores (CLIs Oficiais):\n");
-        for (const s of statuses) {
-          const badge = s.installed ? "[OK]" : "[NAO INSTALADO]";
-          console.log(`  ${badge} ${s.displayName}`);
-          if (s.installed) {
-            console.log(`       Caminho: ${s.resolvedPath}`);
-            if (s.version) console.log(`       Versão:  ${s.version}`);
-            console.log(`       Login:   ${s.loginCommand}`);
-          } else {
-            console.log(`       Instalar: ${s.installHint}`);
-            console.log(`       Login:    ${s.loginCommand}`);
-          }
-          console.log("");
-        }
+        printAuthStatus();
+      } else if (sub === "env") {
+        printEnvVarsGuide();
+      } else if (sub === "login") {
+        runOAuthLoginCommand(positional[1]);
+      } else if (sub === "setup") {
+        void runInteractiveAuthSetup();
       } else {
-        console.error(`Subcomando desconhecido: auth ${sub}. Use 'ultron auth status'.`);
+        console.error(`Subcomando desconhecido: auth ${sub}. Use: status | env | login <provider> | setup.`);
         process.exitCode = 1;
       }
       break;
@@ -217,7 +268,7 @@ function main(): void {
 
       if (groups.length === 0) {
         console.log(
-          "\nNenhum provedor configurado/instalado encontrado. Rode 'ultron auth status' ou configure uma API key (ex: DEEPSEEK_API_KEY).\n"
+          "\nNenhum provedor configurado/instalado encontrado. Rode 'ultron auth setup' ou 'ultron auth env'.\n"
         );
         break;
       }
@@ -597,13 +648,120 @@ function main(): void {
     }
 
     case "mcp-config": {
-      console.log(JSON.stringify(memory.getMcpServerConfig(), null, 2));
+      console.log(JSON.stringify(memory.getMcpServerConfig(projectRoot), null, 2));
+      break;
+    }
+
+    case "bridge": {
+      const sub = positional[0] ?? "status";
+      const rawTarget = (positional[1] ?? "all").toLowerCase();
+      const target: BridgeTarget =
+        rawTarget === "claude" || rawTarget === "codex" || rawTarget === "gemini" || rawTarget === "all"
+          ? rawTarget
+          : "all";
+      if (sub === "install") {
+        installBridge(projectRoot, target);
+      } else if (sub === "uninstall") {
+        uninstallBridge(projectRoot, target);
+      } else if (sub === "status") {
+        printBridgeStatus(projectRoot);
+      } else if (sub === "hook") {
+        const hookEvent = positional[1] ?? "";
+        runBridgeHook(hookEvent, projectRoot);
+      } else {
+        console.error(
+          `Subcomando desconhecido: bridge ${sub}. Use: install [claude|codex|gemini|all] | status | uninstall [target].`
+        );
+        process.exitCode = 1;
+      }
+      break;
+    }
+
+    case "claude": {
+      launchSmartClaude({
+        projectRoot,
+        task: positional.join(" ").trim() || undefined,
+        model: typeof flags.model === "string" ? flags.model : undefined,
+        noContext: Boolean(flags["no-context"]),
+      });
+      break;
+    }
+
+    case "config": {
+      const sub = positional[0] ?? "show";
+      if (sub === "show") {
+        console.log(JSON.stringify(loadUltronConfig(projectRoot), null, 2));
+        break;
+      }
+      if (sub === "set") {
+        const key = positional[1];
+        const value = positional[2];
+        const scope = flags.project ? "project" : "global";
+        if (key === "interaction" && (value === "auto" || value === "direct" || value === "conversational")) {
+          const saved = saveUltronConfig({ interactionStyle: value }, { scope, projectRoot });
+          console.log(`Configuração salva em ${saved.path}: interactionStyle = ${value}`);
+        } else if (key === "autonomy" && (value === "safe" || value === "assisted" || value === "autonomous")) {
+          const saved = saveUltronConfig({ autonomyMode: value }, { scope, projectRoot });
+          console.log(`Configuração salva em ${saved.path}: autonomyMode = ${value}`);
+        } else if (key === "provider" && (value === "claude" || value === "codex" || value === "gemini")) {
+          const saved = saveUltronConfig({ defaultProvider: value }, { scope, projectRoot });
+          console.log(`Configuração salva em ${saved.path}: defaultProvider = ${value}`);
+        } else {
+          console.error(
+            "Uso:\n  ultron config set interaction auto|direct|conversational [--project]\n  ultron config set autonomy safe|assisted|autonomous [--project]\n  ultron config set provider claude|codex|gemini [--project]"
+          );
+          process.exitCode = 1;
+        }
+        break;
+      }
+      console.error("Uso: ultron config show | set <interaction|autonomy|provider> <valor>");
+      process.exitCode = 1;
+      break;
+    }
+
+    case "sessions": {
+      const sm = new SessionManager(projectRoot, memory);
+      const list = sm.list(20);
+      if (list.length === 0) {
+        console.log("\nNenhuma sessão salva ainda. Inicie uma conversa com 'ultron' ou 'ultron ui'.\n");
+        break;
+      }
+      console.log("\nSessões Salvas do Ultron:\n");
+      for (const s of list) {
+        console.log(`  ${s.id}  [${s.last_provider ?? "?"}] (${s.message_count} msgs) — ${s.title}`);
+        console.log(`    Atualizada: ${s.updated_at}${s.summary ? " · [resumo compactado ativo]" : ""}`);
+      }
+      console.log("\nPara retomar: ultron resume <session_id>  (ou 'ultron resume' para a última)\n");
+      break;
+    }
+
+    case "resume": {
+      const targetId = positional[0] ?? "latest";
+      void runUltronTui(projectRoot, { resumeSessionId: targetId });
+      break;
+    }
+
+    case "rm-session": {
+      const targetId = positional[0];
+      if (!targetId) {
+        console.error("Uso: ultron rm-session <session_id>");
+        process.exitCode = 1;
+        return;
+      }
+      const sm = new SessionManager(projectRoot, memory);
+      const del = sm.delete(targetId);
+      console.log(del.deleted ? `Sessão removida: ${targetId}` : `Sessão não encontrada: ${targetId}`);
       break;
     }
 
     case "ui": {
       const port = typeof flags.port === "string" ? Number(flags.port) : 4310;
       startDashboardServer({ projectRoot, port });
+      break;
+    }
+
+    case "tui": {
+      void runUltronTui(projectRoot);
       break;
     }
 
