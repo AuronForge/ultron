@@ -265,8 +265,72 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
           })(),
           telemetry,
           calibration,
+          usage: evaluator.getUsageSummary(projectRoot, 15),
           guardrails: guardrails.getConfig(),
           config: loadUltronConfig(projectRoot),
+        });
+        return;
+      }
+
+      if (pathname === "/api/usage" && req.method === "GET") {
+        syncActiveWorkspace();
+        sendJson(res, 200, evaluator.getUsageSummary(projectRoot, 20));
+        return;
+      }
+
+      if (pathname === "/api/usage/quota-alert" && req.method === "POST") {
+        syncActiveWorkspace();
+        const body = await readJsonBody(req);
+        const provider = String(body.provider ?? "").trim().toLowerCase();
+        if (!["claude", "codex", "gemini"].includes(provider)) {
+          sendJson(res, 400, { error: "Provedor inválido (use claude, codex ou gemini)." });
+          return;
+        }
+        const active = Boolean(body.active);
+        const reason = String(body.reason ?? "").trim();
+        const updated = evaluator.setQuotaAlert(projectRoot, provider, active, reason);
+        sendJson(res, 200, {
+          updated,
+          usage: evaluator.getUsageSummary(projectRoot, 15),
+        });
+        return;
+      }
+
+      if (pathname === "/api/usage/handoff-now" && req.method === "POST") {
+        syncActiveWorkspace();
+        const body = await readJsonBody(req);
+        const fromProvider = String(body.fromProvider ?? "claude").trim().toLowerCase();
+        const fallbackOrder = ["gemini", "codex", "claude"].filter((p) => p !== fromProvider);
+        const targetProvider =
+          typeof body.targetProvider === "string" && ["claude", "codex", "gemini"].includes(body.targetProvider)
+            ? body.targetProvider
+            : fallbackOrder[0];
+        const task = String(body.task ?? "Continuar desenvolvimento sem perda de contexto após limite de quota").trim();
+
+        try {
+          memory.callTool("save_checkpoint", {
+            summary: `Quota Guard handoff automático: ${fromProvider} → ${targetProvider}. Tarefa: ${task}`,
+            provider: fromProvider,
+            next_steps: [`Continuar tarefa no provedor ${targetProvider} usando o Context Pack DLP.`],
+          });
+        } catch {
+          // Non-blocking checkpoint
+        }
+
+        const handoff = memory.callTool<{ markdown: string; dlp_redactions_count?: number }>("prepare_handoff", {
+          target_provider: targetProvider,
+          task,
+        });
+
+        const launchCommand =
+          targetProvider === "claude" ? "ultron claude" : targetProvider === "codex" ? "codex" : "agy";
+
+        sendJson(res, 200, {
+          fromProvider,
+          targetProvider,
+          launchCommand,
+          markdown: handoff.markdown,
+          dlp_redactions_count: handoff.dlp_redactions_count ?? 0,
         });
         return;
       }
@@ -666,6 +730,21 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
           model: chosenModel,
           guardrails,
         });
+        try {
+          evaluator.recordUsageEvent({
+            projectRoot,
+            provider: chosenProvider,
+            action: runRes.quotaExceeded ? "quota_error" : "cli_run",
+            model: chosenModel ?? "",
+            inputTokens: Math.max(10, Math.round(handoff.markdown.length / 4)),
+            outputTokens: Math.max(0, Math.round((runRes.output || "").length / 4)),
+            savedTokens: 0,
+            quotaHit: Boolean(runRes.quotaExceeded),
+            note: runRes.quotaExceeded ? `Limite de quota detectado em ${chosenProvider}` : `Execução ${category}`,
+          });
+        } catch {
+          // Non-blocking usage tracking
+        }
         const score = evaluator.evaluate({
           projectRoot,
           task,

@@ -45,6 +45,10 @@
       </div>
 
       <div class="topbar-right">
+        <button class="economy-pill" id="economyPillBtn" type="button" title="Painel de Economia de Tokens & Quota Guard">
+          <span class="economy-pill-icon">⚡</span>
+          <span id="economyPillLabel">0 tok economizados</span>
+        </button>
         <button class="icon-btn" id="openDocsBtn" type="button" title="Documentação da Solução" aria-label="Documentação">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
@@ -277,6 +281,22 @@
           </div>
         </section>
       </main>
+    </div>
+  </div>
+
+  <div id="economyModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="economyModalTitle">
+    <div class="settings-modal-card" style="max-width:860px">
+      <div class="settings-modal-header">
+        <div>
+          <div class="eyebrow">META-HARNESS · ECONOMIA &amp; QUOTA GUARD</div>
+          <h2 id="economyModalTitle" class="settings-modal-title">Consumo de Tokens &amp; Handoff Rápido</h2>
+        </div>
+        <div class="settings-header-controls">
+          <button class="btn-secondary small-btn" id="refreshEconomyBtn" type="button">Atualizar</button>
+          <button class="term-instance-close" id="closeEconomyBtn" type="button" title="Fechar (Esc)" aria-label="Fechar">×</button>
+        </div>
+      </div>
+      <div class="settings-body" id="economyModalBody"></div>
     </div>
   </div>
 

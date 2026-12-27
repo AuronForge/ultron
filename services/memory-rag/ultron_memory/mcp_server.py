@@ -382,7 +382,62 @@ def _recommend_model(project_root: Path, task: str, provider: str = "claude", la
     }
 
 
-def _build_compact_brief(store: MemoryStore, task: str | None = None, max_chars: int = 1800) -> dict[str, Any]:
+def _record_usage_sqlite(
+    project_root: Path,
+    provider: str,
+    action: str,
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+    tokens_saved: int = 0,
+    note: str = "",
+) -> None:
+    try:
+        from datetime import datetime, timezone
+        import uuid
+
+        db_path = project_root / ".ultron" / "telemetry.sqlite"
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(db_path))
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS usage_events (
+                id TEXT PRIMARY KEY,
+                timestamp TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                model TEXT NOT NULL DEFAULT '',
+                action TEXT NOT NULL,
+                input_tokens_est INTEGER NOT NULL DEFAULT 0,
+                output_tokens_est INTEGER NOT NULL DEFAULT 0,
+                tokens_saved_est INTEGER NOT NULL DEFAULT 0,
+                quota_hit INTEGER NOT NULL DEFAULT 0,
+                note TEXT NOT NULL DEFAULT ''
+            )
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO usage_events
+            (id, timestamp, provider, model, action, input_tokens_est, output_tokens_est, tokens_saved_est, quota_hit, note)
+            VALUES (?, ?, ?, '', ?, ?, ?, ?, 0, ?)
+            """,
+            (
+                f"use_{uuid.uuid4().hex[:8]}",
+                datetime.now(timezone.utc).isoformat(),
+                provider,
+                action,
+                max(0, int(input_tokens)),
+                max(0, int(output_tokens)),
+                max(0, int(tokens_saved)),
+                note[:240],
+            ),
+        )
+        conn.commit()
+        conn.close()
+    except Exception:
+        pass
+
+
+def _build_compact_brief(store: MemoryStore, project_root: Path, task: str | None = None, max_chars: int = 1800) -> dict[str, Any]:
     ctx = store.get_project_context(max_items=5)
     sessions = store.list_sessions(limit=3)
     parts: list[str] = []
@@ -424,9 +479,24 @@ def _build_compact_brief(store: MemoryStore, task: str | None = None, max_chars:
     if len(clean_brief) > max_chars:
         clean_brief = clean_brief[: max_chars - 3] + "..."
 
+    brief_tokens = max(1, len(clean_brief) // 4)
+    # Estimate tokens saved vs sending full raw project context + uncompacted session history (~1800+ tokens baseline)
+    baseline_tokens = max(brief_tokens + 650, len(raw_brief) // 4 + 600)
+    saved_tokens = max(0, baseline_tokens - brief_tokens)
+    _record_usage_sqlite(
+        project_root,
+        provider="claude",
+        action="compact_brief",
+        input_tokens=brief_tokens,
+        output_tokens=0,
+        tokens_saved=saved_tokens,
+        note=f"Context Pack compacto DLP (~{brief_tokens} tok vs ~{baseline_tokens} tok bruto)",
+    )
+
     return {
         "brief": clean_brief,
-        "approx_tokens": max(1, len(clean_brief) // 4),
+        "approx_tokens": brief_tokens,
+        "tokens_saved_est": saved_tokens,
         "dlp_redactions": dlp.redactions_count,
         "rag_hits_count": len(rag_hits),
     }
@@ -571,6 +641,7 @@ def _handle_tool_call(store: MemoryStore, name: str, args: dict[str, Any], proje
     if name == "ultron_compact_brief":
         return _build_compact_brief(
             store,
+            project_root=project_root,
             task=args.get("task"),
             max_chars=int(args.get("max_chars", 1800)),
         )

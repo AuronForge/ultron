@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { McpMemoryClient } from "@ultron/harness";
+import { EvaluatorClient, McpMemoryClient } from "@ultron/harness";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CLI_BIN_PATH = path.resolve(__dirname, "bin.js");
@@ -459,6 +459,26 @@ export function launchSmartClaude(options: SmartClaudeOptions): void {
     );
   }
   console.log("");
+
+  // Record smart launch economy event in telemetry ledger
+  try {
+    const evalClient = new EvaluatorClient();
+    const savedByTier = chosenModel === "haiku" ? 2400 : chosenModel === "sonnet" ? 900 : 0;
+    evalClient.recordUsageEvent({
+      projectRoot,
+      provider: "claude",
+      action: "smart_launch",
+      model: chosenModel || "sonnet",
+      inputTokens: approxTokens,
+      outputTokens: 0,
+      savedTokens: savedByTier,
+      note: task
+        ? `ultron claude (${chosenModel}) para categoria ${recommendation?.category ?? "general"}`
+        : `ultron claude (${chosenModel}) com MCP + contexto compacto`,
+    });
+  } catch {
+    // Non-blocking telemetry
+  }
 
   const claudeArgs: string[] = ["--mcp-config", mcpConfigPath];
   if (chosenModel) {
