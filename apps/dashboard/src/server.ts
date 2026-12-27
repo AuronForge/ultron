@@ -242,7 +242,7 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
         const git = getGitInfo(projectRoot);
 
         sendJson(res, 200, {
-          version: "0.4.0",
+          version: "1.0.0",
           activeWorkspace,
           workspaces: workspaceRegistry.list(),
           project: {
@@ -879,7 +879,7 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
   });
 
   server.listen(port, host, () => {
-    console.log(`\n  Ultron Dashboard (by AuronForge v0.4.0)`);
+    console.log(`\n  Ultron Dashboard (by AuronForge v1.0.0)`);
     console.log(`  URL:     http://${host}:${port}`);
     console.log(`  Projeto: ${projectRoot}\n`);
   });
