@@ -314,18 +314,30 @@ ultron search "arquitetura"      # Busca decisões, tarefas e checkpoints</code>
     id: "roadmap",
     title: "10. Roadmap",
     kicker: "EVOLUÇÃO DO PRODUTO",
-    subtitle: "O que já está entregue na v1.0.0 e as funcionalidades planejadas (sem versão pré-fixada — SemVer definido em cada release).",
+    subtitle: "O que já está disponível na v1.0.0 e o que estamos planejando para as próximas versões.",
     html: `
+      <h4>✓ Disponível na <code>v1.0.0</code></h4>
+      <ul>
+        <li><strong>Multi-Provider Harness:</strong> Claude, ChatGPT/Codex e Gemini/Antigravity (OAuth ou Env Vars), descoberta dinâmica de modelos e fallback automático.</li>
+        <li><strong>Dual MCP Global (<code>cwd</code> dinâmico):</strong> <code>ultron-memory-rag</code> e <code>ultron-meta-harness</code> conectados automaticamente em todos os projetos.</li>
+        <li><strong>Dashboard Web ConPTY:</strong> matriz <code>1×1</code>/<code>1×2</code>/<code>2×2</code>, reconexão pós-<code>F5</code>, Broadcast Mode, Seletor Multi-Repositório, Favoritos/Projetos, Economia &amp; Quota Guard Ao Vivo, Configurações e Docs (<code>/docs</code>).</li>
+        <li><strong>Orquestração &amp; Inteligência:</strong> DAG paralelo em Git Worktrees, Quality Gate N1–N3, DLP Secret Scanner, RAG Híbrido e Modo Adaptativo (<code>auto</code>).</li>
+      </ul>
+
+      <h4>◉ Planejado para as Próximas Versões</h4>
       <table class="docs-table">
-        <thead><tr><th>Horizonte</th><th>Status</th><th>Funcionalidades</th></tr></thead>
+        <thead><tr><th>Funcionalidade</th><th>O que vai entregar</th></tr></thead>
         <tbody>
-          <tr><td><strong>Entregue (<code>v1.0.0</code>)</strong></td><td><strong>✓ Disponível</strong></td><td>Multi-Provider Harness (Claude, Codex, agy), Dual MCP Global (<code>cwd</code> dinâmico), RAG Híbrido + DLP, Quality Gate N1–N3, Git Worktrees, Matriz ConPTY (<code>1×1</code>/<code>1×2</code>/<code>2×2</code>), Reconexão pós-<code>F5</code>, Broadcast Mode, Multi-Repositório, Economia &amp; Quota Guard Ao Vivo, Favoritos/Projetos, Configurações, Docs (<code>/docs</code>) e Modo Adaptativo (<code>auto</code>).</td></tr>
-          <tr><td><strong>Curto Prazo</strong></td><td><strong>◉ Próximas</strong></td><td><strong>Auto-Planner + Merge Visual de Git Worktrees</strong> · <strong>PWA + <code>ultron ui --daemon</code></strong> (rodar sem terminal aberto) · <strong>Snippets &amp; Macros personalizados</strong>.</td></tr>
-          <tr><td><strong>Médio Prazo</strong></td><td><strong>○ Planejadas</strong></td><td><strong>RAG Semântico com AST Chunking</strong> (TS/JS/Python) · <strong>Embeddings Locais Opcionais</strong> · <strong>Analytics de Telemetria &amp; Economia</strong> · <strong>Memória Cross-Repo Global</strong>.</td></tr>
-          <tr><td><strong>Longo Prazo</strong></td><td><strong>◇ Visão</strong></td><td><strong>App Desktop Nativo</strong> (Tauri/Electron + system tray) · <strong>LLMs Locais</strong> (Ollama/LM Studio) · <strong>Plugins &amp; Playbooks</strong> · <strong>Exportação/Backup de Memória</strong>.</td></tr>
+          <tr><td><strong>Auto-Planner + Merge Visual de Worktrees</strong></td><td>Gerar planos DAG automaticamente a partir de um objetivo em texto, executar Claude/Codex/Gemini em paralelo e revisar diff com botão <em>Aplicar Merge</em>.</td></tr>
+          <tr><td><strong>Modo App Desktop / Segundo Plano (PWA + <code>--daemon</code>)</strong></td><td>Instalar o Ultron como aplicativo com janela própria e rodar o servidor em background sem manter um terminal aberto.</td></tr>
+          <tr><td><strong>Snippets &amp; Macros Personalizados</strong></td><td>Salvar comandos favoritos por workspace ou globais no menu <em>Ações rápidas</em>.</td></tr>
+          <tr><td><strong>RAG Semântico com AST Chunking</strong></td><td>Indexação ciente de sintaxe (funções, classes e módulos em TS/JS/Python) para buscas mais precisas e maior economia de tokens.</td></tr>
+          <tr><td><strong>Embeddings Locais Opcionais</strong></td><td>Suporte plugável a embeddings locais mantendo o fallback zero-dependency atual.</td></tr>
+          <tr><td><strong>Analytics de Telemetria &amp; Economia</strong></td><td>Gráficos de evolução de scores por provedor e histórico de economia de tokens.</td></tr>
+          <tr><td><strong>Memória Cross-Repo Global</strong></td><td>Compartilhar padrões arquiteturais e decisões entre múltiplos repositórios.</td></tr>
+          <tr><td><strong>App Desktop Nativo &amp; LLMs Locais</strong></td><td>Empacotamento nativo com system tray, suporte a Ollama/LM Studio, Playbooks reutilizáveis e exportação/backup de memória.</td></tr>
         </tbody>
       </table>
-      <p class="muted">As versões futuras (<code>1.x.0</code> ou <code>2.0.0</code>) serão definidas no corte de cada release seguindo o SemVer 2.0.0. Detalhes completos em <code>docs/roadmap.md</code>.</p>
     `,
   },
 ];
