@@ -892,7 +892,10 @@ document.addEventListener("DOMContentLoaded", () => {
   (async () => {
     await refresh();
     await hydrateTerminalsForWorkspace(state.activeWorkspaceId || "default", true);
-    setTimeout(() => focusInlineTerminalInput(), 60);
+    syncRouteFromLocation();
+    if (state.activeView === "terminal") {
+      setTimeout(() => focusInlineTerminalInput(), 60);
+    }
   })();
 
   // Autonomy Mode Switch
@@ -906,20 +909,40 @@ document.addEventListener("DOMContentLoaded", () => {
     showToast(`Autonomia alterada para: ${state.autonomyMode}`);
   });
 
-  // Sidebar Navigation
-  function switchView(view) {
+  // Sidebar & Route Navigation
+  function switchView(view, opts = {}) {
     state.activeView = view;
     document.querySelectorAll("#navList .nav-item").forEach((b) => {
       b.classList.toggle("active", b.dataset.view === view);
     });
     $("view-workspace").classList.toggle("hidden", view !== "workspace");
     $("view-terminal").classList.toggle("hidden", view !== "terminal");
-    $("view-secondary").classList.toggle("hidden", view === "workspace" || view === "terminal");
+    const docsView = $("view-docs");
+    if (docsView) docsView.classList.toggle("hidden", view !== "docs");
+    $("view-secondary").classList.toggle(
+      "hidden",
+      view === "workspace" || view === "terminal" || view === "docs"
+    );
+
+    const openDocsBtnEl = $("openDocsBtn");
+    if (openDocsBtnEl) openDocsBtnEl.classList.toggle("active", view === "docs");
 
     if (view === "terminal") {
-      ensureAtLeastOneTerminal();
-      renderActiveTerminal();
-      setTimeout(() => focusInlineTerminalInput(), 30);
+      if (state.terminals.length === 0) {
+        ensureAtLeastOneTerminal();
+      } else {
+        setTimeout(() => fitVisibleTerminals(), 30);
+      }
+      setTimeout(() => focusInlineTerminalInput(), 50);
+      if (!opts.skipHistory && window.location.pathname !== "/") {
+        window.history.pushState({ view: "terminal" }, "", "/");
+      }
+    } else if (view === "docs") {
+      renderDocsView(docsSearchInput ? docsSearchInput.value : "");
+      const targetPath = activeDocsId && activeDocsId !== "overview" ? `/docs/${activeDocsId}` : "/docs";
+      if (!opts.skipHistory && window.location.pathname !== targetPath) {
+        window.history.pushState({ view: "docs", sectionId: activeDocsId }, "", targetPath);
+      }
     } else if (view !== "workspace") {
       renderSecondaryView(view);
     }
@@ -2233,8 +2256,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // SOLUTION DOCUMENTATION MODAL
-  const docsModal = $("docsModal");
+  // SOLUTION DOCUMENTATION ROUTE (/docs & /docs/:section)
   const docsNav = $("docsNav");
   const docsContent = $("docsContent");
   const docsSearchInput = $("docsSearchInput");
@@ -2270,6 +2292,10 @@ document.addEventListener("DOMContentLoaded", () => {
       docsNav.querySelectorAll("[data-doc-id]").forEach((btn) => {
         btn.addEventListener("click", () => {
           activeDocsId = btn.getAttribute("data-doc-id");
+          const nextUrl = activeDocsId && activeDocsId !== "overview" ? `/docs/${activeDocsId}` : "/docs";
+          if (window.location.pathname !== nextUrl) {
+            window.history.pushState({ view: "docs", sectionId: activeDocsId }, "", nextUrl);
+          }
           renderDocsView(docsSearchInput ? docsSearchInput.value : "");
         });
       });
@@ -2303,34 +2329,35 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  function openDocsModal(sectionId) {
-    if (!docsModal) return;
-    if (sectionId) activeDocsId = sectionId;
-    docsModal.classList.remove("hidden");
-    renderDocsView(docsSearchInput ? docsSearchInput.value : "");
-  }
-
-  function closeDocsModal() {
-    if (docsModal) docsModal.classList.add("hidden");
+  function syncRouteFromLocation() {
+    const pathname = window.location.pathname || "/";
+    if (pathname === "/docs" || pathname.startsWith("/docs/")) {
+      const slug = pathname.replace(/^\/docs\/?/, "").trim();
+      if (slug) activeDocsId = slug;
+      switchView("docs", { skipHistory: true });
+    } else {
+      switchView("terminal", { skipHistory: true });
+    }
   }
 
   const openDocsBtn = $("openDocsBtn");
-  if (openDocsBtn) openDocsBtn.addEventListener("click", () => openDocsModal());
-  const closeDocsBtn = $("closeDocsBtn");
-  if (closeDocsBtn) closeDocsBtn.addEventListener("click", closeDocsModal);
-  if (docsModal) {
-    docsModal.addEventListener("click", (e) => {
-      if (e.target === docsModal) closeDocsModal();
+  if (openDocsBtn) {
+    openDocsBtn.addEventListener("click", () => {
+      if (state.activeView === "docs") {
+        switchView("terminal");
+      } else {
+        switchView("docs");
+      }
     });
   }
+  const backFromDocsBtn = $("backFromDocsBtn");
+  if (backFromDocsBtn) backFromDocsBtn.addEventListener("click", () => switchView("terminal"));
+  const brandHomeBtn = $("brandHomeBtn");
+  if (brandHomeBtn) brandHomeBtn.addEventListener("click", () => switchView("terminal"));
   if (docsSearchInput) {
     docsSearchInput.addEventListener("input", () => renderDocsView(docsSearchInput.value));
   }
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && docsModal && !docsModal.classList.contains("hidden")) {
-      closeDocsModal();
-    }
-  });
+  window.addEventListener("popstate", () => syncRouteFromLocation());
 
   // MULTI-WORKSPACE SWITCHER & FOLDER BROWSER
   const workspaceSwitcherBtn = $("workspaceSwitcherBtn");

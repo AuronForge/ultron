@@ -16,7 +16,7 @@
     <!-- TOPBAR -->
     <header class="topbar">
       <div class="topbar-left">
-        <div class="brand-lockup">
+        <div class="brand-lockup" id="brandHomeBtn" title="Voltar ao Terminal (/)" style="cursor:pointer">
           <img src="/favicon.svg" alt="Ultron Orbital Core" class="brand-icon" />
           <span class="brand-name">Ultron</span>
         </div>
@@ -287,6 +287,26 @@
             <div class="terminal-grid grid-1" id="terminalGrid"></div>
           </div>
         </section>
+
+        <!-- VIEW: SOLUTION DOCUMENTATION ROUTE (/docs) -->
+        <section id="view-docs" class="view-pane docs-page-view hidden">
+          <div class="docs-page-shell">
+            <div class="settings-modal-header">
+              <div>
+                <div class="eyebrow">ULTRON · DOCUMENTAÇÃO DA SOLUÇÃO (/docs)</div>
+                <h2 id="docsPageTitle" class="settings-modal-title">Guia Completo — Web, CLI &amp; MCP Standalone</h2>
+              </div>
+              <div class="settings-header-controls">
+                <input id="docsSearchInput" class="docs-search-input" type="text" placeholder="Filtrar tópicos..." autocomplete="off" />
+                <button class="btn-secondary small-btn" id="backFromDocsBtn" type="button">← Voltar ao Terminal</button>
+              </div>
+            </div>
+            <div class="docs-layout">
+              <nav class="docs-nav" id="docsNav"></nav>
+              <article class="docs-content" id="docsContent"></article>
+            </div>
+          </div>
+        </section>
       </main>
     </div>
   </div>
@@ -304,25 +324,6 @@
         </div>
       </div>
       <div class="settings-body" id="economyModalBody"></div>
-    </div>
-  </div>
-
-  <div id="docsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="docsModalTitle">
-    <div class="docs-modal-card">
-      <div class="settings-modal-header">
-        <div>
-          <div class="eyebrow">ULTRON · DOCUMENTAÇÃO DA SOLUÇÃO</div>
-          <h2 id="docsModalTitle" class="settings-modal-title">Guia Completo — Web, CLI &amp; MCP Standalone</h2>
-        </div>
-        <div class="settings-header-controls">
-          <input id="docsSearchInput" class="docs-search-input" type="text" placeholder="Filtrar tópicos..." autocomplete="off" />
-          <button class="term-instance-close" id="closeDocsBtn" type="button" title="Fechar (Esc)" aria-label="Fechar documentação">×</button>
-        </div>
-      </div>
-      <div class="docs-layout">
-        <nav class="docs-nav" id="docsNav"></nav>
-        <article class="docs-content" id="docsContent"></article>
-      </div>
     </div>
   </div>
 

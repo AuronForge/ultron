@@ -772,8 +772,9 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
         return;
       }
 
-      // --- Static Frontend Assets ---
-      const safeFile = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+      // --- Static Frontend Assets & SPA Routes (/docs, /docs/*) ---
+      const isSpaRoute = pathname === "/" || pathname === "/docs" || pathname.startsWith("/docs/");
+      const safeFile = isSpaRoute ? "index.html" : pathname.replace(/^\/+/, "");
       const fullPath = path.resolve(PUBLIC_DIR, safeFile);
       if (!fullPath.startsWith(PUBLIC_DIR) || !fs.existsSync(fullPath)) {
         res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
