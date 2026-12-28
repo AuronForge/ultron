@@ -313,20 +313,19 @@ ultron search "arquitetura"      # Busca decisões, tarefas e checkpoints</code>
   {
     id: "roadmap",
     title: "10. Roadmap",
-    kicker: "EVOLUÇÃO DO PRODUTO (v0.1 → v1.0)",
-    subtitle: "O que já está entregue na develop e os próximos ciclos planejados.",
+    kicker: "EVOLUÇÃO DO PRODUTO",
+    subtitle: "O que já está entregue na v1.0.0 e as funcionalidades planejadas (sem versão pré-fixada — SemVer definido em cada release).",
     html: `
       <table class="docs-table">
-        <thead><tr><th>Versão</th><th>Status</th><th>Principais Entregas</th></tr></thead>
+        <thead><tr><th>Horizonte</th><th>Status</th><th>Funcionalidades</th></tr></thead>
         <tbody>
-          <tr><td><code>v0.1 – v0.4</code></td><td><strong>✓ Concluído</strong></td><td>Monorepo poliglota, MCP Memory/RAG, Quality Gate N1–N3, Git Worktrees, Meta-Harness, CLI TUI, Sessões Multi-Dia e Dashboard Orbital Core.</td></tr>
-          <tr><td><code>v0.5</code></td><td><strong>✓ Concluído</strong></td><td>Matriz ConPTY (<code>1×1</code>/<code>1×2</code>/<code>2×2</code>), Reconexão pós-<code>F5</code>, Broadcast Mode, Multi-Repositório, 2 MCPs globais dinâmicos, Economia &amp; Quota Guard Ao Vivo, Favoritos/Projetos, Configurações, Docs e Modo <code>auto</code>.</td></tr>
-          <tr><td><code>v0.6</code></td><td><strong>◉ Próximo</strong></td><td><strong>Auto-Planner + Merge Visual de Worktrees</strong>, <strong>PWA + <code>ultron ui --daemon</code></strong> e <strong>Snippets/Macros personalizados</strong>.</td></tr>
-          <tr><td><code>v0.7</code></td><td><strong>○ Planejado</strong></td><td><strong>RAG com AST Chunking</strong>, embeddings locais opcionais, gráficos de Analytics/Economia e Memória Cross-Repo.</td></tr>
-          <tr><td><code>v1.0</code></td><td><strong>○ Visão</strong></td><td>App Desktop nativo (Tauri/Electron + system tray), suporte a LLMs locais (Ollama) e Playbooks/Plugins.</td></tr>
+          <tr><td><strong>Entregue (<code>v1.0.0</code>)</strong></td><td><strong>✓ Disponível</strong></td><td>Multi-Provider Harness (Claude, Codex, agy), Dual MCP Global (<code>cwd</code> dinâmico), RAG Híbrido + DLP, Quality Gate N1–N3, Git Worktrees, Matriz ConPTY (<code>1×1</code>/<code>1×2</code>/<code>2×2</code>), Reconexão pós-<code>F5</code>, Broadcast Mode, Multi-Repositório, Economia &amp; Quota Guard Ao Vivo, Favoritos/Projetos, Configurações, Docs (<code>/docs</code>) e Modo Adaptativo (<code>auto</code>).</td></tr>
+          <tr><td><strong>Curto Prazo</strong></td><td><strong>◉ Próximas</strong></td><td><strong>Auto-Planner + Merge Visual de Git Worktrees</strong> · <strong>PWA + <code>ultron ui --daemon</code></strong> (rodar sem terminal aberto) · <strong>Snippets &amp; Macros personalizados</strong>.</td></tr>
+          <tr><td><strong>Médio Prazo</strong></td><td><strong>○ Planejadas</strong></td><td><strong>RAG Semântico com AST Chunking</strong> (TS/JS/Python) · <strong>Embeddings Locais Opcionais</strong> · <strong>Analytics de Telemetria &amp; Economia</strong> · <strong>Memória Cross-Repo Global</strong>.</td></tr>
+          <tr><td><strong>Longo Prazo</strong></td><td><strong>◇ Visão</strong></td><td><strong>App Desktop Nativo</strong> (Tauri/Electron + system tray) · <strong>LLMs Locais</strong> (Ollama/LM Studio) · <strong>Plugins &amp; Playbooks</strong> · <strong>Exportação/Backup de Memória</strong>.</td></tr>
         </tbody>
       </table>
-      <p class="muted">Roadmap completo em Markdown disponível em <code>docs/roadmap.md</code> no repositório.</p>
+      <p class="muted">As versões futuras (<code>1.x.0</code> ou <code>2.0.0</code>) serão definidas no corte de cada release seguindo o SemVer 2.0.0. Detalhes completos em <code>docs/roadmap.md</code>.</p>
     `,
   },
 ];
