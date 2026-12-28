@@ -828,8 +828,13 @@ function setFullScreenLoading(visible) {
   }
 }
 
+function isFullPageNonTerminalRoute() {
+  const p = window.location.pathname || "/";
+  return p === "/docs" || p.startsWith("/docs/") || p === "/settings" || p.startsWith("/settings/");
+}
+
 async function refresh(showLoading = false) {
-  const useFullLoading = showLoading || !state.overview;
+  const useFullLoading = (showLoading || !state.overview) && !isFullPageNonTerminalRoute();
   if (useFullLoading) {
     setFullScreenLoading(true);
     renderSessionsLoading();
@@ -837,7 +842,9 @@ async function refresh(showLoading = false) {
   try {
     const data = await api("/api/overview");
     renderOverview(data);
-    if (state.activeView !== "workspace" && state.activeView !== "terminal") {
+    if (state.activeView === "settings" && window.__ultronRefreshSettingsTab) {
+      window.__ultronRefreshSettingsTab();
+    } else if (state.activeView !== "workspace" && state.activeView !== "terminal" && state.activeView !== "docs") {
       renderSecondaryView(state.activeView);
     }
   } catch (err) {
@@ -888,11 +895,18 @@ document.addEventListener("DOMContentLoaded", () => {
     // Ignore storage errors
   }
 
-  // Load overview first so we know activeWorkspaceId, then hydrate & reconnect live ConPTY terminals
+  // Render /docs or /settings immediately without waiting for recent sessions overlay
+  if (isFullPageNonTerminalRoute()) {
+    syncRouteFromLocation();
+  }
+
+  // Load overview so we know activeWorkspaceId, then hydrate & reconnect live ConPTY terminals
   (async () => {
     await refresh();
     await hydrateTerminalsForWorkspace(state.activeWorkspaceId || "default", true);
-    syncRouteFromLocation();
+    if (!isFullPageNonTerminalRoute()) {
+      syncRouteFromLocation();
+    }
     if (state.activeView === "terminal") {
       setTimeout(() => focusInlineTerminalInput(), 60);
     }
@@ -1876,6 +1890,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
   // SETTINGS ROUTE (/settings & /settings/:tab)
   const settingsBody = $("settingsBody");
+  window.__ultronRefreshSettingsTab = () => {
+    if (state.activeView === "settings") {
+      void renderSettingsTab(state.activeSettingsTab || "providers");
+    }
+  };
 
   function openSettingsModal(tab = state.activeSettingsTab || "providers") {
     state.activeSettingsTab = tab;

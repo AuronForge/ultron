@@ -445,6 +445,12 @@
       <div class="app-loading-sub">Carregando sessões recentes...</div>
     </div>
   </div>
+  <script>
+    if (/^\/(docs|settings)(\/|$)/.test(window.location.pathname)) {
+      var o = document.getElementById("appLoadingOverlay");
+      if (o) o.classList.add("hidden");
+    }
+  </script>
 
   <div id="liveQuotaBanner" class="live-quota-banner hidden" role="alert" aria-live="assertive">
     <div class="live-quota-banner-head">
