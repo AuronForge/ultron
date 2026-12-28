@@ -924,6 +924,9 @@ document.addEventListener("DOMContentLoaded", () => {
       view === "workspace" || view === "terminal" || view === "docs"
     );
 
+    const appShell = document.querySelector(".app-shell");
+    if (appShell) appShell.classList.toggle("docs-mode", view === "docs");
+
     const openDocsBtnEl = $("openDocsBtn");
     if (openDocsBtnEl) openDocsBtnEl.classList.toggle("active", view === "docs");
 

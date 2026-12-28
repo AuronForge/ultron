@@ -2731,3 +2731,28 @@ html, body {
   border-radius: 12px;
   overflow: hidden;
 }
+
+/* TRUE FULL-SCREEN DOCS ROUTE (hides terminal sidebar, workspace switcher, and terminal search) */
+.app-shell.docs-mode .sidebar,
+.app-shell.docs-mode .sidebar-resizer,
+.app-shell.docs-mode #workspaceSwitcher,
+.app-shell.docs-mode .topbar-center,
+.app-shell.docs-mode #economyPillBtn {
+  display: none !important;
+}
+
+.app-shell.docs-mode .main-grid {
+  grid-template-columns: 1fr;
+}
+
+.app-shell.docs-mode .center-pane {
+  padding: 16px 24px;
+}
+
+.app-shell.docs-mode .docs-layout {
+  grid-template-columns: 260px 1fr;
+}
+
+.app-shell.docs-mode .docs-content {
+  max-width: 980px;
+}
