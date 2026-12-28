@@ -2732,28 +2732,28 @@ html, body {
   overflow: hidden;
 }
 
-/* TRUE FULL-SCREEN DOCS ROUTE (hides terminal sidebar, workspace switcher, and terminal search) */
-.app-shell.docs-mode .sidebar,
-.app-shell.docs-mode .sidebar-resizer,
-.app-shell.docs-mode #workspaceSwitcher,
-.app-shell.docs-mode .topbar-center,
-.app-shell.docs-mode #economyPillBtn {
+/* TRUE FULL-SCREEN ROUTES (/docs & /settings — hides terminal sidebar, workspace switcher, and global search) */
+.app-shell.fullpage-mode .sidebar,
+.app-shell.fullpage-mode .sidebar-resizer,
+.app-shell.fullpage-mode #workspaceSwitcher,
+.app-shell.fullpage-mode .topbar-center,
+.app-shell.fullpage-mode #economyPillBtn {
   display: none !important;
 }
 
-.app-shell.docs-mode .main-grid {
+.app-shell.fullpage-mode .main-grid {
   grid-template-columns: 1fr;
 }
 
-.app-shell.docs-mode .center-pane {
+.app-shell.fullpage-mode .center-pane {
   padding: 16px 24px;
 }
 
-.app-shell.docs-mode .docs-layout {
+.app-shell.fullpage-mode .docs-layout {
   grid-template-columns: 260px 1fr;
 }
 
-.app-shell.docs-mode .docs-content {
+.app-shell.fullpage-mode .docs-content {
   width: 100%;
   max-width: none;
   padding: 28px 40px;
@@ -2761,6 +2761,26 @@ html, body {
   scrollbar-color: #2A3544 #101419;
 }
 
-.app-shell.docs-mode .docs-content > * {
+.app-shell.fullpage-mode .docs-content > * {
   max-width: 980px;
+}
+
+.settings-page-view {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+}
+
+.settings-page-body {
+  flex: 1;
+  width: 100%;
+  padding: 24px 36px;
+  scrollbar-width: thin;
+  scrollbar-color: #2A3544 #101419;
+}
+
+.settings-page-body > * {
+  max-width: 1080px;
 }

@@ -307,6 +307,39 @@
             </div>
           </div>
         </section>
+
+        <!-- VIEW: SETTINGS ROUTE (/settings & /settings/:tab) -->
+        <section id="view-settings" class="view-pane settings-page-view hidden">
+          <div class="docs-page-shell">
+            <div class="settings-modal-header">
+              <div>
+                <div class="eyebrow">ULTRON · CONFIGURAÇÕES (/settings)</div>
+                <h2 id="settingsPageTitle" class="settings-modal-title">Configurações do Ambiente</h2>
+              </div>
+              <div class="settings-header-controls">
+                <div class="autonomy-switch" id="autonomySwitch" role="group" aria-label="Modo de Autonomia">
+                  <button data-mode="safe">safe</button>
+                  <button data-mode="assisted" class="active">assisted</button>
+                  <button data-mode="autonomous">auto</button>
+                </div>
+                <div class="active-ais-pill" id="activeAisPill">
+                  <span class="status-dot pass"></span>
+                  <span id="activeAisLabel">Carregando...</span>
+                </div>
+                <button class="btn-secondary small-btn" id="openTerminalQuickBtn" type="button">← Voltar ao Terminal</button>
+              </div>
+            </div>
+
+            <div class="settings-tabs" id="settingsTabs" role="tablist">
+              <button class="settings-tab active" data-settings-tab="providers" role="tab">Provedores &amp; Auth</button>
+              <button class="settings-tab" data-settings-tab="general" role="tab">Geral &amp; Terminal</button>
+              <button class="settings-tab" data-settings-tab="bridge" role="tab">MCP Bridge</button>
+              <button class="settings-tab" data-settings-tab="meta" role="tab">Memória, RAG &amp; Meta</button>
+            </div>
+
+            <div class="settings-body settings-page-body" id="settingsBody"></div>
+          </div>
+        </section>
       </main>
     </div>
   </div>
@@ -324,39 +357,6 @@
         </div>
       </div>
       <div class="settings-body" id="economyModalBody"></div>
-    </div>
-  </div>
-
-  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
-    <div class="settings-modal-card">
-      <div class="settings-modal-header">
-        <div>
-          <div class="eyebrow">ULTRON · CONFIGURAÇÕES</div>
-          <h2 id="settingsModalTitle" class="settings-modal-title">Configurações do Ambiente</h2>
-        </div>
-        <div class="settings-header-controls">
-          <button class="btn-secondary mono" id="openTerminalQuickBtn" title="Abrir Ultron Web Terminal (Ctrl+`)">&gt;_ Terminal</button>
-          <div class="autonomy-switch" id="autonomySwitch" role="group" aria-label="Modo de Autonomia">
-            <button data-mode="safe">safe</button>
-            <button data-mode="assisted" class="active">assisted</button>
-            <button data-mode="autonomous">auto</button>
-          </div>
-          <div class="active-ais-pill" id="activeAisPill">
-            <span class="status-dot pass"></span>
-            <span id="activeAisLabel">Carregando...</span>
-          </div>
-          <button class="term-instance-close" id="closeSettingsBtn" type="button" title="Fechar (Esc)" aria-label="Fechar configurações">×</button>
-        </div>
-      </div>
-
-      <div class="settings-tabs" id="settingsTabs" role="tablist">
-        <button class="settings-tab active" data-settings-tab="providers" role="tab">Provedores &amp; Auth</button>
-        <button class="settings-tab" data-settings-tab="general" role="tab">Geral &amp; Terminal</button>
-        <button class="settings-tab" data-settings-tab="bridge" role="tab">MCP Bridge</button>
-        <button class="settings-tab" data-settings-tab="meta" role="tab">Memória, RAG &amp; Meta</button>
-      </div>
-
-      <div class="settings-body" id="settingsBody"></div>
     </div>
   </div>
 
