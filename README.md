@@ -85,12 +85,16 @@ ultron bridge status
 
 ### 2. Instalação Leve — Apenas os MCPs (Sem Interface Web / Apenas Python)
 
-Se você (ou um colega) quiser usar **somente os servidores MCP** diretamente no Claude, Codex, Antigravity (`agy`), Cursor ou VS Code **sem instalar Node.js**:
+Se você (ou um colega) quiser usar **somente os servidores MCP** diretamente no Claude, ChatGPT/Codex, Gemini/Antigravity (`agy`), Cursor ou VS Code **sem instalar Node.js**:
 
 ```bash
 git clone https://github.com/AuronForge/ultron.git
+```
 
-# Exemplo para Claude CLI (escopo global com cwd dinâmico — funciona em qualquer projeto):
+Depois, registre os 2 servidores MCP (com `cwd` dinâmico — funciona automaticamente em qualquer projeto) na CLI que você usa, substituindo `/caminho/para/ultron` pelo caminho onde clonou o repositório:
+
+#### Claude CLI (`--scope user`)
+```bash
 claude mcp add --scope user ultron-memory-rag \
   -e PYTHONPATH=/caminho/para/ultron/services/memory-rag \
   -e PYTHONIOENCODING=utf-8 \
@@ -102,7 +106,33 @@ claude mcp add --scope user ultron-meta-harness \
   -- python -m ultron_eval.mcp_server
 ```
 
-> Veja todos os comandos prontos para **Codex**, **Antigravity (`agy`)**, **Cursor** e **VS Code** em [docs/mcp-standalone.md](./docs/mcp-standalone.md).
+#### ChatGPT / Codex CLI (`codex`)
+```bash
+codex mcp add ultron-memory-rag \
+  --env PYTHONPATH=/caminho/para/ultron/services/memory-rag \
+  --env PYTHONIOENCODING=utf-8 \
+  -- python -m ultron_memory.mcp_server
+
+codex mcp add ultron-meta-harness \
+  --env PYTHONPATH=/caminho/para/ultron/services/evaluator-meta \
+  --env PYTHONIOENCODING=utf-8 \
+  -- python -m ultron_eval.mcp_server
+```
+
+#### Gemini / Antigravity CLI (`agy`)
+```bash
+agy mcp add \
+  --env PYTHONPATH=/caminho/para/ultron/services/memory-rag \
+  --env PYTHONIOENCODING=utf-8 \
+  ultron-memory-rag -- python -m ultron_memory.mcp_server
+
+agy mcp add \
+  --env PYTHONPATH=/caminho/para/ultron/services/evaluator-meta \
+  --env PYTHONIOENCODING=utf-8 \
+  ultron-meta-harness -- python -m ultron_eval.mcp_server
+```
+
+> Veja também a configuração em JSON (`.mcp.json`) para **Cursor** e **VS Code** e o catálogo completo de tools em [docs/mcp-standalone.md](./docs/mcp-standalone.md).
 
 ---
 
