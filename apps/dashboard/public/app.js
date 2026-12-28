@@ -952,7 +952,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     } else if (view === "settings") {
       const tab = state.activeSettingsTab || "providers";
-      document.querySelectorAll("#settingsTabs .settings-tab").forEach((b) => {
+      document.querySelectorAll("#settingsTabs [data-settings-tab]").forEach((b) => {
         b.classList.toggle("active", b.dataset.settingsTab === tab);
       });
       void renderSettingsTab(tab);
