@@ -58,71 +58,19 @@ window.ULTRON_DOCS_SECTIONS = [
     `,
   },
   {
-    id: "usage",
-    title: "3. Guia de Uso",
-    kicker: "FLUXOS PRÁTICOS DO DIA A DIA",
-    subtitle: "Como extrair o máximo do Ultron na Web, na CLI e rodando múltiplas IAs juntas.",
+    id: "install",
+    title: "3. Instalação",
+    kicker: "INSTALAÇÃO COMPLETA, APENAS MCPs & ATUALIZAÇÃO",
+    subtitle: "Passo a passo para instalar o Ultron completo (CLI + Web + MCPs) ou apenas os servidores MCP em qualquer máquina.",
     html: `
-      <h4>A. Iniciando o Ultron Dashboard Web</h4>
-      <div class="docs-code-block"><pre><code>ultron ui --port 4310</code></pre><button class="docs-copy-btn" data-copy="ultron ui --port 4310">Copiar</button></div>
-      <ul>
-        <li><strong>Multi-Repositório (Workspaces):</strong> use o seletor ao lado da logo <strong>Ultron</strong> na topbar para alternar entre projetos reais do disco (ou clique em <em>+ Adicionar Pasta / Repositório → Explorar</em>). Cada repositório mantém seu próprio <code>.ultron/memory.sqlite</code>, RAG e terminais vivos em segundo plano.</li>
-        <li><strong>Matriz de terminais &amp; Reconexão pós-<code>F5</code>:</strong> alterne entre <code>1×1</code>, <code>1×2</code> e <code>2×2</code>. Acima de 4 terminais, novas abas são criadas automaticamente. Ao dar <code>F5</code>, abas, nomes personalizados e processos ConPTY vivos (<code>claude</code>, <code>codex</code>, <code>agy</code>) são reconectados automaticamente!</li>
-        <li><strong>Broadcast Mode &amp; Sidebar Redimensionável:</strong> clique em <code>📡 Broadcast: OFF/ON</code> para enviar um comando a todos os terminais visíveis na aba ao mesmo tempo, e arraste a divisória vertical da barra lateral para ajustar a largura (duplo clique reseta para <code>340px</code>).</li>
-        <li><strong>Favoritos &amp; Projetos:</strong> clique na estrela (<code>☆</code>) para fixar chats em <em>★ FAVORITOS</em>, crie pastas em <em>PROJETOS (+ Novo)</em>, mova chats clicando em <code>+ projeto</code> e renomeie com duplo clique ou ícone de lápis.</li>
-        <li><strong>Ações rápidas:</strong> clique em <code>⚡ Ações rápidas ▾</code> para rodar <code>ultron claude</code>, <code>orchestrate --demo</code>, <code>bridge status</code>, <code>auth status</code>, <code>models</code> ou <code>git status</code> em 1 clique.</li>
-      </ul>
-
-      <h4>B. Fluxo Econômico com Claude + Meta-Harness + MCP</h4>
-      <div class="docs-code-block"><pre><code># Abre o Claude nativo já escolhendo Haiku/Sonnet/Opus + contexto compacto DLP + 2 MCPs
-ultron claude "corrigir typo na documentação"
-
-# Ou abra no modo interativo padrão (Sonnet + 2 MCPs plugados)
-ultron claude</code></pre><button class="docs-copy-btn" data-copy="ultron claude">Copiar</button></div>
-      <p>Dentro do próprio Claude, você pode pedir:</p>
-      <ul>
-        <li><em>"Use o MCP do Ultron para buscar nossas decisões arquiteturais."</em></li>
-        <li><em>"Delegue para o Gemini resumir os arquivos de docs usando <code>ultron_delegate</code>."</em></li>
-        <li><em>"Avalie minha entrega com <code>ultron_evaluate</code> e salve um checkpoint."</em></li>
-      </ul>
-
-      <h4>C. Handoff sem Perda de Contexto (Claude → Codex → Gemini)</h4>
-      <div class="docs-code-block"><pre><code># 1. Salvar checkpoint atual (ou automático pelo hook SessionEnd)
-ultron checkpoint "Auth OAuth concluída; faltam testes E2E" --provider claude --next "Criar testes E2E no Codex"
-
-# 2. Gerar Context Pack sanitizado (DLP) pronto para colar ou continuar
-ultron handoff --to codex --task "Implementar testes E2E de OAuth" --copy
-
-# 3. Ou retomar uma sessão multi-dia em qualquer terminal
-ultron sessions
-ultron resume</code></pre><button class="docs-copy-btn" data-copy="ultron sessions">Copiar</button></div>
-
-      <h4>D. Execução Direta & Orquestração Paralela via CLI</h4>
-      <div class="docs-code-block"><pre><code># Pergunta ou tarefa direta (respeita interactionStyle: direct | conversational)
-ultron "Crie um script PowerShell para limpar logs antigos"
-
-# Rodar tarefa com roteamento automático, fallback de quota e Quality Gate
-ultron run "Refatorar camada de cache" --fallback --validate --cmd "npm.cmd test"
-
-# Orquestração paralela multi-IA (com Git Worktrees isoladas)
-ultron orchestrate --demo --judge</code></pre><button class="docs-copy-btn" data-copy="ultron orchestrate --demo --judge">Copiar</button></div>
-    `,
-  },
-  {
-    id: "mcp-standalone",
-    title: "4. Usando Apenas os MCPs",
-    kicker: "MODO HEADLESS / SEM INTERFACE WEB",
-    subtitle: "Passo a passo completo para qualquer pessoa baixar o Ultron do GitHub e usar somente os MCPs no Claude, Codex, Gemini/Antigravity ou IDEs.",
-    html: `
-      <p>Você <strong>não precisa</strong> rodar a interface web (<code>ultron ui</code>) para aproveitar o cérebro do Ultron. Os dois servidores MCP são processos Python <strong>zero-dependency</strong> (usam apenas a biblioteca padrão do Python 3.10+) que se comunicam via <code>stdio</code> (JSON-RPC 2.0).</p>
+      <p>Use o <strong>Git Bash</strong> no Windows (recomendado) ou Bash/Zsh no macOS/Linux. Você pode instalar o <strong>Ultron completo</strong> (Dashboard Web + CLI + MCPs) ou usar <strong>somente os servidores MCP</strong> sem abrir a interface web.</p>
 
       <h4>Passo 1 — Baixar o Ultron do GitHub</h4>
-      <p>Primeiro, clone o repositório público na sua máquina (recomendado usar <strong>Git Bash</strong> no Windows, ou Bash/Zsh no macOS/Linux):</p>
       <div class="docs-code-block"><pre><code>git clone https://github.com/AuronForge/ultron.git
 cd ultron</code></pre><button class="docs-copy-btn" data-copy="git clone https://github.com/AuronForge/ultron.git && cd ultron">Copiar</button></div>
 
-      <h4>Opção A — Instalação Automática em 1 Comando (Recomendado · Python 3.10+ e Node.js 22+)</h4>
-      <p>Compila o CLI e registra os 2 MCPs <strong>globalmente com <code>cwd</code> dinâmico</strong> (<code>--scope user</code> no Claude, além de Codex e Antigravity <code>agy</code>). Depois disso, ao abrir <code>claude</code>, <code>codex</code> ou <code>agy</code> em <strong>qualquer projeto</strong>, ambos os MCPs conectam automaticamente ao <code>.ultron/memory.sqlite</code> daquele repositório:</p>
+      <h4>Opção A — Instalação Completa + MCPs Globais (Recomendado · Python 3.10+ e Node.js 22+)</h4>
+      <p>Compila o CLI e o Dashboard Web e registra os 2 MCPs <strong>globalmente com <code>cwd</code> dinâmico</strong> (<code>--scope user</code> no Claude, além de Codex e Antigravity <code>agy</code>). Depois disso, ao abrir <code>claude</code>, <code>codex</code> ou <code>agy</code> em <strong>qualquer projeto</strong>, ambos os MCPs conectam automaticamente ao <code>.ultron/memory.sqlite</code> daquele repositório:</p>
       <div class="docs-code-block"><pre><code># 1. Instalar dependências, compilar e linkar o comando global \`ultron\`
 NODE_OPTIONS=--use-system-ca npm install
 npm run build
@@ -135,7 +83,7 @@ ultron bridge install all
 # 3. Conferir status
 ultron bridge status</code></pre><button class="docs-copy-btn" data-copy="ultron bridge install all">Copiar</button></div>
 
-      <h4>Opção B — Apenas Python 3.10+ (Sem Node.js / Zero <code>npm install</code>)</h4>
+      <h4>Opção B — Apenas os MCPs (Python 3.10+, sem Node.js / sem Interface Web)</h4>
       <p>Substitua <code>&lt;CAMINHO_DO_ULTRON&gt;</code> pelo caminho absoluto onde você clonou o repositório (ex.: <code>/d/projetos/ultron</code> no Git Bash ou <code>~/ultron</code> no macOS/Linux). <em>Nota: todas as 20+ tools funcionam 100%; apenas <code>ultron_delegate</code> exige a Opção A (Node compilado).</em></p>
 
       <p><strong>1. Claude CLI (global para todos os projetos):</strong></p>
@@ -193,12 +141,11 @@ agy mcp add \\
   }
 }</code></pre><button class="docs-copy-btn" data-copy="ultron mcp-config">Copiar comando mcp-config</button></div>
 
-      <h4>Como confirmar que está funcionando</h4>
-      <ul>
-        <li><strong>Claude CLI:</strong> abra <code>claude</code> em qualquer projeto e digite <code>/mcp</code> (ambos devem aparecer como <em>Connected</em>).</li>
-        <li><strong>Codex CLI:</strong> rode <code>codex mcp list</code>.</li>
-        <li><strong>Antigravity CLI:</strong> rode <code>agy mcp list</code>.</li>
-      </ul>
+      <h4>Como Atualizar o Ultron</h4>
+      <p>Atualizar preserva 100% dos seus dados locais (<code>.ultron/*.sqlite</code>, <code>~/.ultron/config.json</code> e <code>~/.ultron/workspaces.json</code>):</p>
+      <div class="docs-code-block"><pre><code>git checkout main && git pull origin main --tags
+NODE_OPTIONS=--use-system-ca npm install && npm run build
+ultron bridge install all</code></pre><button class="docs-copy-btn" data-copy="git checkout main && git pull origin main --tags">Copiar</button></div>
 
       <h4>Catálogo das Tools MCP disponíveis dentro da sua IA</h4>
       <table class="docs-table">
@@ -208,6 +155,58 @@ agy mcp add \\
           <tr><td><code>ultron-meta-harness</code></td><td><code>ultron_route</code>, <code>ultron_evaluate</code>, <code>ultron_telemetry</code>, <code>ultron_calibrate</code>, <code>ultron_delegate</code>, <code>ultron_usage_report</code></td><td>Roteamento calibrado, escolha de modelo econômico, Quality Gate 0–100, delegação e relatório de economia/quota</td></tr>
         </tbody>
       </table>
+    `,
+  },
+  {
+    id: "usage",
+    title: "4. Guia de Uso",
+    kicker: "FLUXOS PRÁTICOS DO DIA A DIA",
+    subtitle: "Como extrair o máximo do Ultron na Web, na CLI e rodando múltiplas IAs juntas.",
+    html: `
+      <h4>A. Iniciando o Ultron Dashboard Web</h4>
+      <div class="docs-code-block"><pre><code>ultron ui --port 4310</code></pre><button class="docs-copy-btn" data-copy="ultron ui --port 4310">Copiar</button></div>
+      <ul>
+        <li><strong>Multi-Repositório (Workspaces):</strong> use o seletor ao lado da logo <strong>Ultron</strong> na topbar para alternar entre projetos reais do disco (ou clique em <em>+ Adicionar Pasta / Repositório → Explorar</em>). Cada repositório mantém seu próprio <code>.ultron/memory.sqlite</code>, RAG e terminais vivos em segundo plano.</li>
+        <li><strong>Matriz de terminais &amp; Reconexão pós-<code>F5</code>:</strong> alterne entre <code>1×1</code>, <code>1×2</code> e <code>2×2</code>. Acima de 4 terminais, novas abas são criadas automaticamente. Ao dar <code>F5</code>, abas, nomes personalizados e processos ConPTY vivos (<code>claude</code>, <code>codex</code>, <code>agy</code>) são reconectados automaticamente!</li>
+        <li><strong>Broadcast Mode &amp; Sidebar Redimensionável:</strong> clique em <code>📡 Broadcast: OFF/ON</code> para enviar um comando a todos os terminais visíveis na aba ao mesmo tempo, e arraste a divisória vertical da barra lateral para ajustar a largura (duplo clique reseta para <code>340px</code>).</li>
+        <li><strong>Favoritos &amp; Projetos:</strong> clique na estrela (<code>☆</code>) para fixar chats em <em>★ FAVORITOS</em>, crie pastas em <em>PROJETOS (+ Novo)</em>, mova chats clicando em <code>+ projeto</code> e renomeie com duplo clique ou ícone de lápis.</li>
+        <li><strong>Ações rápidas:</strong> clique em <code>⚡ Ações rápidas ▾</code> para rodar <code>ultron claude</code>, <code>orchestrate --demo</code>, <code>bridge status</code>, <code>auth status</code>, <code>models</code> ou <code>git status</code> em 1 clique.</li>
+      </ul>
+
+      <h4>B. Fluxo Econômico com Claude + Meta-Harness + MCP</h4>
+      <div class="docs-code-block"><pre><code># Abre o Claude nativo já escolhendo Haiku/Sonnet/Opus + contexto compacto DLP + 2 MCPs
+ultron claude "corrigir typo na documentação"
+
+# Ou abra no modo interativo padrão (Sonnet + 2 MCPs plugados)
+ultron claude</code></pre><button class="docs-copy-btn" data-copy="ultron claude">Copiar</button></div>
+      <p>Dentro do próprio Claude, digite <code>/mcp</code> para confirmar os 2 MCPs conectados e peça:</p>
+      <ul>
+        <li><em>"Use o MCP do Ultron para buscar nossas decisões arquiteturais."</em></li>
+        <li><em>"Delegue para o Gemini resumir os arquivos de docs usando <code>ultron_delegate</code>."</em></li>
+        <li><em>"Avalie minha entrega com <code>ultron_evaluate</code> e salve um checkpoint."</em></li>
+      </ul>
+
+      <h4>C. Handoff sem Perda de Contexto (Claude → Codex → Gemini)</h4>
+      <div class="docs-code-block"><pre><code># 1. Salvar checkpoint atual (ou automático pelo hook SessionEnd)
+ultron checkpoint "Auth OAuth concluída; faltam testes E2E" --provider claude --next "Criar testes E2E no Codex"
+
+# 2. Gerar Context Pack sanitizado (DLP) pronto para colar ou continuar
+ultron handoff --to codex --task "Implementar testes E2E de OAuth" --copy
+
+# 3. Ou retomar uma sessão multi-dia em qualquer terminal
+ultron sessions
+ultron resume</code></pre><button class="docs-copy-btn" data-copy="ultron sessions">Copiar</button></div>
+
+      <h4>D. Execução Direta, Modo Adaptativo (<code>auto</code>) &amp; Orquestração Paralela</h4>
+      <div class="docs-code-block"><pre><code># Modo adaptativo (padrão): pedidos objetivos vão direto; pedidos abertos fazem 1–3 perguntas antes
+ultron "Qual o comando git para desfazer o último commit?"
+ultron "Crie uma mensagem de natal para a minha esposa"
+
+# Rodar tarefa com roteamento automático, fallback de quota e Quality Gate
+ultron run "Refatorar camada de cache" --fallback --validate --cmd "npm test"
+
+# Orquestração paralela multi-IA (com Git Worktrees isoladas)
+ultron orchestrate --demo --judge</code></pre><button class="docs-copy-btn" data-copy="ultron orchestrate --demo --judge">Copiar</button></div>
     `,
   },
   {
