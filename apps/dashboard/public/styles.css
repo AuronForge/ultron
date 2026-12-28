@@ -2754,5 +2754,13 @@ html, body {
 }
 
 .app-shell.docs-mode .docs-content {
+  width: 100%;
+  max-width: none;
+  padding: 28px 40px;
+  scrollbar-width: thin;
+  scrollbar-color: #2A3544 #101419;
+}
+
+.app-shell.docs-mode .docs-content > * {
   max-width: 980px;
 }
