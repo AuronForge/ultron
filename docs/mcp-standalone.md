@@ -7,21 +7,32 @@ Você **não precisa** abrir o Dashboard Web (`ultron ui`) para usar o cérebro 
 - **Gemini / Antigravity CLI** (`agy`)
 - **IDEs compatíveis com MCP** (Cursor, VS Code, Windsurf, etc.)
 
----
-
-## Pré-requisitos
-
-- **Python 3.10+** disponível no `PATH` (`python --version`)
-- **Node.js 20+** *(opcional — necessário apenas se você quiser usar o instalador `ultron bridge` ou a tool `ultron_delegate`)*
+> **Recomendação no Windows:** use o **Git Bash** (já incluso no Git for Windows).
 
 ---
 
-## Opção 1 — Instalação Global em 1 Comando (Recomendado)
+## Passo 1 — Baixar o Ultron do GitHub
 
-O instalador registra os dois servidores MCP **globalmente com `cwd` dinâmico** (`--scope user` em `~/.claude.json` no Claude, além do Codex e do Antigravity `agy`). Isso significa que ao abrir `claude`, `codex` ou `agy` em **qualquer repositório da sua máquina**, ambos os MCPs conectam automaticamente ao `.ultron/memory.sqlite` e `.ultron/telemetry.sqlite` **do repositório atual**!
+Em qualquer máquina nova, primeiro clone o repositório oficial:
 
 ```bash
-# Instala ambos os MCPs globalmente no Claude, ChatGPT/Codex e Gemini/Antigravity
+git clone https://github.com/AuronForge/ultron.git
+cd ultron
+```
+
+---
+
+## Opção A — Instalação Automática Global (Recomendado · Python 3.10+ e Node.js 22+)
+
+Compila o CLI e registra os 2 MCPs **globalmente com `cwd` dinâmico** (`--scope user` em `~/.claude.json` no Claude, além do Codex e do Antigravity `agy`). Depois disso, ao abrir `claude`, `codex` ou `agy` em **qualquer projeto da sua máquina**, ambos os MCPs conectam automaticamente ao `.ultron/memory.sqlite` e `.ultron/telemetry.sqlite` **do repositório atual**.
+
+```bash
+# 1. Instalar dependências, compilar e linkar o comando global `ultron`
+NODE_OPTIONS=--use-system-ca npm install
+npm run build
+npm link --workspace=@ultron/cli
+
+# 2. Registrar os 2 MCPs globalmente no Claude, ChatGPT/Codex e Gemini/Antigravity
 ultron bridge install all
 
 # Ou instale em apenas um provedor:
@@ -29,7 +40,7 @@ ultron bridge install claude
 ultron bridge install codex
 ultron bridge install gemini
 
-# Conferir status em todos os provedores:
+# 3. Conferir status em todos os provedores:
 ultron bridge status
 
 # Remover quando desejar:
@@ -40,42 +51,72 @@ No **Claude CLI**, `ultron bridge install claude` também configura os hooks zer
 
 ---
 
-## Opção 2 — Configuração Manual (Sem Usar o CLI do Ultron)
+## Opção B — Apenas Python 3.10+ (Sem Node.js / Zero `npm install`)
 
-Substitua `<ULTRON_REPO>` pelo caminho absoluto onde você clonou o Ultron (ex.: `D:/workspace/git/projetos/Ultron`).
+Substitua `<CAMINHO_DO_ULTRON>` pelo caminho absoluto onde você clonou o repositório (ex.: `/d/projetos/ultron` no Git Bash ou `~/ultron` no macOS/Linux).
 
-### 1. Claude CLI / Cursor / VS Code / Windsurf (`.mcp.json`)
+> *Nota:* sem compilar o Node.js, todas as 20+ tools de Memória, Sessões, Projetos, RAG, Router, Quality Gate, Telemetria, Calibração e Economia funcionam 100%; apenas `ultron_delegate` exige a Opção A.
 
-Crie ou mescle no `.mcp.json` da raiz do seu projeto:
+### 1. Claude CLI (escopo global para todos os projetos)
+
+```bash
+claude mcp add --scope user ultron-memory-rag \
+  -e PYTHONPATH=<CAMINHO_DO_ULTRON>/services/memory-rag \
+  -e PYTHONIOENCODING=utf-8 \
+  -- python -m ultron_memory.mcp_server
+
+claude mcp add --scope user ultron-meta-harness \
+  -e PYTHONPATH=<CAMINHO_DO_ULTRON>/services/evaluator-meta \
+  -e PYTHONIOENCODING=utf-8 \
+  -- python -m ultron_eval.mcp_server
+```
+
+### 2. ChatGPT / Codex CLI (`codex`)
+
+```bash
+codex mcp add ultron-memory-rag \
+  --env PYTHONPATH=<CAMINHO_DO_ULTRON>/services/memory-rag \
+  --env PYTHONIOENCODING=utf-8 \
+  -- python -m ultron_memory.mcp_server
+
+codex mcp add ultron-meta-harness \
+  --env PYTHONPATH=<CAMINHO_DO_ULTRON>/services/evaluator-meta \
+  --env PYTHONIOENCODING=utf-8 \
+  -- python -m ultron_eval.mcp_server
+```
+
+### 3. Gemini / Antigravity CLI (`agy`)
+
+```bash
+agy mcp add \
+  --env PYTHONPATH=<CAMINHO_DO_ULTRON>/services/memory-rag \
+  --env PYTHONIOENCODING=utf-8 \
+  ultron-memory-rag -- python -m ultron_memory.mcp_server
+
+agy mcp add \
+  --env PYTHONPATH=<CAMINHO_DO_ULTRON>/services/evaluator-meta \
+  --env PYTHONIOENCODING=utf-8 \
+  ultron-meta-harness -- python -m ultron_eval.mcp_server
+```
+
+### 4. Cursor / VS Code / Windsurf (`.mcp.json` na raiz do projeto)
 
 ```json
 {
   "mcpServers": {
     "ultron-memory-rag": {
       "command": "python",
-      "args": [
-        "-m",
-        "ultron_memory.mcp_server",
-        "--db",
-        "./.ultron/memory.sqlite",
-        "--project-root",
-        "."
-      ],
+      "args": ["-m", "ultron_memory.mcp_server"],
       "env": {
-        "PYTHONPATH": "<ULTRON_REPO>/services/memory-rag",
+        "PYTHONPATH": "<CAMINHO_DO_ULTRON>/services/memory-rag",
         "PYTHONIOENCODING": "utf-8"
       }
     },
     "ultron-meta-harness": {
       "command": "python",
-      "args": [
-        "-m",
-        "ultron_eval.mcp_server",
-        "--project-root",
-        "."
-      ],
+      "args": ["-m", "ultron_eval.mcp_server"],
       "env": {
-        "PYTHONPATH": "<ULTRON_REPO>/services/evaluator-meta",
+        "PYTHONPATH": "<CAMINHO_DO_ULTRON>/services/evaluator-meta",
         "PYTHONIOENCODING": "utf-8"
       }
     }
@@ -83,39 +124,13 @@ Crie ou mescle no `.mcp.json` da raiz do seu projeto:
 }
 ```
 
-> Dica: você também pode gerar esse JSON pronto com os caminhos da sua máquina rodando `ultron mcp-config`.
+---
 
-### 2. ChatGPT / Codex CLI (`codex`)
+## Como Verificar se Está Funcionando
 
-```bash
-codex mcp add ultron-memory-rag \
-  --env PYTHONPATH=<ULTRON_REPO>/services/memory-rag \
-  --env PYTHONIOENCODING=utf-8 \
-  -- python -m ultron_memory.mcp_server --db ./.ultron/memory.sqlite --project-root .
-
-codex mcp add ultron-meta-harness \
-  --env PYTHONPATH=<ULTRON_REPO>/services/evaluator-meta \
-  --env PYTHONIOENCODING=utf-8 \
-  -- python -m ultron_eval.mcp_server --project-root .
-
-codex mcp list
-```
-
-### 3. Gemini / Antigravity CLI (`agy`)
-
-```bash
-agy mcp add \
-  --env PYTHONPATH=<ULTRON_REPO>/services/memory-rag \
-  --env PYTHONIOENCODING=utf-8 \
-  ultron-memory-rag -- python -m ultron_memory.mcp_server --db ./.ultron/memory.sqlite --project-root .
-
-agy mcp add \
-  --env PYTHONPATH=<ULTRON_REPO>/services/evaluator-meta \
-  --env PYTHONIOENCODING=utf-8 \
-  ultron-meta-harness -- python -m ultron_eval.mcp_server --project-root .
-
-agy mcp list
-```
+- **No Claude CLI:** abra `claude` em qualquer projeto e digite `/mcp` — você verá `ultron-memory-rag` e `ultron-meta-harness` como `Connected`.
+- **No Codex CLI:** rode `codex mcp list`.
+- **No Antigravity CLI:** rode `agy mcp list`.
 
 ---
 
@@ -145,11 +160,3 @@ agy mcp list
 | `ultron_calibrate` | Recalcula os boosts (`-10..+10`) aprendidos pelo Meta-Harness |
 | `ultron_delegate` | Delega uma subtarefa isolada para `codex` ou `gemini` poupando contexto e quota da sessão atual |
 | `ultron_usage_report` | Consulta consumo estimado, tokens economizados e alertas ativos do Quota Guard |
-
----
-
-## Como Verificar se Está Funcionando
-
-- **No Claude CLI:** digite `/mcp` — você verá `ultron-memory-rag` e `ultron-meta-harness` conectados.
-- **No Codex CLI:** rode `codex mcp list`.
-- **No Antigravity CLI:** rode `agy mcp list`.

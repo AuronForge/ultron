@@ -112,59 +112,93 @@ ultron orchestrate --demo --judge</code></pre><button class="docs-copy-btn" data
     id: "mcp-standalone",
     title: "4. Usando Apenas os MCPs",
     kicker: "MODO HEADLESS / SEM INTERFACE WEB",
-    subtitle: "Como instalar e usar somente os servidores MCP do Ultron no Claude, Codex, Gemini/Antigravity ou IDEs.",
+    subtitle: "Passo a passo completo para qualquer pessoa baixar o Ultron do GitHub e usar somente os MCPs no Claude, Codex, Gemini/Antigravity ou IDEs.",
     html: `
       <p>Você <strong>não precisa</strong> rodar a interface web (<code>ultron ui</code>) para aproveitar o cérebro do Ultron. Os dois servidores MCP são processos Python <strong>zero-dependency</strong> (usam apenas a biblioteca padrão do Python 3.10+) que se comunicam via <code>stdio</code> (JSON-RPC 2.0).</p>
 
-      <h4>Pré-requisitos mínimos</h4>
-      <ul>
-        <li><strong>Python 3.10+</strong> disponível no <code>PATH</code> (<code>python --version</code>).</li>
-        <li><strong>Node.js 20+</strong> apenas se quiser usar o instalador automático <code>ultron bridge</code> e a tool <code>ultron_delegate</code>.</li>
-      </ul>
+      <h4>Passo 1 — Baixar o Ultron do GitHub</h4>
+      <p>Primeiro, clone o repositório público na sua máquina (recomendado usar <strong>Git Bash</strong> no Windows, ou Bash/Zsh no macOS/Linux):</p>
+      <div class="docs-code-block"><pre><code>git clone https://github.com/AuronForge/ultron.git
+cd ultron</code></pre><button class="docs-copy-btn" data-copy="git clone https://github.com/AuronForge/ultron.git && cd ultron">Copiar</button></div>
 
-      <h4>Opção 1 — Instalação global em 1 comando (Recomendado)</h4>
-      <p>O instalador registra os dois MCPs <strong>globalmente com <code>cwd</code> dinâmico</strong> (<code>--scope user</code> no Claude, além de Codex e Antigravity <code>agy</code>). Assim, basta abrir <code>claude</code>, <code>codex</code> ou <code>agy</code> em <strong>qualquer repositório da sua máquina</strong> e ambos os MCPs já conectam automaticamente ao <code>.ultron/memory.sqlite</code> daquele projeto!</p>
-      <div class="docs-code-block"><pre><code># Instala ambos os MCPs globalmente no Claude, ChatGPT/Codex e Gemini/Antigravity
+      <h4>Opção A — Instalação Automática em 1 Comando (Recomendado · Python 3.10+ e Node.js 22+)</h4>
+      <p>Compila o CLI e registra os 2 MCPs <strong>globalmente com <code>cwd</code> dinâmico</strong> (<code>--scope user</code> no Claude, além de Codex e Antigravity <code>agy</code>). Depois disso, ao abrir <code>claude</code>, <code>codex</code> ou <code>agy</code> em <strong>qualquer projeto</strong>, ambos os MCPs conectam automaticamente ao <code>.ultron/memory.sqlite</code> daquele repositório:</p>
+      <div class="docs-code-block"><pre><code># 1. Instalar dependências, compilar e linkar o comando global \`ultron\`
+NODE_OPTIONS=--use-system-ca npm install
+npm run build
+npm link --workspace=@ultron/cli
+
+# 2. Registrar os 2 MCPs globalmente (Claude, Codex e Gemini/Antigravity)
 ultron bridge install all
+# (ou apenas um: ultron bridge install claude | codex | gemini)
 
-# Ou escolha um provedor específico:
-ultron bridge install claude
-ultron bridge install codex
-ultron bridge install gemini
-
-# Verificar status em todos os provedores:
+# 3. Conferir status
 ultron bridge status</code></pre><button class="docs-copy-btn" data-copy="ultron bridge install all">Copiar</button></div>
 
-      <h4>Opção 2 — Configuração Manual (sem usar o CLI do Ultron)</h4>
-      <p><strong>1. Claude CLI / Cursor / VS Code / Windsurf</strong> — adicione ao arquivo <code>.mcp.json</code> na raiz do projeto (ajuste o caminho do repositório Ultron):</p>
+      <h4>Opção B — Apenas Python 3.10+ (Sem Node.js / Zero <code>npm install</code>)</h4>
+      <p>Substitua <code>&lt;CAMINHO_DO_ULTRON&gt;</code> pelo caminho absoluto onde você clonou o repositório (ex.: <code>/d/projetos/ultron</code> no Git Bash ou <code>~/ultron</code> no macOS/Linux). <em>Nota: todas as 20+ tools funcionam 100%; apenas <code>ultron_delegate</code> exige a Opção A (Node compilado).</em></p>
+
+      <p><strong>1. Claude CLI (global para todos os projetos):</strong></p>
+      <div class="docs-code-block"><pre><code>claude mcp add --scope user ultron-memory-rag \\
+  -e PYTHONPATH=&lt;CAMINHO_DO_ULTRON&gt;/services/memory-rag \\
+  -e PYTHONIOENCODING=utf-8 \\
+  -- python -m ultron_memory.mcp_server
+
+claude mcp add --scope user ultron-meta-harness \\
+  -e PYTHONPATH=&lt;CAMINHO_DO_ULTRON&gt;/services/evaluator-meta \\
+  -e PYTHONIOENCODING=utf-8 \\
+  -- python -m ultron_eval.mcp_server</code></pre><button class="docs-copy-btn" data-copy="claude mcp list">Copiar verificação</button></div>
+
+      <p><strong>2. ChatGPT / Codex CLI (<code>codex</code>):</strong></p>
+      <div class="docs-code-block"><pre><code>codex mcp add ultron-memory-rag \\
+  --env PYTHONPATH=&lt;CAMINHO_DO_ULTRON&gt;/services/memory-rag \\
+  --env PYTHONIOENCODING=utf-8 \\
+  -- python -m ultron_memory.mcp_server
+
+codex mcp add ultron-meta-harness \\
+  --env PYTHONPATH=&lt;CAMINHO_DO_ULTRON&gt;/services/evaluator-meta \\
+  --env PYTHONIOENCODING=utf-8 \\
+  -- python -m ultron_eval.mcp_server</code></pre><button class="docs-copy-btn" data-copy="codex mcp list">Copiar verificação</button></div>
+
+      <p><strong>3. Gemini / Antigravity CLI (<code>agy</code>):</strong></p>
+      <div class="docs-code-block"><pre><code>agy mcp add \\
+  --env PYTHONPATH=&lt;CAMINHO_DO_ULTRON&gt;/services/memory-rag \\
+  --env PYTHONIOENCODING=utf-8 \\
+  ultron-memory-rag -- python -m ultron_memory.mcp_server
+
+agy mcp add \\
+  --env PYTHONPATH=&lt;CAMINHO_DO_ULTRON&gt;/services/evaluator-meta \\
+  --env PYTHONIOENCODING=utf-8 \\
+  ultron-meta-harness -- python -m ultron_eval.mcp_server</code></pre><button class="docs-copy-btn" data-copy="agy mcp list">Copiar verificação</button></div>
+
+      <p><strong>4. Cursor / VS Code / Windsurf (<code>.mcp.json</code> na raiz do projeto):</strong></p>
       <div class="docs-code-block"><pre><code>{
   "mcpServers": {
     "ultron-memory-rag": {
       "command": "python",
-      "args": ["-m", "ultron_memory.mcp_server", "--db", "./.ultron/memory.sqlite", "--project-root", "."],
+      "args": ["-m", "ultron_memory.mcp_server"],
       "env": {
-        "PYTHONPATH": "D:/workspace/git/projetos/Ultron/services/memory-rag",
+        "PYTHONPATH": "&lt;CAMINHO_DO_ULTRON&gt;/services/memory-rag",
         "PYTHONIOENCODING": "utf-8"
       }
     },
     "ultron-meta-harness": {
       "command": "python",
-      "args": ["-m", "ultron_eval.mcp_server", "--project-root", "."],
+      "args": ["-m", "ultron_eval.mcp_server"],
       "env": {
-        "PYTHONPATH": "D:/workspace/git/projetos/Ultron/services/evaluator-meta",
+        "PYTHONPATH": "&lt;CAMINHO_DO_ULTRON&gt;/services/evaluator-meta",
         "PYTHONIOENCODING": "utf-8"
       }
     }
   }
 }</code></pre><button class="docs-copy-btn" data-copy="ultron mcp-config">Copiar comando mcp-config</button></div>
 
-      <p><strong>2. ChatGPT / Codex CLI (<code>codex</code>):</strong></p>
-      <div class="docs-code-block"><pre><code>codex mcp add ultron-memory-rag --env PYTHONPATH=D:/workspace/git/projetos/Ultron/services/memory-rag --env PYTHONIOENCODING=utf-8 -- python -m ultron_memory.mcp_server --db ./.ultron/memory.sqlite --project-root .
-codex mcp add ultron-meta-harness --env PYTHONPATH=D:/workspace/git/projetos/Ultron/services/evaluator-meta --env PYTHONIOENCODING=utf-8 -- python -m ultron_eval.mcp_server --project-root .</code></pre><button class="docs-copy-btn" data-copy="ultron bridge install codex">Copiar via bridge</button></div>
-
-      <p><strong>3. Gemini / Antigravity CLI (<code>agy</code>):</strong></p>
-      <div class="docs-code-block"><pre><code>agy mcp add --env PYTHONPATH=D:/workspace/git/projetos/Ultron/services/memory-rag --env PYTHONIOENCODING=utf-8 ultron-memory-rag -- python -m ultron_memory.mcp_server --db ./.ultron/memory.sqlite --project-root .
-agy mcp add --env PYTHONPATH=D:/workspace/git/projetos/Ultron/services/evaluator-meta --env PYTHONIOENCODING=utf-8 ultron-meta-harness -- python -m ultron_eval.mcp_server --project-root .</code></pre><button class="docs-copy-btn" data-copy="ultron bridge install gemini">Copiar via bridge</button></div>
+      <h4>Como confirmar que está funcionando</h4>
+      <ul>
+        <li><strong>Claude CLI:</strong> abra <code>claude</code> em qualquer projeto e digite <code>/mcp</code> (ambos devem aparecer como <em>Connected</em>).</li>
+        <li><strong>Codex CLI:</strong> rode <code>codex mcp list</code>.</li>
+        <li><strong>Antigravity CLI:</strong> rode <code>agy mcp list</code>.</li>
+      </ul>
 
       <h4>Catálogo das Tools MCP disponíveis dentro da sua IA</h4>
       <table class="docs-table">
