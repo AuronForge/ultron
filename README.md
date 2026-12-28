@@ -43,7 +43,9 @@ O **Ultron** resolve essas dores mantendo o estado do projeto em **dois servidor
 | :--- | :---: | :--- |
 | **Python** | `3.10+` | Servidores MCP (`ultron-memory-rag` e `ultron-meta-harness`) — **zero dependências externas** |
 | **Node.js** | `22.x+` | CLI `ultron`, Dashboard Web (`ultron ui`), `ultron bridge` e `ultron_delegate` |
-| **Git** | `2.30+` | Worktrees isoladas, detecção de branch e Git Bash (no Windows) |
+| **Git (+ Git Bash)** | `2.30+` | Worktrees isoladas, detecção de branch e **terminal recomendado no Windows** |
+
+> **Recomendação no Windows:** use o **Git Bash** (já incluso no Git for Windows) para rodar os comandos `ultron`, `npm`, `claude`, `codex` e `agy` diretamente sem `.cmd`, com cores ANSI completas e autocomplete POSIX. Caso rode no PowerShell ou CMD, o Ultron exibirá um aviso sugerindo o Git Bash.
 
 ---
 
@@ -51,34 +53,22 @@ O **Ultron** resolve essas dores mantendo o estado do projeto em **dois servidor
 
 ### 1. Instalação Completa (CLI + Dashboard Web + MCPs)
 
-#### Windows (PowerShell)
-```powershell
+#### Git Bash (Windows — Recomendado) / macOS / Linux
+```bash
 # 1. Clonar o repositório
 git clone https://github.com/AuronForge/ultron.git
 cd ultron
 
-# 2. Instalar dependências (use --use-system-ca se houver proxy/CA corporativa)
-$env:NODE_OPTIONS = '--use-system-ca'
-npm.cmd install
+# 2. Instalar dependências (no Windows com proxy/CA corporativa, use NODE_OPTIONS=--use-system-ca)
+NODE_OPTIONS=--use-system-ca npm install
 
 # 3. Compilar todos os pacotes (shared, harness, dashboard e cli)
-npm.cmd run build
+npm run build
 
 # 4. Instalar o comando global `ultron`
-npm.cmd link --workspace=@ultron/cli
+npm link --workspace=@ultron/cli
 
 # 5. Conectar os 2 MCPs globalmente no Claude, Codex e Gemini/Antigravity (agy)
-ultron.cmd bridge install all
-ultron.cmd bridge status
-```
-
-#### macOS / Linux (Bash / Zsh)
-```bash
-git clone https://github.com/AuronForge/ultron.git
-cd ultron
-npm install
-npm run build
-npm link --workspace=@ultron/cli
 ultron bridge install all
 ultron bridge status
 ```
@@ -146,11 +136,11 @@ Nenhuma chave fica gravada no código. Autentique usando suas assinaturas via **
 | **ChatGPT / Codex (OpenAI)** | `codex login` (`ultron auth login codex`) | `OPENAI_API_KEY` | `ULTRON_CODEX_MODEL` |
 | **Gemini (Google / Antigravity)** | `agy` (`ultron auth login gemini`) | `GEMINI_API_KEY` *(ou `GOOGLE_API_KEY`)* | `ULTRON_GEMINI_MODEL` |
 
-```powershell
-ultron.cmd auth status   # Verifica OAuth + Variáveis de Ambiente ativas
-ultron.cmd auth env      # Lista variáveis necessárias e comandos de configuração
-ultron.cmd auth setup    # Assistente interativo de configuração
-ultron.cmd models        # Lista apenas os modelos disponíveis nos provedores ativos
+```bash
+ultron auth status   # Verifica OAuth + Variáveis de Ambiente ativas
+ultron auth env      # Lista variáveis necessárias e comandos de configuração
+ultron auth setup    # Assistente interativo de configuração
+ultron models        # Lista apenas os modelos disponíveis nos provedores ativos
 ```
 
 ---
@@ -158,8 +148,8 @@ ultron.cmd models        # Lista apenas os modelos disponíveis nos provedores a
 ## Como Usar
 
 ### A. Dashboard Web (`ultron ui`)
-```powershell
-ultron.cmd ui --port 4310
+```bash
+ultron ui --port 4310
 ```
 Acesse **http://127.0.0.1:4310**:
 - **Multi-Repositório:** clique no seletor ao lado da logo **Ultron** → `+ Adicionar Pasta / Repositório` → **Explorar** para alternar entre seus projetos reais do disco.
@@ -168,38 +158,38 @@ Acesse **http://127.0.0.1:4310**:
 - **Organização:** fixe chats em **★ Favoritos**, agrupe em **Projetos** e use **`⚡ Ações rápidas ▾`** ou **Broadcast Mode**.
 
 ### B. Economizando Tokens com `ultron claude`
-```powershell
+```bash
 # Tarefa simples -> escolhe Haiku automaticamente + 2 MCPs + contexto compacto DLP
-ultron.cmd claude "corrigir typo no README"
+ultron claude "corrigir typo no README"
 
 # Sessão interativa padrão com Meta-Harness + 2 MCPs conectados
-ultron.cmd claude
+ultron claude
 ```
 Dentro do Claude CLI, digite **`/mcp`** para confirmar `ultron-memory-rag` e `ultron-meta-harness` conectados.
 
 ### C. CLI Direta, Modo Adaptativo (`auto`), Sessões & Orquestração
-```powershell
+```bash
 # Modo adaptativo (padrão): pedidos objetivos vão direto; pedidos abertos fazem 1–3 perguntas antes
-ultron.cmd "Qual o comando git para desfazer o último commit?"
-ultron.cmd "Crie uma mensagem de natal para a minha esposa"
+ultron "Qual o comando git para desfazer o último commit?"
+ultron "Crie uma mensagem de natal para a minha esposa"
 
 # Alterar estilo manualmente (auto | direct | conversational)
-ultron.cmd config set interaction auto
+ultron config set interaction auto
 
 # Indexar RAG híbrido e pesquisar código/memória
-ultron.cmd index
-ultron.cmd rag "autenticação oauth"
+ultron index
+ultron rag "autenticação oauth"
 
 # Sessões multi-dia (auto-save + compactação híbrida)
-ultron.cmd sessions
-ultron.cmd resume
+ultron sessions
+ultron resume
 
 # Handoff sanitizado (DLP) para continuar em outro provedor
-ultron.cmd checkpoint "Auth OAuth concluída" --provider claude --next "Criar testes no Codex"
-ultron.cmd handoff --to codex --task "Criar testes de OAuth" --copy
+ultron checkpoint "Auth OAuth concluída" --provider claude --next "Criar testes no Codex"
+ultron handoff --to codex --task "Criar testes de OAuth" --copy
 
 # Orquestração paralela com Git Worktrees e Cross-Model Judge (N3)
-ultron.cmd orchestrate --demo --judge
+ultron orchestrate --demo --judge
 ```
 
 > Guia completo de fluxos do dia a dia em [docs/usage-guide.md](./docs/usage-guide.md).
@@ -210,32 +200,20 @@ ultron.cmd orchestrate --demo --judge
 
 Atualizar o Ultron **preserva 100% dos seus dados locais** (`.ultron/memory.sqlite`, `.ultron/telemetry.sqlite`, `~/.ultron/config.json` e `~/.ultron/workspaces.json`).
 
-### Windows (PowerShell)
-```powershell
+#### Git Bash (Windows — Recomendado) / macOS / Linux
+```bash
 # 1. Ir para a pasta onde você clonou o Ultron
-cd D:\workspace\git\projetos\Ultron
+cd /d/workspace/git/projetos/Ultron   # ajuste para o seu caminho
 
 # 2. Baixar a última release estável (main) ou novidades (develop)
 git checkout main
 git pull origin main --tags
 
 # 3. Atualizar dependências e recompilar os workspaces
-$env:NODE_OPTIONS = '--use-system-ca'
-npm.cmd install
-npm.cmd run build
+NODE_OPTIONS=--use-system-ca npm install
+npm run build
 
 # 4. Atualizar registro global dos MCPs (caso novas tools/servidores tenham sido adicionados)
-ultron.cmd bridge install all
-ultron.cmd bridge status
-```
-
-### macOS / Linux (Bash / Zsh)
-```bash
-cd /caminho/para/ultron
-git checkout main
-git pull origin main --tags
-npm install
-npm run build
 ultron bridge install all
 ultron bridge status
 ```
@@ -246,17 +224,15 @@ ultron bridge status
 
 ## Testes & Qualidade
 
-```powershell
+```bash
 # Testes unitários TypeScript (@ultron/shared + @ultron/harness — 13 testes)
-npm.cmd test
+npm test
 
 # Testes unitários Python — Servidor MCP & RAG Híbrido (4 testes)
-$env:PYTHONPATH = "$PWD\services\memory-rag"
-python -m unittest discover -s services/memory-rag/tests -v
+PYTHONPATH="$PWD/services/memory-rag" python -m unittest discover -s services/memory-rag/tests -v
 
 # Testes unitários Python — Validation Engine & Meta-Harness Calibrator (3 testes)
-$env:PYTHONPATH = "$PWD\services\evaluator-meta"
-python -m unittest discover -s services/evaluator-meta/tests -v
+PYTHONPATH="$PWD/services/evaluator-meta" python -m unittest discover -s services/evaluator-meta/tests -v
 ```
 
 ---

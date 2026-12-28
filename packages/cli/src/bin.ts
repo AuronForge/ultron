@@ -186,8 +186,33 @@ const KNOWN_COMMANDS = new Set([
   "-h",
 ]);
 
+function warnIfNonGitBashOnWindows(rawArgs: string[]): void {
+  if (process.platform !== "win32") return;
+  if (!process.stderr.isTTY) return;
+
+  // Skip machine-readable or hook invocations
+  const [cmd, sub] = rawArgs;
+  if (cmd === "mcp-config" || (cmd === "bridge" && sub === "hook") || rawArgs.includes("--json")) {
+    return;
+  }
+
+  // Git Bash sets MSYSTEM (e.g. MINGW64 / UCRT64); Ultron Web ConPTY sets TERM_PROGRAM=ultron
+  const isGitBash =
+    Boolean(process.env.MSYSTEM) ||
+    (process.env.SHELL ?? "").toLowerCase().includes("bash") ||
+    (process.env.TERM_PROGRAM ?? "").toLowerCase().includes("ultron");
+
+  if (!isGitBash) {
+    process.stderr.write(
+      "\x1b[33m⚠ [Ultron] Terminal nativo do Windows detectado (PowerShell/CMD).\n" +
+        "  Recomendamos usar o Git Bash para melhor experiência (comandos sem .cmd, cores ANSI e autocomplete nativo).\x1b[0m\n\n"
+    );
+  }
+}
+
 function main(): void {
   const rawArgs = process.argv.slice(2);
+  warnIfNonGitBashOnWindows(rawArgs);
   const [command, ...rest] = rawArgs;
 
   if (!command) {
