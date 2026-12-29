@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  createTuiCompleter,
+  formatToolActivityLine,
+  formatTurnFooter,
+  highlightCodeLine,
   renderCard,
   renderMarkdownResponse,
   renderPromptHeader,
@@ -100,4 +104,50 @@ test("renderPromptHeader and wrapText produce compact status strip and ANSI-awar
   const wrapped = wrapText("um dois tres quatro cinco seis", 12);
   assert.ok(wrapped.length >= 2);
   assert.ok(wrapped.every((l) => visibleLength(l) <= 12));
+});
+
+test("renderMarkdownResponse highlights code syntax, checkboxes, numbered lists, and turn footer", () => {
+  const md = [
+    "- [x] Sincronizar Minerva",
+    "- [ ] Publicar v1.1.0",
+    "1. Primeiro passo",
+    "2. Segundo passo",
+    "",
+    "```json",
+    '{"theme": "orbital", "ok": true}',
+    "```",
+  ].join("\n");
+
+  const raw = renderMarkdownResponse(md);
+  const plain = stripAnsi(raw);
+  assert.ok(plain.includes("☑ Sincronizar Minerva"));
+  assert.ok(plain.includes("☐ Publicar v1.1.0"));
+  assert.ok(plain.includes("1. Primeiro passo"));
+  assert.ok(plain.includes("2. Segundo passo"));
+
+  const highlighted = highlightCodeLine('const x = "ultron"; // ok', "ts");
+  assert.ok(highlighted.includes("\x1b["));
+  assert.equal(stripAnsi(highlighted), 'const x = "ultron"; // ok');
+
+  const toolLine = stripAnsi(formatToolActivityLine("mcp__minerva__publish_artifact", "Design System"));
+  assert.equal(toolLine.trim(), "● minerva · publish_artifact(Design System)");
+
+  const footer = stripAnsi(
+    formatTurnFooter({
+      elapsedSec: "4.2",
+      provider: "claude",
+      model: "haiku",
+      modelTier: "fast",
+      effort: "low",
+      inputChars: 400,
+      outputChars: 200,
+    })
+  );
+  assert.ok(footer.includes("~150 tokens"));
+  assert.ok(footer.includes("economia Meta-Harness"));
+
+  const completer = createTuiCompleter([process.cwd()]);
+  const [slashHits] = completer("/mcp");
+  assert.ok(slashHits.includes("/mcp test"));
+  assert.ok(slashHits.includes("/mcp sync"));
 });

@@ -36,8 +36,12 @@ import {
 
 import {
   ANSI,
+  createTuiCompleter,
+  formatToolActivityLine,
+  formatTurnFooter,
   renderCard,
   renderMarkdownResponse,
+  renderPromptBottomRule,
   renderPromptHeader,
   renderWelcomeBanner,
   startLiveSpinner,
@@ -195,7 +199,11 @@ export async function runUltronTui(
 
   const getGuardrails = () => new GuardrailsEngine({ autonomyMode });
 
-  const rl = readline.createInterface({ input, output });
+  const rl = readline.createInterface({
+    input,
+    output,
+    completer: createTuiCompleter(workspaceDirs),
+  });
   let lastSigintAt = 0;
 
   const handleSigint = (): void => {
@@ -423,6 +431,9 @@ export async function runUltronTui(
         mcpServerNames: mcpHub.servers.map((s) => s.name),
         timeoutMs: plan.effort === "high" ? 600_000 : 300_000,
         guardrails: getGuardrails(),
+        onToolActivity: (ev) => {
+          spinner.logAbove(formatToolActivityLine(ev.toolName, ev.detail));
+        },
       });
       spinner.stop();
 
@@ -476,7 +487,16 @@ export async function runUltronTui(
         console.log(renderMarkdownResponse(res.output));
         console.log("");
         console.log(
-          `${C.dim}  ✻ Concluído em ${elapsed}s · ${prov.toUpperCase()}${model ? ` (${model})` : ""}${opts.sidechain ? " · /btw" : ""} · esforço=${plan.effort}${C.reset}`
+          formatTurnFooter({
+            elapsedSec: elapsed,
+            provider: prov,
+            model,
+            modelTier: prov === plan.provider ? plan.modelTier : undefined,
+            effort: plan.effort,
+            sidechain: opts.sidechain,
+            inputChars: fullPrompt.length,
+            outputChars: res.output.length,
+          })
         );
         console.log("");
         return;
@@ -531,6 +551,9 @@ export async function runUltronTui(
       }
 
       const trimmed = line.trim();
+      if (trimmed) {
+        console.log(renderPromptBottomRule());
+      }
       lastSigintAt = 0;
       if (!trimmed) continue;
 

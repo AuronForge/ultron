@@ -19,7 +19,7 @@ import {
   writeUnifiedMcpConfig,
 } from "./mcp-hub.js";
 import { listAvailableModels, resolveModelForProvider } from "./models.js";
-import { buildCliInvocation } from "./runner.js";
+import { buildCliInvocation, parseClaudeStreamJsonLine } from "./runner.js";
 import { resolveDagWaves } from "./orchestrator.js";
 import { getProviderSetupGuides } from "./provider-setup.js";
 import { TaskRouter } from "./router.js";
@@ -504,4 +504,26 @@ test("buildCliInvocation maps autonomyMode to provider permission flags for Clau
 
   const agyAuto = buildCliInvocation(agyStatus, "hi", undefined, undefined, undefined, "autonomous");
   assert.ok(agyAuto.args.includes("--dangerously-skip-permissions"));
+});
+
+test("parseClaudeStreamJsonLine extracts live tool_use events and final result text", () => {
+  const toolLine = JSON.stringify({
+    type: "assistant",
+    message: {
+      content: [
+        { type: "tool_use", name: "WebFetch", input: { url: "https://auronforge-ai-hub-site.vercel.app/" } },
+        { type: "tool_use", name: "mcp__minerva__publish_artifact", input: { title: "AuronForge DS" } },
+      ],
+    },
+  });
+  const parsedTool = parseClaudeStreamJsonLine(toolLine);
+  assert.equal(parsedTool.toolUses.length, 2);
+  assert.equal(parsedTool.toolUses[0].toolName, "WebFetch");
+  assert.equal(parsedTool.toolUses[0].detail, "https://auronforge-ai-hub-site.vercel.app/");
+  assert.equal(parsedTool.toolUses[1].toolName, "mcp__minerva__publish_artifact");
+  assert.equal(parsedTool.toolUses[1].detail, "AuronForge DS");
+
+  const resultLine = JSON.stringify({ type: "result", result: "Artefato publicado com sucesso!" });
+  const parsedResult = parseClaudeStreamJsonLine(resultLine);
+  assert.equal(parsedResult.finalResult, "Artefato publicado com sucesso!");
 });

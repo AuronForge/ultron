@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { stdout } from "node:process";
 
 export const ANSI = {
@@ -170,7 +172,7 @@ export interface StatusStripInfo {
 }
 
 /**
- * Renders the Claude Code / Devin style subtle status bar & divider right above the `❯` prompt.
+ * Renders the Claude Code / Devin style subtle status bar & top input rule right above `❯`.
  */
 export function renderPromptHeader(info: StatusStripInfo): string {
   const modeIcon = info.planMode ? `${ANSI.gold}⏸ plan` : `${ANSI.cyan}⏵⏵ ${info.autonomyMode}`;
@@ -183,9 +185,171 @@ export function renderPromptHeader(info: StatusStripInfo): string {
     `${ANSI.dim}style:${ANSI.reset} ${ANSI.gold}${info.interactionStyle}${ANSI.reset}`,
     `${ANSI.dim}provider:${ANSI.reset} ${provTag}${ANSI.reset}`,
     `${ANSI.dim}sess:${ANSI.reset} ${sessTag}${ANSI.reset}`,
-    `${ANSI.dim}${info.turnsCount} turno(s)${info.subagentsCount > 0 ? ` · ${info.subagentsCount} subagent(s)` : ""}${ANSI.reset}`,
+    `${ANSI.dim}${info.turnsCount} turno(s)${info.subagentsCount > 0 ? ` · ${info.subagentsCount} subagent(s)` : ""} · Tab autocomplete${ANSI.reset}`,
   ];
-  return `${renderRule(ANSI.slate)}\n${parts.join(` ${ANSI.slate}·${ANSI.reset} `)}`;
+  return `${parts.join(` ${ANSI.slate}·${ANSI.reset} `)}\n${renderRule(ANSI.slate)}`;
+}
+
+export function renderPromptBottomRule(): string {
+  return renderRule(ANSI.slate);
+}
+
+/**
+ * Formats a live tool call event in Claude Code style: `● WebFetch(https://...)`.
+ */
+export function formatToolActivityLine(toolName: string, detail?: string): string {
+  const prettyName = toolName.startsWith("mcp__")
+    ? toolName.replace(/^mcp__/, "").replace(/__/g, " · ")
+    : toolName;
+  const argPart = detail ? `${ANSI.gray}(${detail})${ANSI.reset}` : "";
+  return `  ${ANSI.green}●${ANSI.reset} ${ANSI.bold}${ANSI.white}${prettyName}${ANSI.reset}${argPart}`;
+}
+
+export interface TurnFooterInfo {
+  elapsedSec: string;
+  provider: string;
+  model?: string;
+  modelTier?: "fast" | "balanced" | "flagship" | "reasoning";
+  effort: string;
+  sidechain?: boolean;
+  inputChars: number;
+  outputChars: number;
+}
+
+/**
+ * Renders the Claude Code style completion footer with estimated tokens & Meta-Harness economy badge.
+ */
+export function formatTurnFooter(info: TurnFooterInfo): string {
+  const approxTokens = Math.max(1, Math.round((info.inputChars + info.outputChars) / 4));
+  const economyBadge =
+    info.modelTier === "fast" || info.effort === "low"
+      ? ` ${ANSI.slate}·${ANSI.reset} ${ANSI.green}⚡ economia Meta-Harness${ANSI.reset}`
+      : "";
+  const modelPart = info.model ? ` (${info.model})` : "";
+  const btwPart = info.sidechain ? " · /btw" : "";
+  return `${ANSI.dim}  ✻ Concluído em ${info.elapsedSec}s · ${info.provider.toUpperCase()}${modelPart}${btwPart} · esforço=${info.effort} · ~${approxTokens} tokens${ANSI.reset}${economyBadge}`;
+}
+
+const CODE_KEYWORDS = new Set([
+  "const", "let", "var", "function", "return", "export", "import", "from", "default",
+  "async", "await", "if", "else", "for", "while", "switch", "case", "break", "continue",
+  "try", "catch", "finally", "throw", "new", "class", "extends", "interface", "type",
+  "enum", "public", "private", "readonly", "true", "false", "null", "undefined",
+  "def", "None", "True", "False", "self", "with", "as", "pass", "raise", "lambda",
+  "SELECT", "FROM", "WHERE", "INSERT", "INTO", "UPDATE", "DELETE", "CREATE", "TABLE",
+]);
+
+/**
+ * Lightweight zero-dependency ANSI syntax highlighter for fenced code blocks.
+ */
+export function highlightCodeLine(line: string, lang = ""): string {
+  const cleanLang = lang.toLowerCase();
+  const trimmed = line.trim();
+
+  // Full-line comments
+  if (
+    trimmed.startsWith("//") ||
+    trimmed.startsWith("--") ||
+    ((cleanLang === "py" || cleanLang === "python" || cleanLang === "bash" || cleanLang === "sh" || cleanLang === "shell" || cleanLang === "yaml") &&
+      trimmed.startsWith("#"))
+  ) {
+    return `${ANSI.dim}${ANSI.gray}${line}${ANSI.reset}`;
+  }
+
+  // JSON key-value highlighting
+  if (cleanLang === "json") {
+    return line
+      .replace(/"([^"]+)"(\s*:)/g, `${ANSI.sky}"$1"${ANSI.reset}$2`)
+      .replace(/:\s*"([^"]*)"/g, `: ${ANSI.green}"$1"${ANSI.reset}`)
+      .replace(/:\s*(\d+(?:\.\d+)?|true|false|null)\b/g, `: ${ANSI.gold}$1${ANSI.reset}`);
+  }
+
+  // Tokenize strings, inline comments, numbers, and keywords cleanly
+  const tokenRe = /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\/.*$|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b)/g;
+  return line.replace(tokenRe, (tok) => {
+    if (tok.startsWith("//")) return `${ANSI.dim}${ANSI.gray}${tok}${ANSI.reset}`;
+    if (tok.startsWith('"') || tok.startsWith("'") || tok.startsWith("`")) {
+      return `${ANSI.green}${tok}${ANSI.reset}`;
+    }
+    if (/^\d/.test(tok)) return `${ANSI.gold}${tok}${ANSI.reset}`;
+    if (CODE_KEYWORDS.has(tok)) return `${ANSI.purple}${tok}${ANSI.reset}`;
+    return `${ANSI.white}${tok}${ANSI.reset}`;
+  });
+}
+
+export const SLASH_COMMANDS_CATALOG: string[] = [
+  "/shortcuts",
+  "/help",
+  "/mcp",
+  "/mcp test",
+  "/mcp sync",
+  "/trocar auto",
+  "/trocar claude",
+  "/trocar codex",
+  "/trocar gemini",
+  "/modelo ",
+  "/mode safe",
+  "/mode assisted",
+  "/mode autonomous",
+  "/style auto",
+  "/style direct",
+  "/style conversational",
+  "/plan",
+  "/btw ",
+  "/sessions",
+  "/resume ",
+  "/new",
+  "/status",
+  "/models",
+  "/agents",
+  "/handoff ",
+  "/fork",
+  "/revert",
+  "/export ",
+  "/workspace",
+  "/add-dir ",
+  "/demo",
+  "/clear",
+  "/exit",
+];
+
+/**
+ * Creates a readline completer supporting `/slash` commands and `@file` workspace mentions.
+ */
+export function createTuiCompleter(workspaceDirs: string[]) {
+  return (line: string): [string[], string] => {
+    // 1. Slash command autocomplete
+    if (line.startsWith("/")) {
+      const hits = SLASH_COMMANDS_CATALOG.filter((cmd) => cmd.startsWith(line.toLowerCase()));
+      return [hits.length > 0 ? hits : SLASH_COMMANDS_CATALOG, line];
+    }
+
+    // 2. @file mention autocomplete at end of line
+    const atMatch = line.match(/@([a-zA-Z0-9_./\\-]*)$/);
+    if (atMatch && workspaceDirs.length > 0) {
+      const partial = atMatch[1].replace(/\\/g, "/");
+      const lastSlash = partial.lastIndexOf("/");
+      const dirPart = lastSlash >= 0 ? partial.slice(0, lastSlash + 1) : "";
+      const basePart = lastSlash >= 0 ? partial.slice(lastSlash + 1) : partial;
+      const root = workspaceDirs[0];
+      const searchDir = path.resolve(root, dirPart || ".");
+      try {
+        if (fs.existsSync(searchDir) && fs.statSync(searchDir).isDirectory()) {
+          const entries = fs.readdirSync(searchDir, { withFileTypes: true });
+          const matches = entries
+            .filter((e) => !e.name.startsWith(".") && e.name !== "node_modules" && e.name !== "dist")
+            .filter((e) => e.name.toLowerCase().startsWith(basePart.toLowerCase()))
+            .slice(0, 20)
+            .map((e) => `@${dirPart}${e.name}${e.isDirectory() ? "/" : ""}`);
+          return [matches, `@${partial}`];
+        }
+      } catch {
+        // ignore fs errors during completion
+      }
+    }
+
+    return [[], line];
+  };
 }
 
 function formatInlineMarkdown(text: string): string {
@@ -266,6 +430,7 @@ export function renderMarkdownResponse(markdown: string): string {
   const rendered: string[] = [];
 
   let inCodeBlock = false;
+  let codeLang = "";
   let i = 0;
 
   while (i < rawLines.length) {
@@ -276,10 +441,11 @@ export function renderMarkdownResponse(markdown: string): string {
     if (fenceMatch) {
       if (!inCodeBlock) {
         inCodeBlock = true;
-        const lang = fenceMatch[1] || "code";
-        rendered.push(`  ${ANSI.slate}┌─ ${ANSI.dim}${lang}${ANSI.reset}`);
+        codeLang = fenceMatch[1] || "code";
+        rendered.push(`  ${ANSI.slate}┌─ ${ANSI.dim}${codeLang}${ANSI.reset}`);
       } else {
         inCodeBlock = false;
+        codeLang = "";
         rendered.push(`  ${ANSI.slate}└─${ANSI.reset}`);
       }
       i++;
@@ -287,7 +453,7 @@ export function renderMarkdownResponse(markdown: string): string {
     }
 
     if (inCodeBlock) {
-      rendered.push(`  ${ANSI.slate}│${ANSI.reset} ${ANSI.sky}${line}${ANSI.reset}`);
+      rendered.push(`  ${ANSI.slate}│${ANSI.reset} ${highlightCodeLine(line, codeLang)}`);
       i++;
       continue;
     }
@@ -326,6 +492,40 @@ export function renderMarkdownResponse(markdown: string): string {
       for (const wLine of wrapText(content, maxWidth - 4)) {
         rendered.push(`  ${ANSI.slate}▎${ANSI.reset} ${ANSI.gray}${wLine}${ANSI.reset}`);
       }
+      i++;
+      continue;
+    }
+
+    // Checkbox task items `- [x]` / `- [ ]`
+    const checkMatch = line.match(/^(\s*)[-*]\s+\[([ xX])\]\s+(.+)$/);
+    if (checkMatch) {
+      const indent = checkMatch[1];
+      const checked = checkMatch[2].toLowerCase() === "x";
+      const icon = checked ? `${ANSI.green}☑${ANSI.reset}` : `${ANSI.gray}☐${ANSI.reset}`;
+      const content = formatInlineMarkdown(checkMatch[3]);
+      const wrapped = wrapText(content, maxWidth - indent.length - 4);
+      wrapped.forEach((wLine, idx) => {
+        const prefix = idx === 0 ? `${indent}${icon} ` : `${indent}  `;
+        rendered.push(`  ${prefix}${wLine}`);
+      });
+      i++;
+      continue;
+    }
+
+    // Numbered lists `1. ...`
+    const numMatch = line.match(/^(\s*)(\d+)\.\s+(.+)$/);
+    if (numMatch) {
+      const indent = numMatch[1];
+      const num = numMatch[2];
+      const content = formatInlineMarkdown(numMatch[3]);
+      const wrapped = wrapText(content, maxWidth - indent.length - num.length - 4);
+      wrapped.forEach((wLine, idx) => {
+        const prefix =
+          idx === 0
+            ? `${indent}${ANSI.bold}${ANSI.cyan}${num}.${ANSI.reset} `
+            : `${indent}${" ".repeat(num.length + 2)}`;
+        rendered.push(`  ${prefix}${wLine}`);
+      });
       i++;
       continue;
     }
@@ -370,6 +570,7 @@ export function renderMarkdownResponse(markdown: string): string {
 
 export interface LiveSpinner {
   update(label: string): void;
+  logAbove(line: string): void;
   stop(finalLine?: string): void;
 }
 
@@ -377,7 +578,7 @@ const SPINNER_FRAMES = ["✻", "✦", "✶", "✷", "✸", "✹"];
 
 /**
  * Starts a Claude Code style animated live spinner with elapsed timer on a single TTY line.
- * Gracefully degrades to a static log line when stdout is not a TTY.
+ * Supports `logAbove(line)` to print live tool calls cleanly above the active spinner!
  */
 export function startLiveSpinner(initialLabel: string): LiveSpinner {
   const startTime = Date.now();
@@ -390,6 +591,9 @@ export function startLiveSpinner(initialLabel: string): LiveSpinner {
     return {
       update(next: string) {
         label = next;
+      },
+      logAbove(line: string) {
+        stdout.write(`${line}\n`);
       },
       stop(finalLine?: string) {
         if (finalLine) stdout.write(`${finalLine}\n`);
@@ -412,6 +616,14 @@ export function startLiveSpinner(initialLabel: string): LiveSpinner {
   return {
     update(next: string) {
       label = next;
+    },
+    logAbove(line: string) {
+      if (stopped) {
+        stdout.write(`${line}\n`);
+        return;
+      }
+      stdout.write(`\r\x1b[2K${line}\n`);
+      renderTick();
     },
     stop(finalLine?: string) {
       if (stopped) return;
