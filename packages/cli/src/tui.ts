@@ -227,7 +227,7 @@ export async function runUltronTui(
 
     console.log(
       renderWelcomeBanner({
-        version: "1.0.0",
+        version: "1.1.0",
         workspaceName: path.basename(projectRoot),
         workspacePath: projectRoot,
         branch,
