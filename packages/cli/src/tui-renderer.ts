@@ -1,6 +1,9 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { stdout } from "node:process";
+import { stdin, stdout } from "node:process";
+import { emitKeypressEvents, Key } from "node:readline";
+import { redactSecrets } from "@ultron/shared";
 
 export const ANSI = {
   reset: "\x1b[0m",
@@ -214,10 +217,12 @@ export interface TurnFooterInfo {
   sidechain?: boolean;
   inputChars: number;
   outputChars: number;
+  toolsUsed?: string[];
 }
 
 /**
- * Renders the Claude Code style completion footer with estimated tokens & Meta-Harness economy badge.
+ * Renders the Claude Code style completion footer with estimated tokens, tools used,
+ * and Meta-Harness economy badge.
  */
 export function formatTurnFooter(info: TurnFooterInfo): string {
   const approxTokens = Math.max(1, Math.round((info.inputChars + info.outputChars) / 4));
@@ -227,8 +232,241 @@ export function formatTurnFooter(info: TurnFooterInfo): string {
       : "";
   const modelPart = info.model ? ` (${info.model})` : "";
   const btwPart = info.sidechain ? " · /btw" : "";
-  return `${ANSI.dim}  ✻ Concluído em ${info.elapsedSec}s · ${info.provider.toUpperCase()}${modelPart}${btwPart} · esforço=${info.effort} · ~${approxTokens} tokens${ANSI.reset}${economyBadge}`;
+  let toolsPart = "";
+  if (info.toolsUsed && info.toolsUsed.length > 0) {
+    const unique = Array.from(
+      new Set(
+        info.toolsUsed.map((t) =>
+          t.startsWith("mcp__") ? t.replace(/^mcp__/, "").split("__")[0] : t
+        )
+      )
+    );
+    const preview = unique.slice(0, 3).join(", ") + (unique.length > 3 ? `, +${unique.length - 3}` : "");
+    toolsPart = ` · ${info.toolsUsed.length} tool(s) (${preview})`;
+  }
+  return `${ANSI.dim}  ✻ Concluído em ${info.elapsedSec}s · ${info.provider.toUpperCase()}${modelPart}${btwPart} · esforço=${info.effort}${toolsPart} · ~${approxTokens} tokens${ANSI.reset}${economyBadge}`;
 }
+
+export function getCliHistoryPath(homeDir = os.homedir()): string {
+  return path.join(homeDir, ".ultron", "cli-history.json");
+}
+
+/**
+ * Loads persisted CLI prompt history (newest first, as expected by Node readline).
+ */
+export function loadCliHistory(homeDir = os.homedir(), maxItems = 200): string[] {
+  const filePath = getCliHistoryPath(homeDir);
+  try {
+    if (!fs.existsSync(filePath)) return [];
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+      .slice(0, maxItems);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Appends a prompt to `~/.ultron/cli-history.json` after DLP secret redaction.
+ */
+export function appendCliHistory(prompt: string, homeDir = os.homedir(), maxItems = 200): string[] {
+  const clean = redactSecrets(prompt.trim()).sanitized;
+  if (!clean) return loadCliHistory(homeDir, maxItems);
+  const prev = loadCliHistory(homeDir, maxItems).filter((item) => item !== clean);
+  const next = [clean, ...prev].slice(0, maxItems);
+  const filePath = getCliHistoryPath(homeDir);
+  try {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, JSON.stringify(next, null, 2) + "\n", "utf8");
+  } catch {
+    // Non-fatal if history cannot be persisted
+  }
+  return next;
+}
+
+export interface ArrowSelectItem<T> {
+  label: string;
+  sublabel?: string;
+  badge?: string;
+  value: T;
+}
+
+/**
+ * Interactive arrow-key selector (`↑`/`↓` + `Enter` + `Esc`/`q`) for navigating
+ * subagents or sessions cleanly in TTY terminals.
+ */
+export async function runArrowSelect<T>(
+  title: string,
+  items: ArrowSelectItem<T>[]
+): Promise<T | null> {
+  if (items.length === 0) return null;
+  if (!stdin.isTTY || !stdout.isTTY) {
+    return items[0].value;
+  }
+
+  return new Promise<T | null>((resolve) => {
+    let index = 0;
+    let renderedLines = 0;
+    const wasRaw = Boolean(stdin.isRaw);
+
+    const draw = () => {
+      if (renderedLines > 0) {
+        stdout.write(`\x1b[${renderedLines}A\x1b[0J`);
+      }
+      const lines: string[] = [];
+      items.forEach((item, idx) => {
+        const selected = idx === index;
+        const pointer = selected ? `${ANSI.cyan}❯${ANSI.reset}` : " ";
+        const badge = item.badge ? `${item.badge} ` : "";
+        const label = selected
+          ? `${ANSI.bold}${ANSI.white}${item.label}${ANSI.reset}`
+          : `${ANSI.gray}${item.label}${ANSI.reset}`;
+        const sub = item.sublabel ? ` ${ANSI.dim}— ${item.sublabel}${ANSI.reset}` : "";
+        lines.push(`${pointer} [${idx + 1}] ${badge}${label}${sub}`);
+      });
+      lines.push(`${ANSI.dim}Use ↑/↓ para navegar · Enter para abrir · Esc ou q para voltar${ANSI.reset}`);
+      const card = renderCard(title, lines, ANSI.sky);
+      const outputLines = card.split("\n");
+      renderedLines = outputLines.length;
+      stdout.write(card + "\n");
+    };
+
+    const cleanup = (result: T | null) => {
+      stdin.off("keypress", onKeypress);
+      if (stdin.isTTY && typeof stdin.setRawMode === "function") {
+        stdin.setRawMode(wasRaw);
+      }
+      resolve(result);
+    };
+
+    const onKeypress = (str: string, key: Key) => {
+      if (key?.name === "up" || str === "k") {
+        index = (index - 1 + items.length) % items.length;
+        draw();
+      } else if (key?.name === "down" || str === "j") {
+        index = (index + 1) % items.length;
+        draw();
+      } else if (key?.name === "return" || key?.name === "enter") {
+        cleanup(items[index].value);
+      } else if (key?.name === "escape" || str === "q" || (key?.ctrl && key?.name === "c")) {
+        cleanup(null);
+      }
+    };
+
+    emitKeypressEvents(stdin);
+    if (stdin.isTTY && typeof stdin.setRawMode === "function") {
+      stdin.setRawMode(true);
+    }
+    stdin.resume();
+    draw();
+    stdin.on("keypress", onKeypress);
+  });
+}
+
+/**
+ * Sets the terminal window / tab title using OSC 0 (supported in Windows Terminal,
+ * Git Bash mintty, ConPTY/xterm.js, macOS Terminal, and Linux terminals).
+ */
+export function setTerminalTitle(title: string): void {
+  if (!stdout.isTTY) return;
+  const clean = title.replace(/[\x00-\x1f\x7f]/g, " ").trim();
+  stdout.write(`\x1b]0;${clean}\x07`);
+}
+
+/**
+ * Extracts the last fenced code block from a Markdown response (for `/copy code`).
+ */
+export function extractLastCodeBlock(markdown: string): string | null {
+  const re = /```[a-zA-Z0-9_+-]*\r?\n([\s\S]*?)```/g;
+  let last: string | null = null;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(markdown)) !== null) {
+    last = match[1].replace(/\r?\n$/, "");
+  }
+  return last;
+}
+
+/**
+ * Renders a unified Git diff with Claude Code / Devin style colors:
+ * green `+` additions, red `-` deletions, cyan `@@` hunk headers, bold file headers.
+ */
+export function renderColoredGitDiff(diffText: string, maxLines = 120): string {
+  const rawLines = diffText.replace(/\r\n/g, "\n").split("\n");
+  const clipped = rawLines.slice(0, maxLines);
+  const out = clipped.map((line) => {
+    if (line.startsWith("diff --git") || line.startsWith("+++") || line.startsWith("---")) {
+      return `  ${ANSI.bold}${ANSI.white}${line}${ANSI.reset}`;
+    }
+    if (line.startsWith("@@")) {
+      return `  ${ANSI.cyan}${line}${ANSI.reset}`;
+    }
+    if (line.startsWith("+")) {
+      return `  ${ANSI.green}${line}${ANSI.reset}`;
+    }
+    if (line.startsWith("-")) {
+      return `  ${ANSI.red}${line}${ANSI.reset}`;
+    }
+    return `  ${ANSI.gray}${line}${ANSI.reset}`;
+  });
+  if (rawLines.length > maxLines) {
+    out.push(`  ${ANSI.dim}… (+${rawLines.length - maxLines} linhas omitidas; use !git diff para ver tudo)${ANSI.reset}`);
+  }
+  return out.join("\n");
+}
+
+/**
+ * Parses `git diff --numstat` output into a compact Claude/Devin style change summary line.
+ */
+export function formatGitNumstatSummary(numstatText: string): string | null {
+  const rows = numstatText
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (rows.length === 0) return null;
+
+  let added = 0;
+  let removed = 0;
+  const files: string[] = [];
+  for (const row of rows) {
+    const parts = row.split(/\t+/);
+    if (parts.length < 3) continue;
+    const a = Number(parts[0]);
+    const r = Number(parts[1]);
+    if (!Number.isNaN(a)) added += a;
+    if (!Number.isNaN(r)) removed += r;
+    files.push(parts[2]);
+  }
+  if (files.length === 0) return null;
+  const preview = files.slice(0, 3).join(", ") + (files.length > 3 ? `, +${files.length - 3}` : "");
+  return `  ${ANSI.gold}✎${ANSI.reset} ${ANSI.white}${files.length} arquivo(s) alterado(s)${ANSI.reset} (${ANSI.green}+${added}${ANSI.reset} / ${ANSI.red}-${removed}${ANSI.reset}): ${ANSI.gray}${preview}${ANSI.reset} ${ANSI.dim}· use /diff${ANSI.reset}`;
+}
+
+export interface SlashMenuEntry {
+  command: string;
+  description: string;
+  category: string;
+}
+
+export const SLASH_MENU_ITEMS: SlashMenuEntry[] = [
+  { command: "/mcp", description: "Listar MCPs descobertos (stdio + HTTP/SSE)", category: "MCP" },
+  { command: "/mcp test", description: "Testar conectividade e tools dos MCPs ao vivo", category: "MCP" },
+  { command: "/mcp sync", description: "Sincronizar MCPs entre Claude, Codex e Gemini", category: "MCP" },
+  { command: "/providers", description: "Ver status dos provedores (Claude, Codex, Gemini)", category: "IA" },
+  { command: "/models", description: "Listar modelos disponíveis por provedor", category: "IA" },
+  { command: "/trocar auto", description: "Reativar roteamento automático Meta-Harness", category: "IA" },
+  { command: "/agents", description: "Navegar e inspecionar subagentes com ↑/↓", category: "Agentes" },
+  { command: "/usage", description: "Ver economia de tokens e alertas do Quota Guard", category: "Métricas" },
+  { command: "/status", description: "Painel consolidado de saúde do Ultron (/doctor)", category: "Sistema" },
+  { command: "/diff", description: "Visualizar alterações Git coloridas no repo", category: "Git" },
+  { command: "/copy", description: "Copiar última resposta do Ultron para clipboard", category: "Utilitário" },
+  { command: "/copy code", description: "Copiar apenas o último bloco de código", category: "Utilitário" },
+  { command: "/paste", description: "Entrar no modo multi-linha para colar textos longos", category: "Utilitário" },
+  { command: "/resume", description: "Retomar sessão anterior com seletor ↑/↓", category: "Sessão" },
+  { command: "/shortcuts", description: "Mostrar guia completo de atalhos", category: "Ajuda" },
+];
 
 const CODE_KEYWORDS = new Set([
   "const", "let", "var", "function", "return", "export", "import", "from", "default",
@@ -300,9 +538,20 @@ export const SLASH_COMMANDS_CATALOG: string[] = [
   "/resume ",
   "/new",
   "/status",
+  "/doctor",
+  "/diff",
+  "/copy",
+  "/copy code",
+  "/menu",
+  "/usage",
+  "/quota",
+  "/quota clear ",
   "/providers",
   "/models",
   "/agents",
+  "/subagent ",
+  "/spawn ",
+  "/paste",
   "/handoff ",
   "/fork",
   "/revert",
@@ -404,14 +653,31 @@ function renderMarkdownTable(tableLines: string[], maxWidth: number): string[] {
 
   const out: string[] = [hLine("┌", "┬", "┐")];
   rows.forEach((row, rIdx) => {
-    const cells = widths.map((w, i) => {
+    // Wrap each formatted cell cleanly to its column width so wide cells never overflow the right border
+    const wrappedCells = widths.map((w, i) => {
       const raw = row[i] ?? "";
-      const styled = rIdx === 0 ? `${ANSI.bold}${ANSI.white}${raw}${ANSI.reset}` : formatInlineMarkdown(raw);
-      const vis = visibleLength(styled);
-      const pad = Math.max(0, w - vis);
-      return ` ${styled}${" ".repeat(pad)} `;
+      const styled =
+        rIdx === 0 ? `${ANSI.bold}${ANSI.white}${raw}${ANSI.reset}` : formatInlineMarkdown(raw);
+      return wrapText(styled, w).map((part) => {
+        if (visibleLength(part) > w) {
+          const plain = stripAnsi(part);
+          return `${plain.slice(0, Math.max(1, w - 1))}…`;
+        }
+        return part;
+      });
     });
-    out.push(`  ${ANSI.slate}│${ANSI.reset}${cells.join(`${ANSI.slate}│${ANSI.reset}`)}${ANSI.slate}│${ANSI.reset}`);
+
+    const rowHeight = Math.max(1, ...wrappedCells.map((c) => c.length));
+    for (let lineIdx = 0; lineIdx < rowHeight; lineIdx++) {
+      const cells = widths.map((w, i) => {
+        const styled = wrappedCells[i][lineIdx] ?? "";
+        const vis = visibleLength(styled);
+        const pad = Math.max(0, w - vis);
+        return ` ${styled}${" ".repeat(pad)} `;
+      });
+      out.push(`  ${ANSI.slate}│${ANSI.reset}${cells.join(`${ANSI.slate}│${ANSI.reset}`)}${ANSI.slate}│${ANSI.reset}`);
+    }
+
     if (rIdx === 0 && rows.length > 1) {
       out.push(hLine("├", "┼", "┤"));
     }

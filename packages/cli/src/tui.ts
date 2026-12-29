@@ -36,14 +36,23 @@ import {
 
 import {
   ANSI,
+  appendCliHistory,
+  ArrowSelectItem,
   createTuiCompleter,
+  extractLastCodeBlock,
+  formatGitNumstatSummary,
   formatToolActivityLine,
   formatTurnFooter,
+  loadCliHistory,
   renderCard,
+  renderColoredGitDiff,
   renderMarkdownResponse,
   renderPromptBottomRule,
   renderPromptHeader,
   renderWelcomeBanner,
+  runArrowSelect,
+  setTerminalTitle,
+  SLASH_MENU_ITEMS,
   startLiveSpinner,
 } from "./tui-renderer.js";
 
@@ -82,6 +91,36 @@ function getGitBranch(cwd: string): string {
     }).trim();
   } catch {
     return "no-git";
+  }
+}
+
+function getGitNumstat(cwd: string): string {
+  try {
+    return execFileSync("git", ["diff", "--numstat"], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return "";
+  }
+}
+
+function getGitDiffText(cwd: string): string {
+  try {
+    const unstaged = execFileSync("git", ["diff"], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    if (unstaged) return unstaged;
+    return execFileSync("git", ["diff", "--cached"], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return "";
   }
 }
 
@@ -157,7 +196,15 @@ export async function runUltronTui(
   const subagents = new Map<string, SubagentRecord>();
   const subagentOrder: string[] = [];
   let chatHistory: ChatTurn[] = [];
+  let lastAssistantOutput = "";
+  let queuedCommand: string | null = null;
   const forks: SessionFork[] = [];
+
+  const setIdleTitle = (): void => {
+    setTerminalTitle(
+      `◆ Ultron · ${path.basename(projectRoot)} (${getGitBranch(projectRoot)}) · ${activeProvider.toUpperCase()}`
+    );
+  };
 
   // Persistent session state (auto-saved on every turn)
   let currentSessionId: string | null = null;
@@ -202,6 +249,10 @@ export async function runUltronTui(
   const rl = readline.createInterface({
     input,
     output,
+    terminal: Boolean(input.isTTY),
+    crlfDelay: Infinity,
+    history: loadCliHistory(),
+    historySize: 200,
     completer: createTuiCompleter(workspaceDirs),
   });
   let lastSigintAt = 0;
@@ -227,7 +278,7 @@ export async function runUltronTui(
 
     console.log(
       renderWelcomeBanner({
-        version: "1.1.0",
+        version: "1.2.0",
         workspaceName: path.basename(projectRoot),
         workspacePath: projectRoot,
         branch,
@@ -402,6 +453,7 @@ export async function runUltronTui(
     const fullPrompt = `${systemDirective}\n\n${summarySection}${transcript}\n\nUltron:`;
 
     const providersToTry: ProviderId[] = plan.fallbackChain;
+    const beforeNumstat = getGitNumstat(projectRoot);
 
     const start = Date.now();
     const styleNote =
@@ -420,6 +472,8 @@ export async function runUltronTui(
       const prov = providersToTry[i];
       const model =
         prov === plan.provider ? plan.model : resolveModelForProvider(prov, undefined, projectRoot);
+      const toolsUsed: string[] = [];
+      setTerminalTitle(`✻ Ultron · ${prov.toUpperCase()} trabalhando…`);
       const spinner = startLiveSpinner(
         `${C.sky}${prov.toUpperCase()}${C.reset}${model ? ` ${C.gray}(${model})${C.reset}` : ""} trabalhando…`
       );
@@ -432,6 +486,7 @@ export async function runUltronTui(
         timeoutMs: plan.effort === "high" ? 600_000 : 300_000,
         guardrails: getGuardrails(),
         onToolActivity: (ev) => {
+          toolsUsed.push(ev.toolName);
           spinner.logAbove(formatToolActivityLine(ev.toolName, ev.detail));
         },
       });
@@ -483,6 +538,8 @@ export async function runUltronTui(
           }
         }
         const elapsed = ((Date.now() - start) / 1000).toFixed(1);
+        lastAssistantOutput = res.output;
+        setIdleTitle();
         console.log("");
         console.log(renderMarkdownResponse(res.output));
         console.log("");
@@ -496,8 +553,14 @@ export async function runUltronTui(
             sidechain: opts.sidechain,
             inputChars: fullPrompt.length,
             outputChars: res.output.length,
+            toolsUsed,
           })
         );
+        const afterNumstat = getGitNumstat(projectRoot);
+        if (afterNumstat && afterNumstat !== beforeNumstat) {
+          const diffSummary = formatGitNumstatSummary(afterNumstat);
+          if (diffSummary) console.log(diffSummary);
+        }
         console.log("");
         return;
       }
@@ -526,12 +589,14 @@ export async function runUltronTui(
           `${C.gold}  ▲ Fallback: ${prov.toUpperCase()} falhou (${failReason}); continuando em ${providersToTry[i + 1].toUpperCase()}...${C.reset}`
         );
       } else {
+        setIdleTitle();
         console.log(`${C.red}  ✕ Nenhum provedor respondeu: ${res.stderr || res.output}${C.reset}\n`);
       }
     }
   }
 
   renderHeader();
+  setIdleTitle();
   if (currentSessionId) {
     drawCard(`SESSÃO RETOMADA · ${currentSessionId}`, [
       `${C.white}Título:${C.reset} ${currentSessionTitle}`,
@@ -542,24 +607,161 @@ export async function runUltronTui(
 
   try {
     while (true) {
-      renderStatusLine();
       let line: string;
-      try {
-        line = await rl.question(`${C.cyan}❯${C.reset} `);
-      } catch {
-        break;
+      if (queuedCommand) {
+        line = queuedCommand;
+        queuedCommand = null;
+      } else {
+        renderStatusLine();
+        try {
+          // Use standard 16-color ASCII prompt (`> `) to prevent Windows ConHost/readline
+          // cursor-row drift & line duplication when pasting/editing long wrapped prompts.
+          line = await rl.question("\x1b[36m>\x1b[0m ");
+        } catch {
+          break;
+        }
+      }
+
+      // Support trailing backslash (`\`) for clean multi-line continuation
+      while (line.endsWith("\\")) {
+        let nextLine = "";
+        try {
+          nextLine = await rl.question("\x1b[90m... \x1b[0m");
+        } catch {
+          break;
+        }
+        line = `${line.slice(0, -1)}\n${nextLine}`;
       }
 
       const trimmed = line.trim();
       if (trimmed) {
         console.log(renderPromptBottomRule());
+        appendCliHistory(trimmed);
       }
       lastSigintAt = 0;
       if (!trimmed) continue;
 
+      if (trimmed === "/paste") {
+        console.log(
+          `${C.sky}  ◆ Modo Multi-Linha (/paste): cole seu texto abaixo. Digite ${C.bold}/end${C.reset}${C.sky} em uma linha própria para enviar (ou ${C.bold}/cancel${C.reset}${C.sky} para cancelar).${C.reset}`
+        );
+        const pastedLines: string[] = [];
+        let cancelled = false;
+        while (true) {
+          let pLine = "";
+          try {
+            pLine = await rl.question("\x1b[90m| \x1b[0m");
+          } catch {
+            cancelled = true;
+            break;
+          }
+          if (pLine.trim() === "/end") break;
+          if (pLine.trim() === "/cancel") {
+            cancelled = true;
+            break;
+          }
+          pastedLines.push(pLine);
+        }
+        const combined = pastedLines.join("\n").trim();
+        if (cancelled || !combined) {
+          console.log(`${C.gray}  (entrada multi-linha cancelada)${C.reset}\n`);
+          continue;
+        }
+        appendCliHistory(combined.replace(/\s+/g, " ").slice(0, 240));
+        await executeModelTurn(combined);
+        continue;
+      }
+
       if (/^\/?(?:sair|encerrar|fechar|tchau|exit|quit)[!.\s]*$/i.test(trimmed)) {
         console.log(`${C.cyan}Encerrando Ultron CLI. Até logo!${C.reset}`);
         break;
+      }
+
+      if (trimmed === "/" || trimmed === "/menu" || trimmed === "/?") {
+        if (input.isTTY && output.isTTY) {
+          rl.pause();
+          const pickedCmd = await runArrowSelect(
+            "MENU DE COMANDOS ULTRON (↑/↓ navegar · Enter executar · Esc voltar)",
+            SLASH_MENU_ITEMS.map((item) => ({
+              label: item.command,
+              sublabel: item.description,
+              badge: `${C.sky}[${item.category}]${C.reset}`,
+              value: item.command,
+            }))
+          );
+          rl.resume();
+          if (pickedCmd) {
+            queuedCommand = pickedCmd;
+          }
+          continue;
+        }
+        printShortcuts();
+        continue;
+      }
+
+      if (trimmed === "/status" || trimmed === "/doctor") {
+        const statuses = detectProviders();
+        const activeProvs = statuses.filter((s) => s.installed).length;
+        const mcps = discoverMcpServers(projectRoot);
+        const branch = getGitBranch(projectRoot);
+        const dbExists = fs.existsSync(memory.getDbPath());
+        const usage = evaluator.getUsageSummary(projectRoot, 5) as {
+          active_quota_alerts?: Array<{ provider: string }>;
+        };
+        const quotaAlerts = usage.active_quota_alerts ?? [];
+        const quotaLine =
+          quotaAlerts.length === 0
+            ? `${C.green}● Saudável (nenhum alerta ativo)${C.reset}`
+            : `${C.gold}▲ Alerta ativo em: ${quotaAlerts.map((a) => a.provider.toUpperCase()).join(", ")}${C.reset}`;
+        drawCard("ULTRON STATUS & HEALTH (/DOCTOR)", [
+          `${C.white}Workspace:${C.reset}  ${projectRoot} ${C.cyan}(${branch})${C.reset}`,
+          `${C.white}Provedores:${C.reset} ${C.green}${activeProvs}/${statuses.length} ativos${C.reset} ${C.gray}(${statuses.filter((s) => s.installed).map((s) => s.provider).join(", ")})${C.reset}`,
+          `${C.white}MCP Hub:${C.reset}    ${C.green}${mcps.length} servidor(es)${C.reset} ${C.gray}(${mcps.map((m) => m.name).join(", ") || "nenhum"})${C.reset}`,
+          `${C.white}Memória DB:${C.reset} ${dbExists ? `${C.green}● OK${C.reset}` : `${C.gold}○ não inicializado${C.reset}`} ${C.gray}(${memory.getDbPath()})${C.reset}`,
+          `${C.white}Config:${C.reset}     mode=${C.cyan}${planMode ? "plan" : autonomyMode}${C.reset} · style=${C.gold}${interactionStyle}${C.reset} · route=${C.sky}${pinnedProvider ? `fixo:${pinnedProvider}` : "auto (Meta-Harness)"}${C.reset}`,
+          `${C.white}Quota Guard:${C.reset} ${quotaLine}`,
+        ], C.cyan);
+        console.log("");
+        continue;
+      }
+
+      if (trimmed === "/diff") {
+        const diff = getGitDiffText(projectRoot);
+        if (!diff) {
+          console.log(`${C.gray}Nenhuma alteração Git pendente no workspace.${C.reset}\n`);
+          continue;
+        }
+        const numstat = getGitNumstat(projectRoot);
+        const summary = formatGitNumstatSummary(numstat);
+        if (summary) console.log(summary);
+        console.log("");
+        console.log(renderColoredGitDiff(diff));
+        console.log("");
+        continue;
+      }
+
+      if (trimmed === "/copy" || trimmed === "/copy code") {
+        const sourceText =
+          lastAssistantOutput ||
+          [...chatHistory].reverse().find((t) => t.role === "assistant")?.content ||
+          "";
+        if (!sourceText) {
+          console.log(`${C.gold}Nenhuma resposta do Ultron disponível para copiar ainda.${C.reset}\n`);
+          continue;
+        }
+        const isCodeOnly = trimmed === "/copy code";
+        const payload = isCodeOnly ? extractLastCodeBlock(sourceText) : sourceText;
+        if (!payload) {
+          console.log(`${C.gold}Nenhum bloco de código encontrado na última resposta.${C.reset}\n`);
+          continue;
+        }
+        const ok = copyClipboard(payload);
+        console.log(
+          ok
+            ? `${C.green}✓ ${isCodeOnly ? "Último bloco de código" : "Última resposta"} copiado para a área de transferência (${payload.length} chars).${C.reset}\n`
+            : `${C.gold}Clipboard não disponível neste terminal.${C.reset}\n`
+        );
+        continue;
       }
 
       if (trimmed === "/help" || trimmed === "/shortcuts") {
@@ -732,12 +934,95 @@ export async function runUltronTui(
         continue;
       }
 
+      if (trimmed === "/usage" || trimmed === "/quota" || trimmed.startsWith("/quota ")) {
+        const subArg = trimmed.startsWith("/quota ") ? trimmed.slice(7).trim() : "";
+        if (subArg.startsWith("clear")) {
+          const targetProv = subArg.slice(5).trim().toLowerCase();
+          const toClear: ProviderId[] =
+            targetProv === "all" || !targetProv
+              ? ["claude", "codex", "gemini"]
+              : ["claude", "codex", "gemini"].includes(targetProv)
+                ? [targetProv as ProviderId]
+                : [];
+          if (toClear.length === 0) {
+            console.log(`${C.gold}Uso: /quota clear <claude|codex|gemini|all>${C.reset}\n`);
+            continue;
+          }
+          for (const p of toClear) {
+            try {
+              evaluator.setQuotaAlert(projectRoot, p, false, "");
+            } catch {
+              // ignore
+            }
+          }
+          console.log(`${C.green}✓ Alerta(s) do Quota Guard limpo(s) para: ${toClear.join(", ")}.${C.reset}\n`);
+          continue;
+        }
+
+        const summary = evaluator.getUsageSummary(projectRoot, 10) as {
+          totals?: {
+            total_events?: number;
+            total_tokens_est?: number;
+            total_tokens_saved?: number;
+            savings_pct?: number;
+          };
+          by_provider?: Array<{
+            provider: string;
+            runs: number;
+            tokens_est: number;
+            tokens_saved: number;
+            quota_alert_active: boolean;
+            quota_reason?: string;
+          }>;
+          active_quota_alerts?: Array<{ provider: string; reason: string }>;
+        };
+        const totals = summary.totals ?? {};
+        const lines: string[] = [
+          `${C.white}Eventos:${C.reset} ${totals.total_events ?? 0}   ${C.white}Tokens est.:${C.reset} ${totals.total_tokens_est ?? 0}   ${C.green}Economizados:${C.reset} ${totals.total_tokens_saved ?? 0} (${totals.savings_pct ?? 0}%)`,
+          "",
+        ];
+        for (const bp of summary.by_provider ?? []) {
+          const badge = bp.quota_alert_active
+            ? `${C.red}▲ QUOTA`
+            : `${C.green}● OK   `;
+          const note = bp.quota_alert_active && bp.quota_reason ? ` — ${C.gold}${bp.quota_reason}${C.reset}` : "";
+          lines.push(
+            `${badge}${C.reset} ${C.sky}${bp.provider.toUpperCase().padEnd(7)}${C.reset} ${C.gray}runs=${bp.runs} · tokens=${bp.tokens_est} · economizados=${bp.tokens_saved}${C.reset}${note}`
+          );
+        }
+        lines.push(`${C.gray}Dica: use /quota clear <claude|codex|gemini|all> para limpar alertas do Quota Guard.${C.reset}`);
+        drawCard("ECONOMIA DE TOKENS & QUOTA GUARD", lines, C.cyan);
+        console.log("");
+        continue;
+      }
+
       if (trimmed === "/resume" || trimmed.startsWith("/resume ")) {
         const arg = trimmed.slice(7).trim();
         const list = sessions.list(12);
         if (!arg) {
           if (list.length === 0) {
             console.log(`${C.gray}Nenhuma sessão salva ainda.${C.reset}\n`);
+            continue;
+          }
+          if (input.isTTY && output.isTTY) {
+            rl.pause();
+            const picked = await runArrowSelect(
+              "SESSÕES SALVAS (↑/↓ navegar · Enter retomar · Esc voltar)",
+              list.map((s) => ({
+                label: s.title.slice(0, 52),
+                sublabel: `${s.id} · ${s.message_count} msgs · ${s.last_provider ?? "?"}`,
+                badge: `${C.cyan}●${C.reset}`,
+                value: s.id,
+              }))
+            );
+            rl.resume();
+            if (picked && loadSessionIntoTui(picked)) {
+              drawCard(`SESSÃO RETOMADA · ${currentSessionId}`, [
+                `${C.white}Título:${C.reset} ${currentSessionTitle}`,
+                `${C.gray}Turnos recentes carregados: ${chatHistory.length}${currentSessionSummary ? " · resumo compactado ativo" : ""}${C.reset}`,
+              ], C.green);
+              console.log("");
+            }
             continue;
           }
           const lines = list.map(
@@ -940,7 +1225,120 @@ export async function runUltronTui(
         continue;
       }
 
+      if (trimmed.startsWith("/subagent ") || trimmed.startsWith("/spawn ") || trimmed.startsWith("/agent ")) {
+        const rawSpec = trimmed.replace(/^\/(?:subagent|spawn|agent)\s+/, "").trim();
+        if (!rawSpec) {
+          console.log(`${C.gold}Uso: /subagent [--provider claude|codex|gemini] <tarefa>${C.reset}\n`);
+          continue;
+        }
+        let explicitProv: ProviderId | undefined;
+        let subTask = rawSpec;
+        const provMatch = rawSpec.match(/^--provider\s+(claude|codex|gemini)\s+(.+)$/i);
+        if (provMatch) {
+          explicitProv = provMatch[1].toLowerCase() as ProviderId;
+          subTask = provMatch[2].trim();
+        }
+        const subPlan = decideExecutionPlan({
+          prompt: subTask,
+          projectRoot,
+          configuredStyle: "direct",
+          pinnedProvider: explicitProv,
+          router,
+          evaluator,
+        });
+        const subId = `sub_${subagentOrder.length + 1}`;
+        const rec: SubagentRecord = {
+          id: subId,
+          title: subTask.slice(0, 64),
+          provider: subPlan.provider,
+          status: "running",
+          logs: [`Iniciado em ${subPlan.provider.toUpperCase()} (${subPlan.model ?? "auto"} · esforço=${subPlan.effort})`],
+          output: "",
+        };
+        subagents.set(subId, rec);
+        subagentOrder.push(subId);
+
+        const mcpHubSub = writeUnifiedMcpConfig(projectRoot, { excludeSources: ["claude", "project"] });
+        console.log(
+          `${C.cyan}  ◆ Subagente [${subagentOrder.length}] ${subId} disparado em background (${subPlan.provider.toUpperCase()}${subPlan.model ? ` · ${subPlan.model}` : ""}). Use ${C.bold}/agents${C.reset}${C.cyan} para navegar com ↑/↓.${C.reset}\n`
+        );
+
+        const startedAt = Date.now();
+        void runner
+          .runAsync(subPlan.provider, subTask, {
+            cwd: projectRoot,
+            model: subPlan.model,
+            effort: subPlan.effort,
+            mcpConfigPath: mcpHubSub.extraServers.length > 0 ? mcpHubSub.configPath : undefined,
+            mcpServerNames: mcpHubSub.servers.map((s) => s.name),
+            timeoutMs: 300_000,
+            guardrails: getGuardrails(),
+            onToolActivity: (ev) => {
+              rec.logs.push(`● ${ev.toolName}${ev.detail ? `(${ev.detail})` : ""}`);
+            },
+          })
+          .then((res) => {
+            rec.durationMs = Date.now() - startedAt;
+            rec.status = res.ok ? "done" : "error";
+            rec.output = res.ok ? res.output : (res.stderr || res.output || "Falha ao executar subagente.");
+            rec.logs.push(
+              res.ok
+                ? `Concluído em ${(rec.durationMs / 1000).toFixed(1)}s`
+                : `Erro após ${(rec.durationMs / 1000).toFixed(1)}s`
+            );
+            const icon = res.ok ? `${C.green}✓` : `${C.red}✕`;
+            console.log(
+              `\n  ${icon} [Subagente ${subId} · ${subPlan.provider.toUpperCase()}] ${res.ok ? "concluído" : "falhou"} em ${(rec.durationMs / 1000).toFixed(1)}s — use /agents para inspecionar.${C.reset}`
+            );
+          });
+        continue;
+      }
+
       if (trimmed === "/agents") {
+        if (subagentOrder.length === 0) {
+          console.log(
+            `${C.gray}Nenhum subagente executado ainda. Use ${C.sky}/subagent <tarefa>${C.gray} ou ${C.sky}/demo${C.gray} para disparar.${C.reset}\n`
+          );
+          continue;
+        }
+        if (input.isTTY && output.isTTY) {
+          rl.pause();
+          while (true) {
+            const items: ArrowSelectItem<string>[] = subagentOrder.map((id) => {
+              const r = subagents.get(id)!;
+              const badge =
+                r.status === "done"
+                  ? `${C.green}✓${C.reset}`
+                  : r.status === "error"
+                    ? `${C.red}✕${C.reset}`
+                    : `${C.gold}●${C.reset}`;
+              const dur = r.durationMs ? ` · ${(r.durationMs / 1000).toFixed(1)}s` : "";
+              const score = r.score !== undefined ? ` · ${r.score}/100` : "";
+              return {
+                label: `${r.id} (${(r.provider ?? "?").toUpperCase()}${score}${dur})`,
+                sublabel: r.title,
+                badge,
+                value: r.id,
+              };
+            });
+            const pickedId = await runArrowSelect(
+              "SUBAGENTES (↑/↓ navegar · Enter abrir · Esc voltar)",
+              items
+            );
+            if (!pickedId) break;
+            const rec = subagents.get(pickedId);
+            if (rec) {
+              console.log("");
+              console.log(
+                `${C.bold}${C.sky}◆ SUBAGENTE ${rec.id} · ${(rec.provider ?? "?").toUpperCase()} · status=${rec.status}${rec.durationMs ? ` · ${(rec.durationMs / 1000).toFixed(1)}s` : ""}${C.reset}`
+              );
+              console.log(renderMarkdownResponse(rec.output || rec.logs.join("\n")));
+              console.log("");
+            }
+          }
+          rl.resume();
+          continue;
+        }
         printSubagents();
         continue;
       }
