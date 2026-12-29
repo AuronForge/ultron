@@ -1,28 +1,70 @@
-# Referência da CLI `ultron`
+# Referência da CLI `ultron` (`v1.2.0`)
 
-Todos os comandos abaixo podem ser executados a partir da raiz do repositório com:
+Todos os comandos abaixo podem ser executados diretamente no **Git Bash** (recomendado no Windows), macOS ou Linux com:
 
-```powershell
-node packages/cli/dist/bin.js <comando> [opções]
+```bash
+ultron <comando> [opções]
 ```
 
 *(Flag global opcional: `--project <caminho>` para operar sobre outro diretório de projeto.)*
 
 ---
 
-## 0. Modo Conversacional Direto (`ultron "<instrução>"` / `ultron chat`)
+## 0. TUI Interativa (`ultron` / `ultron tui`) & Modo Direto (`ultron "<instrução>"`)
 
-Qualquer texto passado diretamente para `ultron` (que não seja um subcomando reservado) inicia o **modo conversacional interativo**, no qual o Ultron pode fazer perguntas de clarificação antes de entregar a resposta final e permite trocar de provedor no meio da conversa mantendo o histórico:
+Abrir `ultron` sem argumentos inicia a **TUI interativa estilo Claude Code / Devin CLI** com banner **Orbital Core**, pré-decisão Meta-Harness, spinner animado, streaming ao vivo de tool calls do Claude, autocomplete `Tab` (`/slash` e `@arquivo`), histórico persistente com DLP (`↑`/`↓`), entrada multi-linha (`\` ou `/paste`) e título dinâmico na aba do terminal (OSC 0).
 
-```powershell
-ultron.cmd "Crie uma mensagem de natal para a minha esposa"
-ultron.cmd chat --provider claude
+### Slash Commands dentro da TUI
+
+| Comando | O que faz |
+| :--- | :--- |
+| `/` · `/menu` · `/?` | Abre o menu interativo categorizado com setas `↑`/`↓` + `Enter` |
+| `/status` · `/doctor` | Painel visual consolidado de saúde (provedores, MCP Hub, memória, Quota Guard) |
+| `/mcp` · `/mcp test` · `/mcp sync` | Lista MCPs descobertos, testa conectividade ao vivo ou sincroniza nos 3 provedores |
+| `/providers` · `/trocar <auto\|claude\|codex\|gemini>` | Lista status dos provedores ou alterna entre Meta-Harness `auto` e provedor fixo |
+| `/models` · `/model <id\|auto>` | Lista modelos disponíveis (`opus`/`sonnet`/`haiku`, Codex live, Gemini `agy`) ou fixa modelo |
+| `/mode <safe\|assisted\|autonomous>` · `/plan` | Alterna modo de autonomia (mapeado para flags de permissão das CLIs) ou modo Plan |
+| `/style <auto\|direct\|conversational>` | Configura estilo de resposta (padrão adaptativo `auto`) |
+| `/subagent [--provider p] <tarefa>` · `/spawn` | Dispara subagente em background sem travar o prompt principal |
+| `/agents` · `/1`, `/2`... | Navega entre subagentes com setas `↑`/`↓` + `Enter` para ler o output em Markdown |
+| `/resume [n\|id]` · `/new` · `/rename` · `/compact` | Retoma sessões com seletor `↑`/`↓` (ou por número), cria, renomeia ou compacta |
+| `/paste` · `\` (fim da linha) | Entrada multi-linha para colar prompts longos (`/end` envia, `/cancel` cancela) |
+| `/diff` | Exibe diff Git colorido (`+` verde, `-` vermelho, `@@` ciano) do workspace |
+| `/copy` · `/copy code` | Copia última resposta inteira ou apenas o último bloco de código para o clipboard |
+| `/usage` · `/quota` · `/quota clear <prov\|all>` | Mostra economia de tokens, alertas do Quota Guard e limpa alertas expirados |
+| `/handoff [prov]` · `/fork` · `/revert` · `/export` | Gera handoff DLP, cria snapshot, reverte último turno ou exporta sessão em `.md` |
+| `/btw <pergunta>` · `!<cmd>` · `@arquivo` | Pergunta lateral rápida, shell protegido por Guardrails e anexo de arquivo com DLP |
+
+### Execução Direta (`ultron "<instrução>"` / `ultron chat`)
+
+Qualquer texto passado diretamente para `ultron` executa no estilo configurado (`auto` por padrão):
+
+```bash
+ultron "Crie uma mensagem de natal para a minha esposa"
+ultron "Qual o comando git para desfazer o último commit?" --direct
+ultron chat --provider claude
 ```
 
+- `--direct | --chat | --auto` *(sobrescreve o estilo da execução)*
 - `--provider claude|codex|gemini` *(opcional; se omitido, usa o Router calibrado)*
 - `--model <id>` *(opcional; seleciona modelo específico)*
 - `--context` *(opcional; injeta o Context Pack/RAG do repositório atual na conversa)*
-- **Comandos dentro do chat:** `/trocar <claude|codex|gemini>`, `/modelo <id>`, `/sair`.
+
+---
+
+## 0.5. MCP Hub (`ultron mcp`)
+
+Gerencia todos os servidores MCP (`stdio` e servidores **`HTTP`/`SSE` já em execução**) descobertos em `.mcp.json`, `~/.ultron/mcp.json`, Claude, Codex e Gemini/Antigravity — independente do servidor web (`ultron ui`) estar rodando:
+
+```bash
+ultron mcp list [--json]                        # Lista todos os MCPs descobertos
+ultron mcp test [nome]                          # Testa conectividade ao vivo e lista tools
+ultron mcp sync [all|claude|codex|gemini] [--name <mcp>]  # Replica MCPs (ex: Minerva) entre os 3 provedores
+ultron mcp add <nome> --url http://localhost:PORT/mcp [--type http|sse] [--header "K: V"] [--project]
+ultron mcp add <nome> --cmd python --args "-m meu_mcp" [--project]
+ultron mcp remove <nome> [--project]            # Remove do registro global ou do projeto
+ultron mcp call <servidor> <tool> ['{"arg":"val"}']  # Invoca uma tool MCP direto pelo CLI
+```
 
 ---
 
