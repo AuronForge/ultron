@@ -47,28 +47,22 @@ const MODEL_CATALOG: Record<ProviderId, Omit<ModelInfo, "provider" | "source" | 
   ],
   gemini: [
     {
-      id: "gemini-4-neon",
-      label: "Gemini 4 Neon",
+      id: "gemini-4-neon-high",
+      label: "Gemini Neon (High)",
       tier: "flagship",
       recommendedFor: ["architecture", "deep reasoning", "large-context"],
     },
     {
-      id: "gemini-4-carbon",
-      label: "Gemini 4 Carbon",
+      id: "gemini-4-carbon-medium",
+      label: "Gemini Carbon (Medium)",
       tier: "balanced",
       recommendedFor: ["implementation", "refactoring", "code-review"],
     },
     {
-      id: "gemini-4-hydrogen",
-      label: "Gemini 4 Hydrogen",
+      id: "gemini-4-hydrogen-low",
+      label: "Gemini Hydrogen (Low)",
       tier: "fast",
       recommendedFor: ["fast execution", "documentation", "summaries"],
-    },
-    {
-      id: "gemini-2.5-pro",
-      label: "Gemini 2.5 Pro",
-      tier: "balanced",
-      recommendedFor: ["large-context", "analysis", "documentation"],
     },
   ],
 };

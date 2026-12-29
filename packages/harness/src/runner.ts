@@ -5,18 +5,20 @@ import { detectProviders } from "./providers.js";
 
 const QUOTA_ERROR_PATTERNS = [
   /rate.?limit/i,
-  /quota/i,
-  /\b429\b/,
+  /quota\s*(?:exceeded|exhausted|limit|reached)/i,
+  /insufficient_quota|out of quota|RESOURCE_EXHAUSTED/i,
+  /\bHTTP\s*429\b|\b429\s+Too Many Requests\b/i,
   /limit reached/i,
+  /hit your.{0,25}limit/i,
   /too many requests/i,
   /usage limit/i,
   /credit.*exhausted/i,
-  /capacity/i,
 ];
 
 export interface RunProviderOptions {
   cwd: string;
   model?: string;
+  effort?: "low" | "medium" | "high";
   timeoutMs?: number;
   guardrails?: GuardrailsEngine;
 }
@@ -39,7 +41,8 @@ export function isQuotaError(text: string): boolean {
 function buildCliInvocation(
   status: ProviderStatus,
   prompt: string,
-  model?: string
+  model?: string,
+  effort?: "low" | "medium" | "high"
 ): { args: string[]; stdin?: string } {
   if (status.provider === "claude") {
     const args = model ? ["--model", model, "-p"] : ["-p"];
@@ -49,12 +52,15 @@ function buildCliInvocation(
     const args = model ? ["exec", "-m", model, "-"] : ["exec", "-"];
     return { args, stdin: prompt };
   }
-  // Gemini via native agy.exe (safe via argv) or fallback gemini.cmd (via stdin)
+  // Gemini via native agy.exe (supports --effort low|medium|high) or fallback gemini.cmd (via stdin)
   if (status.resolvedPath?.toLowerCase().endsWith(".cmd")) {
     const args = model ? ["-m", model, "-p", ""] : ["-p", ""];
     return { args, stdin: prompt };
   }
-  const args = model ? ["-m", model, "-p", prompt] : ["-p", prompt];
+  const args: string[] = [];
+  if (model) args.push("--model", model);
+  if (effort) args.push("--effort", effort);
+  args.push("-p", prompt);
   return { args };
 }
 
@@ -82,7 +88,7 @@ export class ProviderRunner {
 
     const guard = options.guardrails ?? new GuardrailsEngine();
     const { text: safePrompt, redactionsCount } = guard.sanitizeForExternalProvider(prompt);
-    const { args: cliArgs, stdin } = buildCliInvocation(status, safePrompt, options.model);
+    const { args: cliArgs, stdin } = buildCliInvocation(status, safePrompt, options.model, options.effort);
     const timeout = options.timeoutMs ?? guard.getConfig().subagentTimeoutMs;
     const start = Date.now();
 
@@ -143,7 +149,7 @@ export class ProviderRunner {
 
     const guard = options.guardrails ?? new GuardrailsEngine();
     const { text: safePrompt, redactionsCount } = guard.sanitizeForExternalProvider(prompt);
-    const { args: cliArgs, stdin } = buildCliInvocation(status, safePrompt, options.model);
+    const { args: cliArgs, stdin } = buildCliInvocation(status, safePrompt, options.model, options.effort);
     const timeout = options.timeoutMs ?? guard.getConfig().subagentTimeoutMs;
     const start = Date.now();
     const isWinCmd =

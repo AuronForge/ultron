@@ -1,5 +1,6 @@
 export * from "./ambiguity.js";
 export * from "./config.js";
+export * from "./pre-router.js";
 export * from "./events.js";
 export * from "./guardrails.js";
 export * from "./router.js";

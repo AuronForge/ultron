@@ -1,0 +1,197 @@
+import { InteractionStyle, ModelInfo, ProviderId, TaskCategory } from "@ultron/shared";
+import { AmbiguityAnalysis, resolveInteractionStyle } from "./ambiguity.js";
+import { EvaluatorClient } from "./evaluator-client.js";
+import { listAvailableModels, resolveModelForProvider } from "./models.js";
+import { TaskRouter } from "./router.js";
+
+export type EffortLevel = "low" | "medium" | "high";
+
+export interface ExecutionDecision {
+  provider: ProviderId;
+  model?: string;
+  modelTier: ModelInfo["tier"];
+  effort: EffortLevel;
+  interactionStyle: "direct" | "conversational";
+  category: TaskCategory;
+  fallbackChain: ProviderId[];
+  skippedQuotaProviders: ProviderId[];
+  reasons: string[];
+  ambiguity?: AmbiguityAnalysis;
+}
+
+export interface DecideExecutionOptions {
+  prompt: string;
+  projectRoot: string;
+  configuredStyle: InteractionStyle;
+  pinnedProvider?: ProviderId;
+  pinnedModel?: string;
+  largeContext?: boolean;
+  router?: TaskRouter;
+  evaluator?: EvaluatorClient;
+}
+
+function classifyComplexityAndEffort(
+  prompt: string,
+  category: TaskCategory
+): { tier: ModelInfo["tier"]; effort: EffortLevel; reason: string } {
+  const words = prompt.trim().split(/\s+/).filter(Boolean).length;
+  const lower = prompt.toLowerCase();
+
+  if (
+    category === "architecture" ||
+    category === "refactoring" ||
+    category === "code-review" ||
+    /\b(arquitetura|migra[cç][aã]o|seguran[cç]a|auditar|refator|redesign|escalabilidade)\b/i.test(lower)
+  ) {
+    return {
+      tier: "flagship",
+      effort: "high",
+      reason: "Tarefa estrutural/crítica → tier flagship + esforço high.",
+    };
+  }
+
+  if (
+    words <= 14 &&
+    (category === "general" || category === "documentation") &&
+    !/\b(implement|criar|construir|bug|erro|corrigir|teste|endpoint|api)\b/i.test(lower)
+  ) {
+    return {
+      tier: "fast",
+      effort: "low",
+      reason: "Consulta curta/simples → tier fast + esforço low (máxima economia de tokens).",
+    };
+  }
+
+  return {
+    tier: "balanced",
+    effort: "medium",
+    reason: `Tarefa de ${category} → tier balanced + esforço medium.`,
+  };
+}
+
+function pickModelForTier(
+  provider: ProviderId,
+  desiredTier: ModelInfo["tier"],
+  projectRoot: string,
+  explicitModel?: string
+): string | undefined {
+  if (explicitModel && explicitModel.trim()) {
+    return explicitModel.trim();
+  }
+
+  // Claude CLI accepts clean tier aliases ("haiku", "sonnet", "opus") directly
+  if (provider === "claude") {
+    if (desiredTier === "fast") return "haiku";
+    if (desiredTier === "flagship") return "opus";
+    return "sonnet";
+  }
+
+  const groups = listAvailableModels({ provider, projectRoot });
+  const models = groups[0]?.models ?? [];
+  if (models.length > 0) {
+    const exact = models.find((m) => m.tier === desiredTier);
+    if (exact) return exact.id;
+    const balanced = models.find((m) => m.tier === "balanced");
+    if (balanced) return balanced.id;
+    return models[0].id;
+  }
+
+  return resolveModelForProvider(provider, undefined, projectRoot);
+}
+
+/**
+ * Pre-execution Meta-Harness decision round (<5ms, zero extra LLM tokens).
+ * Evaluates prompt complexity, ambiguity, active Quota Guard alerts, and telemetry boosts
+ * to select the optimal provider, model tier, effort level, and interaction style BEFORE executing.
+ */
+export function decideExecutionPlan(options: DecideExecutionOptions): ExecutionDecision {
+  const router = options.router ?? new TaskRouter();
+  const evaluator = options.evaluator ?? new EvaluatorClient();
+  const reasons: string[] = [];
+
+  // 1. Interaction style (auto ambiguity detection vs explicit)
+  const resolvedStyle = resolveInteractionStyle(options.configuredStyle, options.prompt);
+  if (resolvedStyle.analysis) {
+    reasons.push(
+      `Modo ${resolvedStyle.style} (auto · ambiguidade=${resolvedStyle.analysis.score}/100).`
+    );
+  }
+
+  // 2. Category & complexity -> desired model tier + effort
+  const category = router.classify(options.prompt, Boolean(options.largeContext));
+  const { tier, effort, reason: effortReason } = classifyComplexityAndEffort(options.prompt, category);
+  reasons.push(effortReason);
+
+  // 3. Read active Quota Guard alerts so we skip exhausted providers upfront!
+  let skippedQuotaProviders: ProviderId[] = [];
+  if (!options.pinnedProvider) {
+    try {
+      const usage = evaluator.getUsageSummary(options.projectRoot, 5) as {
+        active_quota_alerts?: Array<{ provider?: string }>;
+      };
+      skippedQuotaProviders = (usage.active_quota_alerts ?? [])
+        .map((a) => a.provider)
+        .filter((p): p is ProviderId => p === "claude" || p === "codex" || p === "gemini");
+      if (skippedQuotaProviders.length > 0 && skippedQuotaProviders.length < 3) {
+        reasons.push(
+          `Quota Guard pulou provedor(es) em limite: ${skippedQuotaProviders.map((p) => p.toUpperCase()).join(", ")}.`
+        );
+      } else if (skippedQuotaProviders.length >= 3) {
+        // All 3 flagged -> don't exclude all so we still attempt execution
+        skippedQuotaProviders = [];
+      }
+    } catch {
+      // Non-blocking
+    }
+  }
+
+  // 4. Meta-Harness calibrated routing
+  const calibration = evaluator.getRouterCalibration(options.projectRoot);
+  const learnedBoosts = calibration.boosts_by_category[category] as
+    | Partial<Record<ProviderId, number>>
+    | undefined;
+
+  const rec = router.route(options.prompt, {
+    largeContext: Boolean(options.largeContext),
+    excludeProviders: skippedQuotaProviders,
+    learnedBoosts,
+  });
+
+  const chosenProvider: ProviderId = options.pinnedProvider ?? rec.primary.provider;
+  if (options.pinnedProvider) {
+    reasons.push(`Provedor fixado manualmente pelo usuário: ${options.pinnedProvider.toUpperCase()}.`);
+  } else {
+    reasons.push(
+      `Router escolheu ${chosenProvider.toUpperCase()} (score ${rec.primary.score}/100 para ${category}).`
+    );
+  }
+
+  // 5. Pick optimal model within chosen provider's available catalog
+  const chosenModel = pickModelForTier(chosenProvider, tier, options.projectRoot, options.pinnedModel);
+
+  // 6. Full deduplicated fallback chain (healthy providers first, then skipped ones as last resort)
+  const fallbackChain: ProviderId[] = Array.from(
+    new Set<ProviderId>([
+      chosenProvider,
+      rec.primary.provider,
+      ...rec.fallbacks.map((f) => f.provider),
+      "claude",
+      "codex",
+      "gemini",
+      ...skippedQuotaProviders,
+    ])
+  );
+
+  return {
+    provider: chosenProvider,
+    model: chosenModel,
+    modelTier: tier,
+    effort,
+    interactionStyle: resolvedStyle.style,
+    category,
+    fallbackChain,
+    skippedQuotaProviders,
+    reasons,
+    ambiguity: resolvedStyle.analysis,
+  };
+}
