@@ -8,6 +8,10 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [Unreleased]
 
+---
+
+## [1.2.0] — 2026-12-29
+
 ### Added
 - **Subagentes em background & Navegação interativa por setas (`packages/cli`):**
   - Novo comando `/subagent [--provider claude|codex|gemini] <tarefa>` (alias `/spawn`) para disparar subagentes em paralelo sem travar o prompt principal.
