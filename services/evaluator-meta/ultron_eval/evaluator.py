@@ -19,6 +19,14 @@ SENSITIVE_PATTERNS = [".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "id_
 TOKEN_RE = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]{2,}")
 
 
+def _open_sqlite(db_path: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(str(db_path), timeout=30.0)
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA busy_timeout=15000;")
+    conn.execute("PRAGMA synchronous=NORMAL;")
+    return conn
+
+
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -122,7 +130,7 @@ def evaluate_level2_consistency(
     # Check alignment with saved architectural decisions if memory DB exists
     if memory_db_path and memory_db_path.exists():
         try:
-            conn = sqlite3.connect(str(memory_db_path))
+            conn = _open_sqlite(memory_db_path)
             rows = conn.execute("SELECT title, rationale FROM decisions ORDER BY created_at DESC LIMIT 8").fetchall()
             conn.close()
             if rows:
@@ -152,7 +160,7 @@ def record_telemetry(
     duration_ms: int = 0,
 ) -> str:
     telemetry_db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(telemetry_db_path))
+    conn = _open_sqlite(telemetry_db_path)
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS telemetry_events (
@@ -248,7 +256,7 @@ def get_telemetry_summary(telemetry_db_path: Path, limit: int = 10) -> dict[str,
     if not telemetry_db_path.exists():
         return {"total_events": 0, "by_provider": [], "recent_events": []}
 
-    conn = sqlite3.connect(str(telemetry_db_path))
+    conn = _open_sqlite(telemetry_db_path)
     conn.row_factory = sqlite3.Row
     try:
         total = conn.execute("SELECT COUNT(*) AS cnt FROM telemetry_events").fetchone()["cnt"]

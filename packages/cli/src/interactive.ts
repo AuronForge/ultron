@@ -3,6 +3,7 @@ import readline from "node:readline/promises";
 import { InteractionStyle, ProviderId } from "@ultron/shared";
 import {
   EvaluatorClient,
+  formatMcpAwarenessDirective,
   GuardrailsEngine,
   loadUltronConfig,
   McpMemoryClient,
@@ -10,6 +11,7 @@ import {
   resolveInteractionStyle,
   resolveModelForProvider,
   TaskRouter,
+  writeUnifiedMcpConfig,
 } from "@ultron/harness";
 
 interface ChatTurn {
@@ -77,10 +79,16 @@ export async function runInteractiveChat(options: InteractiveChatOptions): Promi
     options.model,
     options.projectRoot
   );
-  const fallbackOrder: ProviderId[] = [
-    activeProvider,
-    ...rec.fallbacks.map((f) => f.provider).filter((p) => p !== activeProvider),
-  ];
+  const fallbackOrder: ProviderId[] = Array.from(
+    new Set<ProviderId>([
+      activeProvider,
+      rec.primary.provider,
+      ...rec.fallbacks.map((f) => f.provider),
+      "claude",
+      "codex",
+      "gemini",
+    ])
+  );
 
   const history: ChatTurn[] = [];
   const rl = readline.createInterface({ input, output });
@@ -122,7 +130,16 @@ export async function runInteractiveChat(options: InteractiveChatOptions): Promi
       }
     }
 
-    const prompt = buildConversationalPrompt(history, style, projectContextMarkdown);
+    const mcpHub = writeUnifiedMcpConfig(options.projectRoot, {
+      excludeSources: ["claude", "project"],
+    });
+    const mcpNotice = formatMcpAwarenessDirective(mcpHub.servers);
+    const prompt = [
+      mcpNotice,
+      buildConversationalPrompt(history, style, projectContextMarkdown),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
     const providersToTry: ProviderId[] = [
       activeProvider,
       ...fallbackOrder.filter((p) => p !== activeProvider),
@@ -139,6 +156,8 @@ export async function runInteractiveChat(options: InteractiveChatOptions): Promi
       const res = await runner.runAsync(prov, prompt, {
         cwd: options.projectRoot,
         model,
+        mcpConfigPath: mcpHub.extraServers.length > 0 ? mcpHub.configPath : undefined,
+        mcpServerNames: mcpHub.servers.map((s) => s.name),
         guardrails,
       });
 

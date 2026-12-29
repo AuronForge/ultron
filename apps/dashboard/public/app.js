@@ -828,8 +828,13 @@ function setFullScreenLoading(visible) {
   }
 }
 
+function isFullPageNonTerminalRoute() {
+  const p = window.location.pathname || "/";
+  return p === "/docs" || p.startsWith("/docs/") || p === "/settings" || p.startsWith("/settings/");
+}
+
 async function refresh(showLoading = false) {
-  const useFullLoading = showLoading || !state.overview;
+  const useFullLoading = (showLoading || !state.overview) && !isFullPageNonTerminalRoute();
   if (useFullLoading) {
     setFullScreenLoading(true);
     renderSessionsLoading();
@@ -837,7 +842,9 @@ async function refresh(showLoading = false) {
   try {
     const data = await api("/api/overview");
     renderOverview(data);
-    if (state.activeView !== "workspace" && state.activeView !== "terminal") {
+    if (state.activeView === "settings" && window.__ultronRefreshSettingsTab) {
+      window.__ultronRefreshSettingsTab();
+    } else if (state.activeView !== "workspace" && state.activeView !== "terminal" && state.activeView !== "docs") {
       renderSecondaryView(state.activeView);
     }
   } catch (err) {
@@ -888,11 +895,21 @@ document.addEventListener("DOMContentLoaded", () => {
     // Ignore storage errors
   }
 
-  // Load overview first so we know activeWorkspaceId, then hydrate & reconnect live ConPTY terminals
+  // Render /docs or /settings immediately without waiting for recent sessions overlay
+  if (isFullPageNonTerminalRoute()) {
+    syncRouteFromLocation();
+  }
+
+  // Load overview so we know activeWorkspaceId, then hydrate & reconnect live ConPTY terminals
   (async () => {
     await refresh();
     await hydrateTerminalsForWorkspace(state.activeWorkspaceId || "default", true);
-    setTimeout(() => focusInlineTerminalInput(), 60);
+    if (!isFullPageNonTerminalRoute()) {
+      syncRouteFromLocation();
+    }
+    if (state.activeView === "terminal") {
+      setTimeout(() => focusInlineTerminalInput(), 60);
+    }
   })();
 
   // Autonomy Mode Switch
@@ -906,20 +923,57 @@ document.addEventListener("DOMContentLoaded", () => {
     showToast(`Autonomia alterada para: ${state.autonomyMode}`);
   });
 
-  // Sidebar Navigation
-  function switchView(view) {
+  // Sidebar & Route Navigation
+  function switchView(view, opts = {}) {
     state.activeView = view;
     document.querySelectorAll("#navList .nav-item").forEach((b) => {
       b.classList.toggle("active", b.dataset.view === view);
     });
     $("view-workspace").classList.toggle("hidden", view !== "workspace");
     $("view-terminal").classList.toggle("hidden", view !== "terminal");
-    $("view-secondary").classList.toggle("hidden", view === "workspace" || view === "terminal");
+    const docsView = $("view-docs");
+    if (docsView) docsView.classList.toggle("hidden", view !== "docs");
+    const settingsView = $("view-settings");
+    if (settingsView) settingsView.classList.toggle("hidden", view !== "settings");
+    $("view-secondary").classList.toggle(
+      "hidden",
+      view === "workspace" || view === "terminal" || view === "docs" || view === "settings"
+    );
+
+    const appShell = document.querySelector(".app-shell");
+    if (appShell) appShell.classList.toggle("fullpage-mode", view === "docs" || view === "settings");
+
+    const openDocsBtnEl = $("openDocsBtn");
+    if (openDocsBtnEl) openDocsBtnEl.classList.toggle("active", view === "docs");
+    const openSettingsBtnEl = $("openSettingsBtn");
+    if (openSettingsBtnEl) openSettingsBtnEl.classList.toggle("active", view === "settings");
 
     if (view === "terminal") {
-      ensureAtLeastOneTerminal();
-      renderActiveTerminal();
-      setTimeout(() => focusInlineTerminalInput(), 30);
+      if (state.terminals.length === 0) {
+        ensureAtLeastOneTerminal();
+      } else {
+        setTimeout(() => fitVisibleTerminals(), 30);
+      }
+      setTimeout(() => focusInlineTerminalInput(), 50);
+      if (!opts.skipHistory && window.location.pathname !== "/") {
+        window.history.pushState({ view: "terminal" }, "", "/");
+      }
+    } else if (view === "docs") {
+      renderDocsView(docsSearchInput ? docsSearchInput.value : "");
+      const targetPath = activeDocsId && activeDocsId !== "overview" ? `/docs/${activeDocsId}` : "/docs";
+      if (!opts.skipHistory && window.location.pathname !== targetPath) {
+        window.history.pushState({ view: "docs", sectionId: activeDocsId }, "", targetPath);
+      }
+    } else if (view === "settings") {
+      const tab = state.activeSettingsTab || "providers";
+      document.querySelectorAll("#settingsTabs [data-settings-tab]").forEach((b) => {
+        b.classList.toggle("active", b.dataset.settingsTab === tab);
+      });
+      void renderSettingsTab(tab);
+      const targetPath = tab !== "providers" ? `/settings/${tab}` : "/settings";
+      if (!opts.skipHistory && window.location.pathname !== targetPath) {
+        window.history.pushState({ view: "settings", tab }, "", targetPath);
+      }
     } else if (view !== "workspace") {
       renderSecondaryView(view);
     }
@@ -1834,23 +1888,23 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  // SETTINGS MODAL (4 TABS: Providers & Auth · General & Terminal · MCP Bridge · Memory/RAG & Meta)
-  const settingsModal = $("settingsModal");
+  // SETTINGS ROUTE (/settings & /settings/:tab)
   const settingsBody = $("settingsBody");
+  window.__ultronRefreshSettingsTab = () => {
+    if (state.activeView === "settings") {
+      void renderSettingsTab(state.activeSettingsTab || "providers");
+    }
+  };
 
   function openSettingsModal(tab = state.activeSettingsTab || "providers") {
-    if (!settingsModal) return;
     state.activeSettingsTab = tab;
-    document.querySelectorAll("#settingsTabs .settings-tab").forEach((b) => {
-      b.classList.toggle("active", b.dataset.settingsTab === tab);
-    });
-    settingsModal.classList.remove("hidden");
-    void renderSettingsTab(tab);
+    switchView("settings");
   }
 
   function closeSettingsModal() {
-    if (!settingsModal) return;
-    settingsModal.classList.add("hidden");
+    if (state.activeView === "settings") {
+      switchView("terminal");
+    }
   }
 
   async function renderSettingsTab(tab) {
@@ -2140,15 +2194,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const openSettingsBtn = $("openSettingsBtn");
   if (openSettingsBtn) {
-    openSettingsBtn.addEventListener("click", () => openSettingsModal());
-  }
-  const closeSettingsBtn = $("closeSettingsBtn");
-  if (closeSettingsBtn) {
-    closeSettingsBtn.addEventListener("click", closeSettingsModal);
-  }
-  if (settingsModal) {
-    settingsModal.addEventListener("click", (e) => {
-      if (e.target === settingsModal) closeSettingsModal();
+    openSettingsBtn.addEventListener("click", () => {
+      if (state.activeView === "settings") {
+        switchView("terminal");
+      } else {
+        openSettingsModal();
+      }
     });
   }
   const settingsTabsEl = $("settingsTabs");
@@ -2159,11 +2210,6 @@ document.addEventListener("DOMContentLoaded", () => {
       openSettingsModal(btn.dataset.settingsTab);
     });
   }
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && settingsModal && !settingsModal.classList.contains("hidden")) {
-      closeSettingsModal();
-    }
-  });
 
   // CREATE PROJECT MODAL
   const createProjectModal = $("createProjectModal");
@@ -2233,8 +2279,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // SOLUTION DOCUMENTATION MODAL
-  const docsModal = $("docsModal");
+  // SOLUTION DOCUMENTATION ROUTE (/docs & /docs/:section)
   const docsNav = $("docsNav");
   const docsContent = $("docsContent");
   const docsSearchInput = $("docsSearchInput");
@@ -2270,6 +2315,10 @@ document.addEventListener("DOMContentLoaded", () => {
       docsNav.querySelectorAll("[data-doc-id]").forEach((btn) => {
         btn.addEventListener("click", () => {
           activeDocsId = btn.getAttribute("data-doc-id");
+          const nextUrl = activeDocsId && activeDocsId !== "overview" ? `/docs/${activeDocsId}` : "/docs";
+          if (window.location.pathname !== nextUrl) {
+            window.history.pushState({ view: "docs", sectionId: activeDocsId }, "", nextUrl);
+          }
           renderDocsView(docsSearchInput ? docsSearchInput.value : "");
         });
       });
@@ -2303,34 +2352,41 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  function openDocsModal(sectionId) {
-    if (!docsModal) return;
-    if (sectionId) activeDocsId = sectionId;
-    docsModal.classList.remove("hidden");
-    renderDocsView(docsSearchInput ? docsSearchInput.value : "");
-  }
-
-  function closeDocsModal() {
-    if (docsModal) docsModal.classList.add("hidden");
+  function syncRouteFromLocation() {
+    const pathname = window.location.pathname || "/";
+    if (pathname === "/docs" || pathname.startsWith("/docs/")) {
+      const slug = pathname.replace(/^\/docs\/?/, "").trim();
+      if (slug) activeDocsId = slug;
+      switchView("docs", { skipHistory: true });
+    } else if (pathname === "/settings" || pathname.startsWith("/settings/")) {
+      const tab = pathname.replace(/^\/settings\/?/, "").trim();
+      if (["providers", "general", "bridge", "meta"].includes(tab)) {
+        state.activeSettingsTab = tab;
+      }
+      switchView("settings", { skipHistory: true });
+    } else {
+      switchView("terminal", { skipHistory: true });
+    }
   }
 
   const openDocsBtn = $("openDocsBtn");
-  if (openDocsBtn) openDocsBtn.addEventListener("click", () => openDocsModal());
-  const closeDocsBtn = $("closeDocsBtn");
-  if (closeDocsBtn) closeDocsBtn.addEventListener("click", closeDocsModal);
-  if (docsModal) {
-    docsModal.addEventListener("click", (e) => {
-      if (e.target === docsModal) closeDocsModal();
+  if (openDocsBtn) {
+    openDocsBtn.addEventListener("click", () => {
+      if (state.activeView === "docs") {
+        switchView("terminal");
+      } else {
+        switchView("docs");
+      }
     });
   }
+  const backFromDocsBtn = $("backFromDocsBtn");
+  if (backFromDocsBtn) backFromDocsBtn.addEventListener("click", () => switchView("terminal"));
+  const brandHomeBtn = $("brandHomeBtn");
+  if (brandHomeBtn) brandHomeBtn.addEventListener("click", () => switchView("terminal"));
   if (docsSearchInput) {
     docsSearchInput.addEventListener("input", () => renderDocsView(docsSearchInput.value));
   }
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && docsModal && !docsModal.classList.contains("hidden")) {
-      closeDocsModal();
-    }
-  });
+  window.addEventListener("popstate", () => syncRouteFromLocation());
 
   // MULTI-WORKSPACE SWITCHER & FOLDER BROWSER
   const workspaceSwitcherBtn = $("workspaceSwitcherBtn");

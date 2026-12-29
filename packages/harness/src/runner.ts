@@ -1,24 +1,35 @@
 import { spawn, spawnSync } from "node:child_process";
-import { ProviderId, ProviderStatus } from "@ultron/shared";
+import { AutonomyMode, ProviderId, ProviderStatus } from "@ultron/shared";
 import { GuardrailsEngine } from "./guardrails.js";
 import { detectProviders } from "./providers.js";
 
 const QUOTA_ERROR_PATTERNS = [
   /rate.?limit/i,
-  /quota/i,
-  /\b429\b/,
+  /quota\s*(?:exceeded|exhausted|limit|reached)/i,
+  /insufficient_quota|out of quota|RESOURCE_EXHAUSTED/i,
+  /\bHTTP\s*429\b|\b429\s+Too Many Requests\b/i,
   /limit reached/i,
+  /hit your.{0,25}limit/i,
   /too many requests/i,
   /usage limit/i,
   /credit.*exhausted/i,
-  /capacity/i,
 ];
+
+export interface ToolActivityEvent {
+  toolName: string;
+  detail?: string;
+}
 
 export interface RunProviderOptions {
   cwd: string;
   model?: string;
+  effort?: "low" | "medium" | "high";
+  mcpConfigPath?: string;
+  mcpServerNames?: string[];
+  autonomyMode?: AutonomyMode;
   timeoutMs?: number;
   guardrails?: GuardrailsEngine;
+  onToolActivity?: (event: ToolActivityEvent) => void;
 }
 
 export interface ProviderRunResult {
@@ -36,25 +47,137 @@ export function isQuotaError(text: string): boolean {
   return QUOTA_ERROR_PATTERNS.some((p) => p.test(text));
 }
 
-function buildCliInvocation(
+export function summarizeToolInput(toolName: string, input: unknown): string | undefined {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return undefined;
+  const obj = input as Record<string, unknown>;
+  const preferredKeys = ["url", "file_path", "path", "command", "query", "pattern", "title", "name", "prompt"];
+  for (const key of preferredKeys) {
+    if (typeof obj[key] === "string" && obj[key].trim().length > 0) {
+      const val = obj[key].trim().replace(/\s+/g, " ");
+      return val.length > 68 ? `${val.slice(0, 65)}...` : val;
+    }
+  }
+  const firstStr = Object.values(obj).find((v) => typeof v === "string" && v.trim().length > 0) as
+    | string
+    | undefined;
+  if (firstStr) {
+    const clean = firstStr.trim().replace(/\s+/g, " ");
+    return clean.length > 68 ? `${clean.slice(0, 65)}...` : clean;
+  }
+  void toolName;
+  return undefined;
+}
+
+export function parseClaudeStreamJsonLine(line: string): {
+  toolUses: ToolActivityEvent[];
+  assistantText?: string;
+  finalResult?: string;
+} {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("{")) return { toolUses: [] };
+  try {
+    const msg = JSON.parse(trimmed) as Record<string, unknown>;
+    const toolUses: ToolActivityEvent[] = [];
+    let assistantText: string | undefined;
+    let finalResult: string | undefined;
+
+    if (msg.type === "assistant" && msg.message && typeof msg.message === "object") {
+      const content = (msg.message as Record<string, unknown>).content;
+      if (Array.isArray(content)) {
+        const textParts: string[] = [];
+        for (const block of content) {
+          if (!block || typeof block !== "object") continue;
+          const b = block as Record<string, unknown>;
+          if (b.type === "tool_use" && typeof b.name === "string") {
+            toolUses.push({
+              toolName: b.name,
+              detail: summarizeToolInput(b.name, b.input),
+            });
+          } else if (b.type === "text" && typeof b.text === "string") {
+            textParts.push(b.text);
+          }
+        }
+        if (textParts.length > 0) assistantText = textParts.join("\n");
+      }
+    } else if (msg.type === "result" && typeof msg.result === "string") {
+      finalResult = msg.result;
+    }
+
+    return { toolUses, assistantText, finalResult };
+  } catch {
+    return { toolUses: [] };
+  }
+}
+
+export function buildCliInvocation(
   status: ProviderStatus,
   prompt: string,
-  model?: string
+  model?: string,
+  effort?: "low" | "medium" | "high",
+  mcpConfigPath?: string,
+  autonomyMode: AutonomyMode = "assisted",
+  mcpServerNames: string[] = [],
+  streamJson = false
 ): { args: string[]; stdin?: string } {
   if (status.provider === "claude") {
-    const args = model ? ["--model", model, "-p"] : ["-p"];
+    const args: string[] = [];
+    if (model) args.push("--model", model);
+    if (mcpConfigPath) args.push("--mcp-config", mcpConfigPath);
+    if (autonomyMode === "autonomous") {
+      args.push("--permission-mode", "bypassPermissions");
+    } else if (autonomyMode === "assisted") {
+      // Claude CLI requires explicit server prefix `mcp__<server>__*` (generic `mcp__*` is rejected)
+      const mcpRules = mcpServerNames
+        .map((n) => n.trim())
+        .filter(Boolean)
+        .map((n) => `mcp__${n}__*`);
+      const allowed = [
+        "Read",
+        "Glob",
+        "Grep",
+        "WebFetch",
+        "WebSearch",
+        ...mcpRules,
+      ].join(",");
+      args.push("--permission-mode", "auto", "--allowedTools", allowed);
+    } else {
+      args.push("--allowedTools", "Read,Glob,Grep,WebFetch,WebSearch");
+    }
+    if (streamJson) {
+      args.push("--output-format", "stream-json", "--verbose");
+    }
+    args.push("-p");
     return { args, stdin: prompt };
   }
   if (status.provider === "codex") {
-    const args = model ? ["exec", "-m", model, "-"] : ["exec", "-"];
+    const args: string[] = ["exec", "--skip-git-repo-check"];
+    if (model) args.push("-m", model);
+    if (autonomyMode === "autonomous") {
+      args.push("--dangerously-bypass-approvals-and-sandbox");
+    } else if (autonomyMode === "assisted") {
+      args.push("--approve-for-me");
+    } else {
+      args.push("--sandbox", "read-only");
+    }
+    args.push("-");
     return { args, stdin: prompt };
   }
-  // Gemini via native agy.exe (safe via argv) or fallback gemini.cmd (via stdin)
+  // Gemini via native agy.exe (supports --effort low|medium|high and --mode) or fallback gemini.cmd (via stdin)
   if (status.resolvedPath?.toLowerCase().endsWith(".cmd")) {
     const args = model ? ["-m", model, "-p", ""] : ["-p", ""];
     return { args, stdin: prompt };
   }
-  const args = model ? ["-m", model, "-p", prompt] : ["-p", prompt];
+  const args: string[] = [];
+  if (model) args.push("--model", model);
+  if (effort) args.push("--effort", effort);
+  if (autonomyMode === "autonomous") {
+    args.push("--dangerously-skip-permissions");
+  } else if (autonomyMode === "assisted") {
+    args.push("--mode", "auto");
+  } else {
+    args.push("--mode", "plan");
+  }
+  args.push("-p", prompt);
   return { args };
 }
 
@@ -81,8 +204,17 @@ export class ProviderRunner {
     }
 
     const guard = options.guardrails ?? new GuardrailsEngine();
+    const autonomyMode = options.autonomyMode ?? guard.getConfig().autonomyMode;
     const { text: safePrompt, redactionsCount } = guard.sanitizeForExternalProvider(prompt);
-    const { args: cliArgs, stdin } = buildCliInvocation(status, safePrompt, options.model);
+    const { args: cliArgs, stdin } = buildCliInvocation(
+      status,
+      safePrompt,
+      options.model,
+      options.effort,
+      options.mcpConfigPath,
+      autonomyMode,
+      options.mcpServerNames ?? []
+    );
     const timeout = options.timeoutMs ?? guard.getConfig().subagentTimeoutMs;
     const start = Date.now();
 
@@ -142,8 +274,19 @@ export class ProviderRunner {
     }
 
     const guard = options.guardrails ?? new GuardrailsEngine();
+    const autonomyMode = options.autonomyMode ?? guard.getConfig().autonomyMode;
+    const useClaudeStream = provider === "claude" && Boolean(options.onToolActivity);
     const { text: safePrompt, redactionsCount } = guard.sanitizeForExternalProvider(prompt);
-    const { args: cliArgs, stdin } = buildCliInvocation(status, safePrompt, options.model);
+    const { args: cliArgs, stdin } = buildCliInvocation(
+      status,
+      safePrompt,
+      options.model,
+      options.effort,
+      options.mcpConfigPath,
+      autonomyMode,
+      options.mcpServerNames ?? [],
+      useClaudeStream
+    );
     const timeout = options.timeoutMs ?? guard.getConfig().subagentTimeoutMs;
     const start = Date.now();
     const isWinCmd =
@@ -160,6 +303,9 @@ export class ProviderRunner {
       });
 
       let stdout = "";
+      let streamLineBuf = "";
+      let streamFinalResult = "";
+      let streamLastAssistantText = "";
       let stderr = "";
       let settled = false;
 
@@ -172,7 +318,7 @@ export class ProviderRunner {
             cliName: status.cliName,
             ok: false,
             quotaExceeded: false,
-            output: stdout.trim(),
+            output: (useClaudeStream ? streamFinalResult || streamLastAssistantText : stdout).trim(),
             stderr: `Timeout após ${timeout}ms`,
             durationMs: Date.now() - start,
             dlpRedactionsCount: redactionsCount,
@@ -181,7 +327,21 @@ export class ProviderRunner {
       }, timeout);
 
       child.stdout.on("data", (chunk: Buffer) => {
-        stdout += chunk.toString("utf8");
+        const text = chunk.toString("utf8");
+        stdout += text;
+        if (useClaudeStream) {
+          streamLineBuf += text;
+          const lines = streamLineBuf.split(/\r?\n/);
+          streamLineBuf = lines.pop() ?? "";
+          for (const line of lines) {
+            const parsed = parseClaudeStreamJsonLine(line);
+            for (const ev of parsed.toolUses) {
+              options.onToolActivity?.(ev);
+            }
+            if (parsed.assistantText) streamLastAssistantText = parsed.assistantText;
+            if (parsed.finalResult) streamFinalResult = parsed.finalResult;
+          }
+        }
       });
       child.stderr.on("data", (chunk: Buffer) => {
         stderr += chunk.toString("utf8");
@@ -208,7 +368,19 @@ export class ProviderRunner {
         if (!settled) {
           settled = true;
           clearTimeout(timer);
-          const outTrim = stdout.trim();
+          if (useClaudeStream && streamLineBuf.trim()) {
+            const parsed = parseClaudeStreamJsonLine(streamLineBuf);
+            for (const ev of parsed.toolUses) {
+              options.onToolActivity?.(ev);
+            }
+            if (parsed.assistantText) streamLastAssistantText = parsed.assistantText;
+            if (parsed.finalResult) streamFinalResult = parsed.finalResult;
+          }
+          const outTrim = (
+            useClaudeStream
+              ? streamFinalResult || streamLastAssistantText || stdout
+              : stdout
+          ).trim();
           const errTrim = stderr.trim();
           const failedExit = code !== 0;
           const quotaExceeded =

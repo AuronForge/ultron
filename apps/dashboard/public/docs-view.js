@@ -58,8 +58,108 @@ window.ULTRON_DOCS_SECTIONS = [
     `,
   },
   {
+    id: "install",
+    title: "3. Instalação",
+    kicker: "INSTALAÇÃO COMPLETA, APENAS MCPs & ATUALIZAÇÃO",
+    subtitle: "Passo a passo para instalar o Ultron completo (CLI + Web + MCPs) ou apenas os servidores MCP em qualquer máquina.",
+    html: `
+      <p>Use o <strong>Git Bash</strong> no Windows (recomendado) ou Bash/Zsh no macOS/Linux. Você pode instalar o <strong>Ultron completo</strong> (Dashboard Web + CLI + MCPs) ou usar <strong>somente os servidores MCP</strong> sem abrir a interface web.</p>
+
+      <h4>Passo 1 — Baixar o Ultron do GitHub</h4>
+      <div class="docs-code-block"><pre><code>git clone https://github.com/AuronForge/ultron.git
+cd ultron</code></pre><button class="docs-copy-btn" data-copy="git clone https://github.com/AuronForge/ultron.git && cd ultron">Copiar</button></div>
+
+      <h4>Opção A — Instalação Completa + MCPs Globais (Recomendado · Python 3.10+ e Node.js 22+)</h4>
+      <p>Compila o CLI e o Dashboard Web e registra os 2 MCPs <strong>globalmente com <code>cwd</code> dinâmico</strong> (<code>--scope user</code> no Claude, além de Codex e Antigravity <code>agy</code>). Depois disso, ao abrir <code>claude</code>, <code>codex</code> ou <code>agy</code> em <strong>qualquer projeto</strong>, ambos os MCPs conectam automaticamente ao <code>.ultron/memory.sqlite</code> daquele repositório:</p>
+      <div class="docs-code-block"><pre><code># 1. Instalar dependências, compilar e linkar o comando global \`ultron\`
+NODE_OPTIONS=--use-system-ca npm install
+npm run build
+npm link --workspace=@ultron/cli
+
+# 2. Registrar os 2 MCPs globalmente (Claude, Codex e Gemini/Antigravity)
+ultron bridge install all
+# (ou apenas um: ultron bridge install claude | codex | gemini)
+
+# 3. Conferir status
+ultron bridge status</code></pre><button class="docs-copy-btn" data-copy="ultron bridge install all">Copiar</button></div>
+
+      <h4>Opção B — Apenas os MCPs (Python 3.10+, sem Node.js / sem Interface Web)</h4>
+      <p>Substitua <code>&lt;CAMINHO_DO_ULTRON&gt;</code> pelo caminho absoluto onde você clonou o repositório (ex.: <code>/d/projetos/ultron</code> no Git Bash ou <code>~/ultron</code> no macOS/Linux). <em>Nota: todas as 20+ tools funcionam 100%; apenas <code>ultron_delegate</code> exige a Opção A (Node compilado).</em></p>
+
+      <p><strong>1. Claude CLI (global para todos os projetos):</strong></p>
+      <div class="docs-code-block"><pre><code>claude mcp add --scope user ultron-memory-rag \\
+  -e PYTHONPATH=&lt;CAMINHO_DO_ULTRON&gt;/services/memory-rag \\
+  -e PYTHONIOENCODING=utf-8 \\
+  -- python -m ultron_memory.mcp_server
+
+claude mcp add --scope user ultron-meta-harness \\
+  -e PYTHONPATH=&lt;CAMINHO_DO_ULTRON&gt;/services/evaluator-meta \\
+  -e PYTHONIOENCODING=utf-8 \\
+  -- python -m ultron_eval.mcp_server</code></pre><button class="docs-copy-btn" data-copy="claude mcp list">Copiar verificação</button></div>
+
+      <p><strong>2. ChatGPT / Codex CLI (<code>codex</code>):</strong></p>
+      <div class="docs-code-block"><pre><code>codex mcp add ultron-memory-rag \\
+  --env PYTHONPATH=&lt;CAMINHO_DO_ULTRON&gt;/services/memory-rag \\
+  --env PYTHONIOENCODING=utf-8 \\
+  -- python -m ultron_memory.mcp_server
+
+codex mcp add ultron-meta-harness \\
+  --env PYTHONPATH=&lt;CAMINHO_DO_ULTRON&gt;/services/evaluator-meta \\
+  --env PYTHONIOENCODING=utf-8 \\
+  -- python -m ultron_eval.mcp_server</code></pre><button class="docs-copy-btn" data-copy="codex mcp list">Copiar verificação</button></div>
+
+      <p><strong>3. Gemini / Antigravity CLI (<code>agy</code>):</strong></p>
+      <div class="docs-code-block"><pre><code>agy mcp add \\
+  --env PYTHONPATH=&lt;CAMINHO_DO_ULTRON&gt;/services/memory-rag \\
+  --env PYTHONIOENCODING=utf-8 \\
+  ultron-memory-rag -- python -m ultron_memory.mcp_server
+
+agy mcp add \\
+  --env PYTHONPATH=&lt;CAMINHO_DO_ULTRON&gt;/services/evaluator-meta \\
+  --env PYTHONIOENCODING=utf-8 \\
+  ultron-meta-harness -- python -m ultron_eval.mcp_server</code></pre><button class="docs-copy-btn" data-copy="agy mcp list">Copiar verificação</button></div>
+
+      <p><strong>4. Cursor / VS Code / Windsurf (<code>.mcp.json</code> na raiz do projeto):</strong></p>
+      <div class="docs-code-block"><pre><code>{
+  "mcpServers": {
+    "ultron-memory-rag": {
+      "command": "python",
+      "args": ["-m", "ultron_memory.mcp_server"],
+      "env": {
+        "PYTHONPATH": "&lt;CAMINHO_DO_ULTRON&gt;/services/memory-rag",
+        "PYTHONIOENCODING": "utf-8"
+      }
+    },
+    "ultron-meta-harness": {
+      "command": "python",
+      "args": ["-m", "ultron_eval.mcp_server"],
+      "env": {
+        "PYTHONPATH": "&lt;CAMINHO_DO_ULTRON&gt;/services/evaluator-meta",
+        "PYTHONIOENCODING": "utf-8"
+      }
+    }
+  }
+}</code></pre><button class="docs-copy-btn" data-copy="ultron mcp-config">Copiar comando mcp-config</button></div>
+
+      <h4>Como Atualizar o Ultron</h4>
+      <p>Atualizar preserva 100% dos seus dados locais (<code>.ultron/*.sqlite</code>, <code>~/.ultron/config.json</code> e <code>~/.ultron/workspaces.json</code>):</p>
+      <div class="docs-code-block"><pre><code>git checkout main && git pull origin main --tags
+NODE_OPTIONS=--use-system-ca npm install && npm run build
+ultron bridge install all</code></pre><button class="docs-copy-btn" data-copy="git checkout main && git pull origin main --tags">Copiar</button></div>
+
+      <h4>Catálogo das Tools MCP disponíveis dentro da sua IA</h4>
+      <table class="docs-table">
+        <thead><tr><th>Servidor MCP</th><th>Tools</th><th>Função</th></tr></thead>
+        <tbody>
+          <tr><td><code>ultron-memory-rag</code></td><td><code>ultron_compact_brief</code>, <code>search_memory</code>, <code>search_codebase_rag</code>, <code>index_codebase</code>, <code>log_decision</code>, <code>save_checkpoint</code>, <code>prepare_handoff</code>, <code>list_sessions</code>, <code>create_project</code></td><td>Memória compartilhada, RAG híbrido, sessões multi-dia, favoritos e projetos (com DLP)</td></tr>
+          <tr><td><code>ultron-meta-harness</code></td><td><code>ultron_route</code>, <code>ultron_evaluate</code>, <code>ultron_telemetry</code>, <code>ultron_calibrate</code>, <code>ultron_delegate</code>, <code>ultron_usage_report</code></td><td>Roteamento calibrado, escolha de modelo econômico, Quality Gate 0–100, delegação e relatório de economia/quota</td></tr>
+        </tbody>
+      </table>
+    `,
+  },
+  {
     id: "usage",
-    title: "3. Guia de Uso",
+    title: "4. Guia de Uso",
     kicker: "FLUXOS PRÁTICOS DO DIA A DIA",
     subtitle: "Como extrair o máximo do Ultron na Web, na CLI e rodando múltiplas IAs juntas.",
     html: `
@@ -79,7 +179,7 @@ ultron claude "corrigir typo na documentação"
 
 # Ou abra no modo interativo padrão (Sonnet + 2 MCPs plugados)
 ultron claude</code></pre><button class="docs-copy-btn" data-copy="ultron claude">Copiar</button></div>
-      <p>Dentro do próprio Claude, você pode pedir:</p>
+      <p>Dentro do próprio Claude, digite <code>/mcp</code> para confirmar os 2 MCPs conectados e peça:</p>
       <ul>
         <li><em>"Use o MCP do Ultron para buscar nossas decisões arquiteturais."</em></li>
         <li><em>"Delegue para o Gemini resumir os arquivos de docs usando <code>ultron_delegate</code>."</em></li>
@@ -97,83 +197,16 @@ ultron handoff --to codex --task "Implementar testes E2E de OAuth" --copy
 ultron sessions
 ultron resume</code></pre><button class="docs-copy-btn" data-copy="ultron sessions">Copiar</button></div>
 
-      <h4>D. Execução Direta & Orquestração Paralela via CLI</h4>
-      <div class="docs-code-block"><pre><code># Pergunta ou tarefa direta (respeita interactionStyle: direct | conversational)
-ultron "Crie um script PowerShell para limpar logs antigos"
+      <h4>D. Execução Direta, Modo Adaptativo (<code>auto</code>) &amp; Orquestração Paralela</h4>
+      <div class="docs-code-block"><pre><code># Modo adaptativo (padrão): pedidos objetivos vão direto; pedidos abertos fazem 1–3 perguntas antes
+ultron "Qual o comando git para desfazer o último commit?"
+ultron "Crie uma mensagem de natal para a minha esposa"
 
 # Rodar tarefa com roteamento automático, fallback de quota e Quality Gate
-ultron run "Refatorar camada de cache" --fallback --validate --cmd "npm.cmd test"
+ultron run "Refatorar camada de cache" --fallback --validate --cmd "npm test"
 
 # Orquestração paralela multi-IA (com Git Worktrees isoladas)
 ultron orchestrate --demo --judge</code></pre><button class="docs-copy-btn" data-copy="ultron orchestrate --demo --judge">Copiar</button></div>
-    `,
-  },
-  {
-    id: "mcp-standalone",
-    title: "4. Usando Apenas os MCPs",
-    kicker: "MODO HEADLESS / SEM INTERFACE WEB",
-    subtitle: "Como instalar e usar somente os servidores MCP do Ultron no Claude, Codex, Gemini/Antigravity ou IDEs.",
-    html: `
-      <p>Você <strong>não precisa</strong> rodar a interface web (<code>ultron ui</code>) para aproveitar o cérebro do Ultron. Os dois servidores MCP são processos Python <strong>zero-dependency</strong> (usam apenas a biblioteca padrão do Python 3.10+) que se comunicam via <code>stdio</code> (JSON-RPC 2.0).</p>
-
-      <h4>Pré-requisitos mínimos</h4>
-      <ul>
-        <li><strong>Python 3.10+</strong> disponível no <code>PATH</code> (<code>python --version</code>).</li>
-        <li><strong>Node.js 20+</strong> apenas se quiser usar o instalador automático <code>ultron bridge</code> e a tool <code>ultron_delegate</code>.</li>
-      </ul>
-
-      <h4>Opção 1 — Instalação global em 1 comando (Recomendado)</h4>
-      <p>O instalador registra os dois MCPs <strong>globalmente com <code>cwd</code> dinâmico</strong> (<code>--scope user</code> no Claude, além de Codex e Antigravity <code>agy</code>). Assim, basta abrir <code>claude</code>, <code>codex</code> ou <code>agy</code> em <strong>qualquer repositório da sua máquina</strong> e ambos os MCPs já conectam automaticamente ao <code>.ultron/memory.sqlite</code> daquele projeto!</p>
-      <div class="docs-code-block"><pre><code># Instala ambos os MCPs globalmente no Claude, ChatGPT/Codex e Gemini/Antigravity
-ultron bridge install all
-
-# Ou escolha um provedor específico:
-ultron bridge install claude
-ultron bridge install codex
-ultron bridge install gemini
-
-# Verificar status em todos os provedores:
-ultron bridge status</code></pre><button class="docs-copy-btn" data-copy="ultron bridge install all">Copiar</button></div>
-
-      <h4>Opção 2 — Configuração Manual (sem usar o CLI do Ultron)</h4>
-      <p><strong>1. Claude CLI / Cursor / VS Code / Windsurf</strong> — adicione ao arquivo <code>.mcp.json</code> na raiz do projeto (ajuste o caminho do repositório Ultron):</p>
-      <div class="docs-code-block"><pre><code>{
-  "mcpServers": {
-    "ultron-memory-rag": {
-      "command": "python",
-      "args": ["-m", "ultron_memory.mcp_server", "--db", "./.ultron/memory.sqlite", "--project-root", "."],
-      "env": {
-        "PYTHONPATH": "D:/workspace/git/projetos/Ultron/services/memory-rag",
-        "PYTHONIOENCODING": "utf-8"
-      }
-    },
-    "ultron-meta-harness": {
-      "command": "python",
-      "args": ["-m", "ultron_eval.mcp_server", "--project-root", "."],
-      "env": {
-        "PYTHONPATH": "D:/workspace/git/projetos/Ultron/services/evaluator-meta",
-        "PYTHONIOENCODING": "utf-8"
-      }
-    }
-  }
-}</code></pre><button class="docs-copy-btn" data-copy="ultron mcp-config">Copiar comando mcp-config</button></div>
-
-      <p><strong>2. ChatGPT / Codex CLI (<code>codex</code>):</strong></p>
-      <div class="docs-code-block"><pre><code>codex mcp add ultron-memory-rag --env PYTHONPATH=D:/workspace/git/projetos/Ultron/services/memory-rag --env PYTHONIOENCODING=utf-8 -- python -m ultron_memory.mcp_server --db ./.ultron/memory.sqlite --project-root .
-codex mcp add ultron-meta-harness --env PYTHONPATH=D:/workspace/git/projetos/Ultron/services/evaluator-meta --env PYTHONIOENCODING=utf-8 -- python -m ultron_eval.mcp_server --project-root .</code></pre><button class="docs-copy-btn" data-copy="ultron bridge install codex">Copiar via bridge</button></div>
-
-      <p><strong>3. Gemini / Antigravity CLI (<code>agy</code>):</strong></p>
-      <div class="docs-code-block"><pre><code>agy mcp add --env PYTHONPATH=D:/workspace/git/projetos/Ultron/services/memory-rag --env PYTHONIOENCODING=utf-8 ultron-memory-rag -- python -m ultron_memory.mcp_server --db ./.ultron/memory.sqlite --project-root .
-agy mcp add --env PYTHONPATH=D:/workspace/git/projetos/Ultron/services/evaluator-meta --env PYTHONIOENCODING=utf-8 ultron-meta-harness -- python -m ultron_eval.mcp_server --project-root .</code></pre><button class="docs-copy-btn" data-copy="ultron bridge install gemini">Copiar via bridge</button></div>
-
-      <h4>Catálogo das Tools MCP disponíveis dentro da sua IA</h4>
-      <table class="docs-table">
-        <thead><tr><th>Servidor MCP</th><th>Tools</th><th>Função</th></tr></thead>
-        <tbody>
-          <tr><td><code>ultron-memory-rag</code></td><td><code>ultron_compact_brief</code>, <code>search_memory</code>, <code>search_codebase_rag</code>, <code>index_codebase</code>, <code>log_decision</code>, <code>save_checkpoint</code>, <code>prepare_handoff</code>, <code>list_sessions</code>, <code>create_project</code></td><td>Memória compartilhada, RAG híbrido, sessões multi-dia, favoritos e projetos (com DLP)</td></tr>
-          <tr><td><code>ultron-meta-harness</code></td><td><code>ultron_route</code>, <code>ultron_evaluate</code>, <code>ultron_telemetry</code>, <code>ultron_calibrate</code>, <code>ultron_delegate</code>, <code>ultron_usage_report</code></td><td>Roteamento calibrado, escolha de modelo econômico, Quality Gate 0–100, delegação e relatório de economia/quota</td></tr>
-        </tbody>
-      </table>
     `,
   },
   {
@@ -280,20 +313,31 @@ ultron search "arquitetura"      # Busca decisões, tarefas e checkpoints</code>
   {
     id: "roadmap",
     title: "10. Roadmap",
-    kicker: "EVOLUÇÃO DO PRODUTO (v0.1 → v1.0)",
-    subtitle: "O que já está entregue na develop e os próximos ciclos planejados.",
+    kicker: "EVOLUÇÃO DO PRODUTO",
+    subtitle: "O que já está disponível na v1.0.0 e o que estamos planejando para as próximas versões.",
     html: `
+      <h4>✓ Disponível na <code>v1.0.0</code></h4>
+      <ul>
+        <li><strong>Multi-Provider Harness:</strong> Claude, ChatGPT/Codex e Gemini/Antigravity (OAuth ou Env Vars), descoberta dinâmica de modelos e fallback automático.</li>
+        <li><strong>Dual MCP Global (<code>cwd</code> dinâmico):</strong> <code>ultron-memory-rag</code> e <code>ultron-meta-harness</code> conectados automaticamente em todos os projetos.</li>
+        <li><strong>Dashboard Web ConPTY:</strong> matriz <code>1×1</code>/<code>1×2</code>/<code>2×2</code>, reconexão pós-<code>F5</code>, Broadcast Mode, Seletor Multi-Repositório, Favoritos/Projetos, Economia &amp; Quota Guard Ao Vivo, Configurações e Docs (<code>/docs</code>).</li>
+        <li><strong>Orquestração &amp; Inteligência:</strong> DAG paralelo em Git Worktrees, Quality Gate N1–N3, DLP Secret Scanner, RAG Híbrido e Modo Adaptativo (<code>auto</code>).</li>
+      </ul>
+
+      <h4>◉ Planejado para as Próximas Versões</h4>
       <table class="docs-table">
-        <thead><tr><th>Versão</th><th>Status</th><th>Principais Entregas</th></tr></thead>
+        <thead><tr><th>Funcionalidade</th><th>O que vai entregar</th></tr></thead>
         <tbody>
-          <tr><td><code>v0.1 – v0.4</code></td><td><strong>✓ Concluído</strong></td><td>Monorepo poliglota, MCP Memory/RAG, Quality Gate N1–N3, Git Worktrees, Meta-Harness, CLI TUI, Sessões Multi-Dia e Dashboard Orbital Core.</td></tr>
-          <tr><td><code>v0.5</code></td><td><strong>✓ Concluído</strong></td><td>Matriz ConPTY (<code>1×1</code>/<code>1×2</code>/<code>2×2</code>), Reconexão pós-<code>F5</code>, Broadcast Mode, Multi-Repositório, 2 MCPs globais dinâmicos, Economia &amp; Quota Guard Ao Vivo, Favoritos/Projetos, Configurações, Docs e Modo <code>auto</code>.</td></tr>
-          <tr><td><code>v0.6</code></td><td><strong>◉ Próximo</strong></td><td><strong>Auto-Planner + Merge Visual de Worktrees</strong>, <strong>PWA + <code>ultron ui --daemon</code></strong> e <strong>Snippets/Macros personalizados</strong>.</td></tr>
-          <tr><td><code>v0.7</code></td><td><strong>○ Planejado</strong></td><td><strong>RAG com AST Chunking</strong>, embeddings locais opcionais, gráficos de Analytics/Economia e Memória Cross-Repo.</td></tr>
-          <tr><td><code>v1.0</code></td><td><strong>○ Visão</strong></td><td>App Desktop nativo (Tauri/Electron + system tray), suporte a LLMs locais (Ollama) e Playbooks/Plugins.</td></tr>
+          <tr><td><strong>Auto-Planner + Merge Visual de Worktrees</strong></td><td>Gerar planos DAG automaticamente a partir de um objetivo em texto, executar Claude/Codex/Gemini em paralelo e revisar diff com botão <em>Aplicar Merge</em>.</td></tr>
+          <tr><td><strong>Modo App Desktop / Segundo Plano (PWA + <code>--daemon</code>)</strong></td><td>Instalar o Ultron como aplicativo com janela própria e rodar o servidor em background sem manter um terminal aberto.</td></tr>
+          <tr><td><strong>Snippets &amp; Macros Personalizados</strong></td><td>Salvar comandos favoritos por workspace ou globais no menu <em>Ações rápidas</em>.</td></tr>
+          <tr><td><strong>RAG Semântico com AST Chunking</strong></td><td>Indexação ciente de sintaxe (funções, classes e módulos em TS/JS/Python) para buscas mais precisas e maior economia de tokens.</td></tr>
+          <tr><td><strong>Embeddings Locais Opcionais</strong></td><td>Suporte plugável a embeddings locais mantendo o fallback zero-dependency atual.</td></tr>
+          <tr><td><strong>Analytics de Telemetria &amp; Economia</strong></td><td>Gráficos de evolução de scores por provedor e histórico de economia de tokens.</td></tr>
+          <tr><td><strong>Memória Cross-Repo Global</strong></td><td>Compartilhar padrões arquiteturais e decisões entre múltiplos repositórios.</td></tr>
+          <tr><td><strong>App Desktop Nativo &amp; LLMs Locais</strong></td><td>Empacotamento nativo com system tray, suporte a Ollama/LM Studio, Playbooks reutilizáveis e exportação/backup de memória.</td></tr>
         </tbody>
       </table>
-      <p class="muted">Roadmap completo em Markdown disponível em <code>docs/roadmap.md</code> no repositório.</p>
     `,
   },
 ];

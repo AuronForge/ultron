@@ -1,0 +1,63 @@
+# Changelog
+
+Todas as mudanças notáveis do **Ultron** serão documentadas neste arquivo.
+
+O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o versionamento segue estritamente **Semantic Versioning 2.0.0 (SemVer)**.
+
+---
+
+## [Unreleased]
+
+---
+
+## [1.1.0] — 2026-12-29
+
+### Added
+- **Ultron MCP Hub (`packages/harness/src/mcp-hub.ts`, `packages/cli`):** descoberta automática e cliente MCP unificado (`stdio` + servidores `http`/`sse` já em execução, ex: Minerva/Alexandria) agregando `.mcp.json`, `~/.ultron/mcp.json`, `~/.claude.json`, `~/.codex/config.toml` e `~/.gemini/antigravity/mcp_config.json`, independente do servidor web (`ultron ui`) estar rodando ou não.
+  - Novos comandos CLI: `ultron mcp list`, `ultron mcp test [nome]`, `ultron mcp sync [all|claude|codex|gemini] [--name <mcp>]`, `ultron mcp add <nome> (--url <url> | --cmd <bin>)`, `ultron mcp remove <nome>` e `ultron mcp call <srv> <tool> [json]`.
+  - TUI atualizada: cabeçalho dinâmico com contagem real de MCPs, `/mcp`, `/mcp test`, `/mcp sync`, `/providers` e `/models`, além de repasse automático via `--mcp-config` (sem duplicar MCPs nativos) e diretiva compacta de contexto para os provedores.
+- **Mapeamento de permissões por `autonomyMode` no `ProviderRunner` (`packages/harness/src/runner.ts`):** tradução automática de `safe` / `assisted` / `autonomous` para as flags de permissão do **Claude** (`--permission-mode auto|bypassPermissions` + `--allowedTools` com regras explícitas `mcp__<servidor>__*`), **Codex** (`--skip-git-repo-check`, `--sandbox read-only` / `--approve-for-me` / `--dangerously-bypass-approvals-and-sandbox`) e **Gemini/Antigravity** (`--mode plan|auto` / `--dangerously-skip-permissions`).
+- **Pré-decisão Meta-Harness antes da execução (`packages/harness/src/pre-router.ts`):** rodada de pré-decisão escolhendo provedor (pulando alertas ativos do Quota Guard), tier de modelo (`fast`/`balanced`/`flagship`), esforço (`--effort low|medium|high`) e modo (`direct`/`conversational`), com suporte a `/trocar auto`.
+- **Concorrência SQLite (`WAL` + `busy_timeout`):** conexões SQLite em `memory-rag` e `evaluator-meta` endurecidas para acesso paralelo seguro entre `ultron ui`, `ultron` CLI e MCPs.
+- **Alerta de terminal no Windows (`packages/cli`):** aviso amigável no `stderr` quando `ultron` é executado em PowerShell ou CMD nativo, recomendando o uso do **Git Bash** (sem afetar comandos `--json`, `mcp-config` ou hooks).
+- **Rotas SPA dedicadas em tela inteira (`/docs`, `/docs/:section`, `/settings`, `/settings/:tab`):** Documentação e Configurações agora abrem em rotas reais recarregáveis com `F5`, suporte ao botão Voltar do navegador e retorno ao terminal sem derrubar os processos ConPTY.
+- **Governança SemVer & Commits:** adicionados `CHANGELOG.md` (Keep a Changelog) e `CONTRIBUTING.md` (Semantic Commits + SemVer 2.0.0 + Git Flow).
+
+### Changed
+- **Novo layout do CLI estilo Claude Code / Devin CLI (`packages/cli/src/tui-renderer.ts`, `tui.ts`):**
+  - Banner de boas-vindas com emblema pixel-art **Orbital Core**, versão `v1.1.0`, provedor/modelo, modo e resumo do MCP Hub.
+  - Spinner animado com cronômetro ao vivo (`✻ CLAUDE (opus) trabalhando… 14.2s`), **streaming ao vivo de tool calls do Claude** (`● WebFetch(...)`, `● minerva · publish_artifact(...)`) via `--output-format stream-json --verbose`, e rodapé de conclusão com **estimativa de tokens e badge `⚡ economia Meta-Harness`**.
+  - Respostas com indicador `●` e renderização nativa de Markdown com **syntax highlighting em blocos de código** (TS/JS/Python/JSON/Bash/SQL), **checkboxes (`☑`/`☐`)**, **listas numeradas**, listas `•`, citações `▎` e tabelas Unicode alinhadas (`┌─┬─┐`).
+  - **Caixa de input delimitada (bordas superior e inferior)** + **autocomplete com `Tab`** para comandos `/slash` e menções `@arquivo` do workspace, além de cards alinhados com word-wrap ANSI.
+- **Catálogo de modelos atualizado (`packages/harness/src/models.ts`):** aliases evergreen oficiais do Claude (`opus`, `sonnet`, `haiku`), modelos ao vivo do Codex (`~/.codex/models_cache.json`) e família Gemini/Antigravity (`agy models`).
+- **Menu lateral vertical em Configurações (`/settings`):** substituídas as abas horizontais pelo mesmo menu lateral vertical da página `/docs`.
+- **Documentação & README (`README.md`, `docs/mcp-standalone.md`, `docs-view.js`):**
+  - Exemplos padronizados em **Git Bash** (sem `.cmd`), com seções completas de Instalação, Uso, Atualização e instalação leve apenas dos MCPs para **Claude**, **ChatGPT/Codex**, **Gemini/Antigravity (`agy`)**, **Cursor** e **VS Code**.
+  - Seção **`3. Instalação`** posicionada antes de **`4. Guia de Uso`**, com passo explícito de `git clone` e remoção de caminhos locais hardcoded.
+  - **Roadmap (`docs/roadmap.md` e `/docs/roadmap`)** simplificado em *Disponível na `v1.0.0`* e *Planejado para as Próximas Versões* (sem horizontes/datas pré-fixadas).
+
+### Fixed
+- **Colisão de comandos `/mode` vs `/models` e `/modelo` na TUI** e adição do comando `/style`.
+- **Fallback completo nos 3 provedores e invocação do Gemini (`agy.exe --model`):** corrigido bug de flag `-m` e falso positivo de Quota Guard no help text.
+- **Barra de rolagem em `/docs` e `/settings`:** movida da marca de `980px` para a borda direita da tela com estilo escuro fino (`scrollbar-width: thin`).
+- **Loading overlay em `/docs*` e `/settings*`:** removido o overlay `"Carregando sessões recentes..."` ao abrir ou recarregar diretamente as rotas de Documentação e Configurações.
+
+---
+
+## [1.0.0] — 2026-12-27
+
+### Added
+- **Multi-Provider AI Harness (`Claude`, `ChatGPT/Codex`, `Gemini/Antigravity`):** autenticação via OAuth CLI ou Variáveis de Ambiente (`ultron auth status|env|login|setup`) sem credenciais no código, descoberta dinâmica de modelos (`ultron models`) e fallback automático de quota.
+- **Dual MCP Servers Globais (Python stdlib zero-dependency):**
+  - `ultron-memory-rag`: memória compartilhada SQLite + FTS5, RAG híbrido (BM25 + TF-IDF RRF), sessões multi-dia com compactação híbrida, Favoritos e Projetos.
+  - `ultron-meta-harness`: roteamento calibrado por telemetria, Quality Gate (N1 + N2), `ultron_delegate` e `ultron_usage_report`.
+  - Instalação global com `cwd` dinâmico nos 3 provedores via `ultron bridge install all` (`--scope user` no Claude, mais Codex e Antigravity `agy`) e launcher econômico `ultron claude`.
+- **Orquestrador Paralelo & Guardrails (5 Pilares):** execução DAG (*fan-out / fan-in*) com isolamento em `git worktree`, Cross-Model Judge (N3), DLP Secret Scanner (9 regras em TS e Python), bloqueio de `.env`/chaves e modos `safe` / `assisted` / `autonomous`.
+- **Modo Conversacional Adaptativo (`interactionStyle = "auto"`):** analisador local (<1 ms, zero tokens) que alterna automaticamente entre `direct` e `conversational`.
+- **Ultron Dashboard Web (`ultron ui` · Orbital Core by AuronForge):**
+  - Matriz Multi-Terminal ConPTY real (`node-pty` + WebSocket + `xterm.js` + Git Bash) em layouts `1×1`, `1×2` e `2×2` com ícones SVG, auto-abas, renomeação inline e modal de confirmação ao fechar.
+  - Reconexão automática de processos ConPTY após `F5`, sidebar esquerda redimensionável e **Broadcast Mode**.
+  - **Seletor Multi-Repositório** com explorador visual de pastas do disco e preservação de terminais em segundo plano.
+  - **Painel de Economia de Tokens & Quota Guard Ao Vivo** com detecção em tempo real no ConPTY (zero falsos positivos) e **Handoff em 1 clique**.
+  - Barra lateral focada em **★ Favoritos**, **Projetos** e **Sessões Recentes**, menu **Ações rápidas**, modal **Configurações (4 abas)** e **Documentação interativa (10 seções)**.
+- **Documentação & Acompanhamento:** `README.md`, `docs/architecture.md`, `docs/guardrails.md`, `docs/cli-reference.md`, `docs/dashboard.md`, `docs/usage-guide.md`, `docs/mcp-standalone.md`, `docs/roadmap.md` e planilha `docs/ultron-roadmap-tracker.xlsx`.

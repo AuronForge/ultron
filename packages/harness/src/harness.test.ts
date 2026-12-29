@@ -1,13 +1,25 @@
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { analyzePromptAmbiguity, resolveInteractionStyle } from "./ambiguity.js";
 import { loadUltronConfig, saveUltronConfig } from "./config.js";
+import { decideExecutionPlan } from "./pre-router.js";
 import { GuardrailsEngine } from "./guardrails.js";
 import { parseJudgeJsonScore, selectCrossModelJudge } from "./judge.js";
+import {
+  addMcpServerToRegistry,
+  callMcpServerTool,
+  discoverMcpServers,
+  parseCodexMcpToml,
+  probeMcpServer,
+  removeMcpServerFromRegistry,
+  writeUnifiedMcpConfig,
+} from "./mcp-hub.js";
 import { listAvailableModels, resolveModelForProvider } from "./models.js";
+import { buildCliInvocation, parseClaudeStreamJsonLine } from "./runner.js";
 import { resolveDagWaves } from "./orchestrator.js";
 import { getProviderSetupGuides } from "./provider-setup.js";
 import { TaskRouter } from "./router.js";
@@ -219,4 +231,299 @@ test("analyzePromptAmbiguity classifies vague creative requests as conversationa
 
   const resolvedForced = resolveInteractionStyle("direct", "Crie uma mensagem de natal para a minha esposa");
   assert.equal(resolvedForced.style, "direct");
+});
+
+test("decideExecutionPlan selects provider, model tier, effort, and mode before execution", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ultron-plan-"));
+  try {
+    const shortQ = decideExecutionPlan({
+      prompt: "O que é um MCP?",
+      projectRoot: tmpDir,
+      configuredStyle: "auto",
+    });
+    assert.equal(shortQ.effort, "low");
+    assert.equal(shortQ.modelTier, "fast");
+    assert.equal(shortQ.interactionStyle, "direct");
+    assert.equal(shortQ.fallbackChain.length, 3);
+
+    const archQ = decideExecutionPlan({
+      prompt: "Planejar a arquitetura distribuída de microsserviços com alta escalabilidade",
+      projectRoot: tmpDir,
+      configuredStyle: "auto",
+    });
+    assert.equal(archQ.effort, "high");
+    assert.equal(archQ.modelTier, "flagship");
+    assert.equal(archQ.provider, "claude");
+    assert.equal(archQ.model, "opus");
+
+    const testQ = decideExecutionPlan({
+      prompt: "Criar suite de testes unitários com cobertura para o módulo de auth",
+      projectRoot: tmpDir,
+      configuredStyle: "auto",
+    });
+    assert.equal(testQ.provider, "codex");
+    assert.equal(testQ.effort, "medium");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("MCP Hub discovers stdio & HTTP/SSE servers across providers with proper precedence", () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "ultron-home-"));
+  const tmpProj = fs.mkdtempSync(path.join(os.tmpdir(), "ultron-proj-"));
+  try {
+    // Codex TOML
+    fs.mkdirSync(path.join(tmpHome, ".codex"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpHome, ".codex", "config.toml"),
+      `[mcp_servers.codex-http]\nurl = "http://127.0.0.1:9001/mcp"\n\n[mcp_servers.shared-srv]\ncommand = "python"\nargs = ["-m", "from_codex"]\n`,
+      "utf8"
+    );
+
+    // Antigravity mcp_config.json (with serverUrl)
+    fs.mkdirSync(path.join(tmpHome, ".gemini", "antigravity"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpHome, ".gemini", "antigravity", "mcp_config.json"),
+      JSON.stringify({
+        mcpServers: {
+          minerva: { serverUrl: "http://127.0.0.1:8787/sse" },
+        },
+      }),
+      "utf8"
+    );
+
+    // Ultron global registry via helper
+    addMcpServerToRegistry(tmpProj, {
+      name: "shared-srv",
+      url: "http://127.0.0.1:7777/mcp",
+      scope: "global",
+      homeDir: tmpHome,
+    });
+
+    // Project .mcp.json
+    fs.writeFileSync(
+      path.join(tmpProj, ".mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          "ultron-memory-rag": { command: "python", args: ["-m", "ultron_memory.mcp_server"] },
+        },
+      }),
+      "utf8"
+    );
+
+    const discovered = discoverMcpServers(tmpProj, { homeDir: tmpHome });
+    const byName = new Map(discovered.map((s) => [s.name, s]));
+
+    assert.equal(byName.get("codex-http")?.transport, "http");
+    assert.equal(byName.get("minerva")?.transport, "sse");
+    assert.equal(byName.get("minerva")?.source, "antigravity");
+    // Ultron global overrides Codex for shared-srv
+    assert.equal(byName.get("shared-srv")?.source, "ultron-global");
+    assert.equal(byName.get("shared-srv")?.transport, "http");
+    assert.equal(byName.get("ultron-memory-rag")?.transport, "stdio");
+
+    // Unified config written
+    const unified = writeUnifiedMcpConfig(tmpProj, { homeDir: tmpHome });
+    assert.ok(fs.existsSync(unified.configPath));
+    const parsedUnified = JSON.parse(fs.readFileSync(unified.configPath, "utf8"));
+    assert.equal(parsedUnified.mcpServers.minerva.type, "sse");
+    assert.equal(parsedUnified.mcpServers.minerva.url, "http://127.0.0.1:8787/sse");
+
+    // Removal from registry
+    const rm = removeMcpServerFromRegistry(tmpProj, "shared-srv", "global", tmpHome);
+    assert.equal(rm.removed, true);
+
+    // Direct TOML parser check
+    const tomlParsed = parseCodexMcpToml(
+      `[mcp_servers.alpha]\ncommand = "node"\nargs = ["server.js", "--port", "3000"]\n`,
+      "config.toml"
+    );
+    assert.equal(tomlParsed.length, 1);
+    assert.deepEqual(tomlParsed[0].args, ["server.js", "--port", "3000"]);
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+    fs.rmSync(tmpProj, { recursive: true, force: true });
+  }
+});
+
+test("MCP Hub probes and invokes tools on an already-running HTTP MCP server", async () => {
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      const msg = JSON.parse(body || "{}");
+      res.setHeader("Content-Type", "application/json");
+      res.setHeader("Mcp-Session-Id", "sess-test-1");
+      if (msg.method === "initialize") {
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: {
+              protocolVersion: "2024-11-05",
+              serverInfo: { name: "mock-minerva", version: "1.0.0" },
+              capabilities: { tools: {} },
+            },
+          })
+        );
+      } else if (msg.method === "tools/list") {
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: {
+              tools: [{ name: "ping_minerva", description: "Health check tool" }],
+            },
+          })
+        );
+      } else if (msg.method === "tools/call") {
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: { content: [{ type: "text", text: `pong:${msg.params?.arguments?.who ?? ""}` }] },
+          })
+        );
+      } else {
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id ?? null, result: {} }));
+      }
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const addr = server.address();
+  const port = typeof addr === "object" && addr ? addr.port : 0;
+
+  try {
+    const entry = {
+      name: "mock-minerva",
+      transport: "http" as const,
+      source: "ultron-global" as const,
+      sourcePath: "test",
+      enabled: true,
+      url: `http://127.0.0.1:${port}/mcp`,
+    };
+    const probe = await probeMcpServer(entry, process.cwd(), 4000);
+    assert.equal(probe.online, true);
+    assert.equal(probe.serverInfo?.name, "mock-minerva");
+    assert.equal(probe.tools.length, 1);
+    assert.equal(probe.tools[0].name, "ping_minerva");
+
+    const callRes = (await callMcpServerTool(
+      entry,
+      "ping_minerva",
+      { who: "ultron" },
+      process.cwd(),
+      4000
+    )) as { content: Array<{ text: string }> };
+    assert.equal(callRes.content[0].text, "pong:ultron");
+  } finally {
+    server.close();
+  }
+});
+
+test("buildCliInvocation maps autonomyMode to provider permission flags for Claude, Codex, and Gemini", () => {
+  const claudeStatus = {
+    provider: "claude" as const,
+    displayName: "Claude",
+    cliName: "claude",
+    installed: true,
+    resolvedPath: "C:\\claude.cmd",
+    installHint: "",
+    loginCommand: "",
+  };
+  const codexStatus = {
+    provider: "codex" as const,
+    displayName: "Codex",
+    cliName: "codex",
+    installed: true,
+    resolvedPath: "C:\\codex.cmd",
+    installHint: "",
+    loginCommand: "",
+  };
+  const agyStatus = {
+    provider: "gemini" as const,
+    displayName: "Gemini",
+    cliName: "agy",
+    installed: true,
+    resolvedPath: "C:\\agy.exe",
+    installHint: "",
+    loginCommand: "",
+  };
+
+  // Assisted (default): allows WebFetch + explicit mcp__<server>__* rules in Claude, --skip-git-repo-check + --approve-for-me in Codex, --mode auto in Agy
+  const claudeAssisted = buildCliInvocation(
+    claudeStatus,
+    "hi",
+    "haiku",
+    "low",
+    "hub.json",
+    "assisted",
+    ["minerva", "ultron-memory-rag"]
+  );
+  assert.ok(claudeAssisted.args.includes("--permission-mode"));
+  assert.ok(claudeAssisted.args.includes("auto"));
+  assert.ok(claudeAssisted.args.includes("--allowedTools"));
+  assert.ok(
+    claudeAssisted.args.some(
+      (a) =>
+        a.includes("WebFetch") &&
+        a.includes("mcp__minerva__*") &&
+        a.includes("mcp__ultron-memory-rag__*") &&
+        !a.includes(",mcp__*")
+    )
+  );
+  assert.ok(claudeAssisted.args.includes("--mcp-config"));
+
+  const codexAssisted = buildCliInvocation(codexStatus, "hi", "gpt-6.2-sol", "low", undefined, "assisted");
+  assert.ok(codexAssisted.args.includes("--skip-git-repo-check"));
+  assert.ok(codexAssisted.args.includes("--approve-for-me"));
+
+  const agyAssisted = buildCliInvocation(agyStatus, "hi", "gemini-4-hydrogen-low", "low", undefined, "assisted");
+  assert.ok(agyAssisted.args.includes("--mode"));
+  assert.ok(agyAssisted.args.includes("auto"));
+
+  // Safe: read-only
+  const claudeSafe = buildCliInvocation(claudeStatus, "hi", "haiku", "low", undefined, "safe");
+  assert.ok(!claudeSafe.args.includes("--permission-mode"));
+  assert.ok(claudeSafe.args.includes("--allowedTools"));
+
+  const codexSafe = buildCliInvocation(codexStatus, "hi", undefined, undefined, undefined, "safe");
+  assert.ok(codexSafe.args.includes("--sandbox"));
+  assert.ok(codexSafe.args.includes("read-only"));
+
+  const agySafe = buildCliInvocation(agyStatus, "hi", undefined, undefined, undefined, "safe");
+  assert.ok(agySafe.args.includes("plan"));
+
+  // Autonomous: full bypass
+  const claudeAuto = buildCliInvocation(claudeStatus, "hi", "sonnet", "medium", undefined, "autonomous");
+  assert.ok(claudeAuto.args.includes("bypassPermissions"));
+
+  const codexAuto = buildCliInvocation(codexStatus, "hi", undefined, undefined, undefined, "autonomous");
+  assert.ok(codexAuto.args.includes("--dangerously-bypass-approvals-and-sandbox"));
+
+  const agyAuto = buildCliInvocation(agyStatus, "hi", undefined, undefined, undefined, "autonomous");
+  assert.ok(agyAuto.args.includes("--dangerously-skip-permissions"));
+});
+
+test("parseClaudeStreamJsonLine extracts live tool_use events and final result text", () => {
+  const toolLine = JSON.stringify({
+    type: "assistant",
+    message: {
+      content: [
+        { type: "tool_use", name: "WebFetch", input: { url: "https://auronforge-ai-hub-site.vercel.app/" } },
+        { type: "tool_use", name: "mcp__minerva__publish_artifact", input: { title: "AuronForge DS" } },
+      ],
+    },
+  });
+  const parsedTool = parseClaudeStreamJsonLine(toolLine);
+  assert.equal(parsedTool.toolUses.length, 2);
+  assert.equal(parsedTool.toolUses[0].toolName, "WebFetch");
+  assert.equal(parsedTool.toolUses[0].detail, "https://auronforge-ai-hub-site.vercel.app/");
+  assert.equal(parsedTool.toolUses[1].toolName, "mcp__minerva__publish_artifact");
+  assert.equal(parsedTool.toolUses[1].detail, "AuronForge DS");
+
+  const resultLine = JSON.stringify({ type: "result", result: "Artefato publicado com sucesso!" });
+  const parsedResult = parseClaudeStreamJsonLine(resultLine);
+  assert.equal(parsedResult.finalResult, "Artefato publicado com sucesso!");
 });
