@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -1026,4 +1026,177 @@ export async function callMcpServerTool(
     throw new Error(JSON.stringify(callMsg.error));
   }
   return callMsg?.result ?? null;
+}
+
+export type McpSyncTarget = "claude" | "codex" | "gemini" | "all";
+
+export interface McpSyncItemResult {
+  server: string;
+  provider: "claude" | "codex" | "gemini";
+  ok: boolean;
+  skipped?: boolean;
+  message: string;
+}
+
+function resolveProviderBin(provider: "claude" | "codex" | "gemini"): string {
+  if (provider === "claude") {
+    return process.platform === "win32" ? "claude.cmd" : "claude";
+  }
+  if (provider === "codex") {
+    return process.platform === "win32" ? "codex.cmd" : "codex";
+  }
+  if (process.platform === "win32") {
+    const localAppData = process.env.LOCALAPPDATA ?? path.join(os.homedir(), "AppData", "Local");
+    const candidate = path.join(localAppData, "agy", "bin", "agy.exe");
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return "agy";
+}
+
+function runProviderMcpCli(
+  bin: string,
+  args: string[],
+  cwd: string
+): { ok: boolean; stdout: string; stderr: string } {
+  const isWinCmd = process.platform === "win32" && bin.toLowerCase().endsWith(".cmd");
+  const res = isWinCmd
+    ? spawnSync("cmd.exe", ["/c", bin, ...args], { cwd, encoding: "utf8", timeout: 15000 })
+    : spawnSync(bin, args, { cwd, encoding: "utf8", timeout: 15000 });
+  return {
+    ok: !res.error && res.status === 0,
+    stdout: (res.stdout ?? "").trim(),
+    stderr: (res.stderr ?? (res.error ? res.error.message : "")).trim(),
+  };
+}
+
+function isProviderInternalMcp(entry: McpServerEntry): boolean {
+  const cmd = (entry.command ?? "").toLowerCase();
+  return cmd.includes("windowsapps\\openai.codex") || cmd.includes("windowsapps/openai.codex");
+}
+
+/**
+ * Synchronizes discovered MCP servers across Claude, Codex, and Gemini/Antigravity (`agy`)
+ * so every provider has access to the same MCPs (e.g. Minerva), including during fallback.
+ */
+export function syncMcpServersToProviders(
+  projectRoot: string,
+  options: { target?: McpSyncTarget; nameFilter?: string; homeDir?: string } = {}
+): McpSyncItemResult[] {
+  const target = options.target ?? "all";
+  const providers: Array<"claude" | "codex" | "gemini"> =
+    target === "all" ? ["claude", "codex", "gemini"] : [target];
+
+  const all = discoverMcpServers(projectRoot, { homeDir: options.homeDir });
+  const selected = options.nameFilter
+    ? all.filter((s) => s.name === options.nameFilter)
+    : all.filter((s) => !isProviderInternalMcp(s));
+
+  const results: McpSyncItemResult[] = [];
+
+  for (const srv of selected) {
+    for (const prov of providers) {
+      const bin = resolveProviderBin(prov);
+
+      if (prov === "claude") {
+        if (srv.source === "claude") {
+          results.push({
+            server: srv.name,
+            provider: prov,
+            ok: true,
+            skipped: true,
+            message: "já registrado no Claude (~/.claude.json)",
+          });
+          continue;
+        }
+        runProviderMcpCli(bin, ["mcp", "remove", "-s", "user", srv.name], projectRoot);
+        const args: string[] = ["mcp", "add", "--scope", "user"];
+        if (srv.transport === "http" || srv.transport === "sse") {
+          args.push("--transport", srv.transport, srv.name, srv.url!);
+          for (const [k, v] of Object.entries(srv.headers ?? {})) {
+            args.push("-H", `${k}: ${v}`);
+          }
+        } else {
+          args.push(srv.name);
+          for (const [k, v] of Object.entries(srv.env ?? {})) {
+            args.push("-e", `${k}=${v}`);
+          }
+          args.push("--", srv.command!, ...(srv.args ?? []));
+        }
+        const res = runProviderMcpCli(bin, args, projectRoot);
+        results.push({
+          server: srv.name,
+          provider: prov,
+          ok: res.ok,
+          message: res.ok ? "sincronizado (--scope user)" : res.stderr || "falha ao registrar no Claude",
+        });
+        continue;
+      }
+
+      if (prov === "codex") {
+        if (srv.source === "codex") {
+          results.push({
+            server: srv.name,
+            provider: prov,
+            ok: true,
+            skipped: true,
+            message: "já registrado no Codex (~/.codex/config.toml)",
+          });
+          continue;
+        }
+        runProviderMcpCli(bin, ["mcp", "remove", srv.name], projectRoot);
+        const args: string[] = ["mcp", "add", srv.name];
+        if (srv.transport === "http" || srv.transport === "sse") {
+          args.push("--url", srv.url!);
+        } else {
+          for (const [k, v] of Object.entries(srv.env ?? {})) {
+            args.push("--env", `${k}=${v}`);
+          }
+          args.push("--", srv.command!, ...(srv.args ?? []));
+        }
+        const res = runProviderMcpCli(bin, args, projectRoot);
+        results.push({
+          server: srv.name,
+          provider: prov,
+          ok: res.ok,
+          message: res.ok ? "sincronizado (~/.codex/config.toml)" : res.stderr || "falha ao registrar no Codex",
+        });
+        continue;
+      }
+
+      // Gemini / Antigravity (`agy`)
+      if (srv.source === "antigravity" || srv.source === "gemini") {
+        results.push({
+          server: srv.name,
+          provider: prov,
+          ok: true,
+          skipped: true,
+          message: "já registrado no Antigravity (agy)",
+        });
+        continue;
+      }
+      runProviderMcpCli(bin, ["mcp", "remove", srv.name], projectRoot);
+      const args: string[] = ["mcp", "add"];
+      if (srv.transport === "http" || srv.transport === "sse") {
+        args.push("--transport", srv.transport);
+        for (const [k, v] of Object.entries(srv.headers ?? {})) {
+          args.push("--header", `${k}: ${v}`);
+        }
+        args.push(srv.name, srv.url!);
+      } else {
+        for (const [k, v] of Object.entries(srv.env ?? {})) {
+          args.push("--env", `${k}=${v}`);
+        }
+        args.push(srv.name, "--", srv.command!, ...(srv.args ?? []));
+      }
+      const res = runProviderMcpCli(bin, args, projectRoot);
+      results.push({
+        server: srv.name,
+        provider: prov,
+        ok: res.ok,
+        message: res.ok ? "sincronizado (agy mcp)" : res.stderr || "falha ao registrar no Antigravity",
+      });
+    }
+  }
+
+  return results;
 }

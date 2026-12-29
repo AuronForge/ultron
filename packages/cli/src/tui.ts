@@ -29,6 +29,7 @@ import {
   resolveModelForProvider,
   saveUltronConfig,
   SessionManager,
+  syncMcpServersToProviders,
   TaskRouter,
   writeUnifiedMcpConfig,
 } from "@ultron/harness";
@@ -838,11 +839,22 @@ export async function runUltronTui(
           console.log("");
           continue;
         }
+        if (sub === "sync") {
+          console.log(`${C.cyan}  ◆ Sincronizando MCPs descobertos para Claude, Codex e Gemini (agy)...${C.reset}`);
+          const results = syncMcpServersToProviders(projectRoot, { target: "all" });
+          const lines = results.map((r) => {
+            const badge = r.skipped ? `${C.gray}● OK` : r.ok ? `${C.green}✓ SYNC` : `${C.red}✕ ERRO`;
+            return `${badge}${C.reset}  ${C.white}${r.server}${C.reset} → ${C.sky}${r.provider.toUpperCase()}${C.reset} ${C.gray}(${r.message})${C.reset}`;
+          });
+          drawCard("MCP HUB · SINCRONIZAÇÃO MULTI-PROVEDOR", lines.length ? lines : ["Nenhum MCP para sincronizar."], C.cyan);
+          console.log("");
+          continue;
+        }
         const lines = mcps.map((m) => {
           const endpoint = m.url ? m.url : `${m.command} ${(m.args ?? []).slice(0, 3).join(" ")}`;
           return `${C.green}●${C.reset} ${C.white}${m.name}${C.reset} ${C.sky}[${m.transport}]${C.reset} ${C.gray}(${m.source}) -> ${endpoint}${C.reset}`;
         });
-        lines.push(`${C.gray}Dica: digite /mcp test para testar conectividade e listar tools ao vivo.${C.reset}`);
+        lines.push(`${C.gray}Dica: /mcp test (diagnostico ao vivo) · /mcp sync (replicar p/ Claude, Codex e Gemini).${C.reset}`);
         drawCard(`MCP HUB (${mcps.length} SERVIDOR(ES) DESCOBERTOS)`, lines, C.green);
         console.log("");
         continue;

@@ -31,6 +31,7 @@ import {
   listAvailableModels,
   loadUltronConfig,
   McpMemoryClient,
+  McpSyncTarget,
   OrchestratorPlan,
   probeMcpServer,
   ProviderRunner,
@@ -38,6 +39,7 @@ import {
   resolveModelForProvider,
   saveUltronConfig,
   SessionManager,
+  syncMcpServersToProviders,
   TaskRouter,
   writeUnifiedMcpConfig,
 } from "@ultron/harness";
@@ -134,8 +136,8 @@ Comandos:
   ultron status
       Mostra resumo da memória atual do projeto (decisões, tarefas, checkpoints).
 
-  ultron mcp list [--json] | test [nome] | add <nome> (--url <url> | --cmd <bin>) | remove <nome> | call <srv> <tool> [json]
-      MCP Hub do Ultron: descobre, testa e chama MCPs (stdio e servidores HTTP/SSE já rodando) sem depender do servidor web.
+  ultron mcp list [--json] | test [nome] | sync [all|claude|codex|gemini] [--name <mcp>] | add <nome> (--url <url> | --cmd <bin>) | remove <nome> | call <srv> <tool> [json]
+      MCP Hub do Ultron: descobre, testa, sincroniza entre todos os provedores e chama MCPs (stdio e HTTP/SSE).
 
   ultron mcp-config
       Exibe o JSON de configuração do servidor MCP para plugar no Claude CLI / IDEs.
@@ -798,6 +800,31 @@ async function main(): Promise<void> {
         break;
       }
 
+      if (sub === "sync") {
+        const rawTarget = (positional[1] ?? "all").toLowerCase();
+        const target: McpSyncTarget =
+          rawTarget === "claude" || rawTarget === "codex" || rawTarget === "gemini" || rawTarget === "all"
+            ? rawTarget
+            : "all";
+        const nameFilter = typeof flags.name === "string" ? flags.name : undefined;
+        const results = syncMcpServersToProviders(projectRoot, { target, nameFilter });
+        if (results.length === 0) {
+          console.log(
+            nameFilter
+              ? `\nNenhum MCP chamado "${nameFilter}" encontrado para sincronizar.\n`
+              : "\nNenhum servidor MCP elegível encontrado para sincronizar.\n"
+          );
+          break;
+        }
+        console.log(`\nUltron MCP Hub — Sincronização (${target.toUpperCase()}):\n`);
+        for (const r of results) {
+          const badge = r.skipped ? "[OK]   " : r.ok ? "[SYNC] " : "[ERRO] ";
+          console.log(`  ${badge} ${r.server} -> ${r.provider.toUpperCase()} (${r.message})`);
+        }
+        console.log("");
+        break;
+      }
+
       if (sub === "call") {
         const serverName = positional[1];
         const toolName = positional[2];
@@ -823,7 +850,7 @@ async function main(): Promise<void> {
         break;
       }
 
-      console.error("Subcomando desconhecido. Use: ultron mcp list | test | add | remove | call");
+      console.error("Subcomando desconhecido. Use: ultron mcp list | test | sync | add | remove | call");
       process.exitCode = 1;
       break;
     }
