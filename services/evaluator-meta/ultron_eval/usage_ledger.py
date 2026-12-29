@@ -13,6 +13,14 @@ from typing import Any
 PROVIDERS = ("claude", "codex", "gemini")
 
 
+def _open_sqlite(db_path: Path) -> sqlite3.Connection:
+    conn = sqlite3.connect(str(db_path), timeout=30.0)
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA busy_timeout=15000;")
+    conn.execute("PRAGMA synchronous=NORMAL;")
+    return conn
+
+
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -59,7 +67,7 @@ def record_usage_event(
     note: str = "",
 ) -> dict[str, Any]:
     telemetry_db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(telemetry_db_path))
+    conn = _open_sqlite(telemetry_db_path)
     try:
         _ensure_schema(conn)
         event_id = f"use_{uuid.uuid4().hex[:8]}"
@@ -106,7 +114,7 @@ def set_quota_alert(
     reason: str = "",
 ) -> dict[str, Any]:
     telemetry_db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(telemetry_db_path))
+    conn = _open_sqlite(telemetry_db_path)
     try:
         _ensure_schema(conn)
         now = _utc_now()
@@ -172,7 +180,7 @@ def get_usage_summary(telemetry_db_path: Path, limit: int = 15) -> dict[str, Any
             "recent_events": [],
         }
 
-    conn = sqlite3.connect(str(telemetry_db_path))
+    conn = _open_sqlite(telemetry_db_path)
     conn.row_factory = sqlite3.Row
     try:
         _ensure_schema(conn)

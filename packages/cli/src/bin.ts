@@ -21,19 +21,27 @@ import { runInteractiveChat } from "./interactive.js";
 import { runUltronTui } from "./tui.js";
 import { startDashboardServer } from "@ultron/dashboard";
 import {
+  addMcpServerToRegistry,
+  callMcpServerTool,
   detectProviders,
+  discoverMcpServers,
   EvaluatorClient,
   GuardrailsEngine,
   LeadOrchestrator,
   listAvailableModels,
   loadUltronConfig,
   McpMemoryClient,
+  McpSyncTarget,
   OrchestratorPlan,
+  probeMcpServer,
   ProviderRunner,
+  removeMcpServerFromRegistry,
   resolveModelForProvider,
   saveUltronConfig,
   SessionManager,
+  syncMcpServersToProviders,
   TaskRouter,
+  writeUnifiedMcpConfig,
 } from "@ultron/harness";
 
 function parseFlags(args: string[]): { positional: string[]; flags: Record<string, string | boolean> } {
@@ -128,6 +136,9 @@ Comandos:
   ultron status
       Mostra resumo da memória atual do projeto (decisões, tarefas, checkpoints).
 
+  ultron mcp list [--json] | test [nome] | sync [all|claude|codex|gemini] [--name <mcp>] | add <nome> (--url <url> | --cmd <bin>) | remove <nome> | call <srv> <tool> [json]
+      MCP Hub do Ultron: descobre, testa, sincroniza entre todos os provedores e chama MCPs (stdio e HTTP/SSE).
+
   ultron mcp-config
       Exibe o JSON de configuração do servidor MCP para plugar no Claude CLI / IDEs.
 
@@ -171,6 +182,7 @@ const KNOWN_COMMANDS = new Set([
   "orchestrate",
   "run",
   "status",
+  "mcp",
   "mcp-config",
   "bridge",
   "claude",
@@ -210,7 +222,7 @@ function warnIfNonGitBashOnWindows(rawArgs: string[]): void {
   }
 }
 
-function main(): void {
+async function main(): Promise<void> {
   const rawArgs = process.argv.slice(2);
   warnIfNonGitBashOnWindows(rawArgs);
   const [command, ...rest] = rawArgs;
@@ -596,6 +608,9 @@ function main(): void {
 
       const runner = new ProviderRunner();
       const guardrails = new GuardrailsEngine();
+      const mcpHub = writeUnifiedMcpConfig(projectRoot, {
+        excludeSources: ["claude", "project"],
+      });
       const allowFallback = Boolean(flags.fallback);
       const explicitModel = typeof flags.model === "string" ? flags.model : undefined;
       let finalResult = null;
@@ -617,6 +632,8 @@ function main(): void {
         const res = runner.run(prov, handoff.markdown, {
           cwd: projectRoot,
           model: chosenModel,
+          mcpConfigPath: mcpHub.extraServers.length > 0 ? mcpHub.configPath : undefined,
+          mcpServerNames: mcpHub.servers.map((s) => s.name),
           guardrails,
         });
         finalResult = res;
@@ -669,6 +686,172 @@ function main(): void {
     case "status": {
       const ctx = memory.callTool("get_project_context", { max_items: 5 });
       console.log(JSON.stringify(ctx, null, 2));
+      break;
+    }
+
+    case "mcp": {
+      const sub = (positional[0] ?? "list").toLowerCase();
+      if (sub === "list") {
+        const servers = discoverMcpServers(projectRoot, { includeDisabled: Boolean(flags.all) });
+        if (flags.json) {
+          console.log(JSON.stringify(servers, null, 2));
+          break;
+        }
+        if (servers.length === 0) {
+          console.log("\nNenhum servidor MCP descoberto (.mcp.json, ~/.ultron/mcp.json, Claude, Codex, Antigravity).\n");
+          break;
+        }
+        console.log(`\nUltron MCP Hub — ${servers.length} servidor(es) descoberto(s):\n`);
+        for (const s of servers) {
+          const target = s.url ? s.url : `${s.command} ${(s.args ?? []).join(" ")}`.trim();
+          console.log(`  ● ${s.name}  [${s.transport}]  (${s.source})`);
+          console.log(`    ${target}`);
+        }
+        console.log("\nDica: use 'ultron mcp test' para validar conectividade e listar tools ao vivo.\n");
+        break;
+      }
+
+      if (sub === "test") {
+        const filterName = positional[1];
+        const allServers = discoverMcpServers(projectRoot);
+        const targets = filterName ? allServers.filter((s) => s.name === filterName) : allServers;
+        if (targets.length === 0) {
+          console.error(
+            filterName
+              ? `Servidor MCP "${filterName}" não encontrado.`
+              : "Nenhum servidor MCP configurado para testar."
+          );
+          process.exitCode = 1;
+          break;
+        }
+        const results = await Promise.all(targets.map((s) => probeMcpServer(s, projectRoot, 8000)));
+        if (flags.json) {
+          console.log(JSON.stringify(results, null, 2));
+          break;
+        }
+        console.log("\nUltron MCP Hub — Diagnóstico ao Vivo:\n");
+        for (const r of results) {
+          const badge = r.online ? "[ONLINE] " : "[OFFLINE]";
+          console.log(`  ${badge} ${r.name} (${r.transport} · ${r.source}) — ${r.latencyMs}ms`);
+          if (r.online) {
+            const toolNames = r.tools.slice(0, 8).map((t) => t.name).join(", ");
+            console.log(
+              `           Tools (${r.tools.length}): ${toolNames || "(SSE ativo / sem listagem)"}${r.tools.length > 8 ? ", ..." : ""}`
+            );
+          } else if (r.error) {
+            console.log(`           Erro: ${r.error}`);
+          }
+        }
+        console.log("");
+        break;
+      }
+
+      if (sub === "add") {
+        const name = positional[1];
+        if (!name) {
+          console.error(
+            'Uso:\n  ultron mcp add <nome> --url http://localhost:PORT/mcp [--type http|sse] [--header "Authorization: Bearer ..."] [--project]\n  ultron mcp add <nome> --cmd python --args "-m meu_mcp" [--project]'
+          );
+          process.exitCode = 1;
+          break;
+        }
+        const headers: Record<string, string> = {};
+        if (typeof flags.header === "string") {
+          const idx = flags.header.indexOf(":");
+          if (idx > 0) {
+            headers[flags.header.slice(0, idx).trim()] = flags.header.slice(idx + 1).trim();
+          }
+        }
+        const args =
+          typeof flags.args === "string"
+            ? flags.args.split(/\s+/).map((a) => a.trim()).filter(Boolean)
+            : [];
+        const saved = addMcpServerToRegistry(projectRoot, {
+          name,
+          url: typeof flags.url === "string" ? flags.url : undefined,
+          type: flags.type === "sse" ? "sse" : flags.type === "http" ? "http" : undefined,
+          headers: Object.keys(headers).length > 0 ? headers : undefined,
+          command: typeof flags.cmd === "string" ? flags.cmd : undefined,
+          args,
+          scope: flags.project ? "project" : "global",
+        });
+        console.log(`\n[OK] MCP "${name}" registrado em ${saved.filePath}\n`);
+        break;
+      }
+
+      if (sub === "remove" || sub === "rm") {
+        const name = positional[1];
+        if (!name) {
+          console.error("Uso: ultron mcp remove <nome> [--project]");
+          process.exitCode = 1;
+          break;
+        }
+        const res = removeMcpServerFromRegistry(
+          projectRoot,
+          name,
+          flags.project ? "project" : "global"
+        );
+        if (res.removed) {
+          console.log(`\n[OK] MCP "${name}" removido de ${res.filePath}\n`);
+        } else {
+          console.error(`MCP "${name}" não encontrado em ${res.filePath}.`);
+          process.exitCode = 1;
+        }
+        break;
+      }
+
+      if (sub === "sync") {
+        const rawTarget = (positional[1] ?? "all").toLowerCase();
+        const target: McpSyncTarget =
+          rawTarget === "claude" || rawTarget === "codex" || rawTarget === "gemini" || rawTarget === "all"
+            ? rawTarget
+            : "all";
+        const nameFilter = typeof flags.name === "string" ? flags.name : undefined;
+        const results = syncMcpServersToProviders(projectRoot, { target, nameFilter });
+        if (results.length === 0) {
+          console.log(
+            nameFilter
+              ? `\nNenhum MCP chamado "${nameFilter}" encontrado para sincronizar.\n`
+              : "\nNenhum servidor MCP elegível encontrado para sincronizar.\n"
+          );
+          break;
+        }
+        console.log(`\nUltron MCP Hub — Sincronização (${target.toUpperCase()}):\n`);
+        for (const r of results) {
+          const badge = r.skipped ? "[OK]   " : r.ok ? "[SYNC] " : "[ERRO] ";
+          console.log(`  ${badge} ${r.server} -> ${r.provider.toUpperCase()} (${r.message})`);
+        }
+        console.log("");
+        break;
+      }
+
+      if (sub === "call") {
+        const serverName = positional[1];
+        const toolName = positional[2];
+        const rawArgs = positional[3];
+        if (!serverName || !toolName) {
+          console.error('Uso: ultron mcp call <servidor> <tool> [\'{"chave":"valor"}\']');
+          process.exitCode = 1;
+          break;
+        }
+        const servers = discoverMcpServers(projectRoot);
+        const target = servers.find((s) => s.name === serverName);
+        if (!target) {
+          console.error(`Servidor MCP "${serverName}" não encontrado. Rode 'ultron mcp list'.`);
+          process.exitCode = 1;
+          break;
+        }
+        let parsedArgs: Record<string, unknown> = {};
+        if (rawArgs) {
+          parsedArgs = JSON.parse(rawArgs) as Record<string, unknown>;
+        }
+        const out = await callMcpServerTool(target, toolName, parsedArgs, projectRoot);
+        console.log(JSON.stringify(out, null, 2));
+        break;
+      }
+
+      console.error("Subcomando desconhecido. Use: ultron mcp list | test | sync | add | remove | call");
+      process.exitCode = 1;
       break;
     }
 
@@ -808,9 +991,7 @@ function main(): void {
   }
 }
 
-try {
-  main();
-} catch (err) {
+main().catch((err) => {
   console.error(`[Ultron Erro] ${err instanceof Error ? err.message : String(err)}`);
   process.exitCode = 1;
-}
+});

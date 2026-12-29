@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { ProviderId, ProviderStatus } from "@ultron/shared";
+import { AutonomyMode, ProviderId, ProviderStatus } from "@ultron/shared";
 import { GuardrailsEngine } from "./guardrails.js";
 import { detectProviders } from "./providers.js";
 
@@ -19,6 +19,9 @@ export interface RunProviderOptions {
   cwd: string;
   model?: string;
   effort?: "low" | "medium" | "high";
+  mcpConfigPath?: string;
+  mcpServerNames?: string[];
+  autonomyMode?: AutonomyMode;
   timeoutMs?: number;
   guardrails?: GuardrailsEngine;
 }
@@ -38,21 +41,56 @@ export function isQuotaError(text: string): boolean {
   return QUOTA_ERROR_PATTERNS.some((p) => p.test(text));
 }
 
-function buildCliInvocation(
+export function buildCliInvocation(
   status: ProviderStatus,
   prompt: string,
   model?: string,
-  effort?: "low" | "medium" | "high"
+  effort?: "low" | "medium" | "high",
+  mcpConfigPath?: string,
+  autonomyMode: AutonomyMode = "assisted",
+  mcpServerNames: string[] = []
 ): { args: string[]; stdin?: string } {
   if (status.provider === "claude") {
-    const args = model ? ["--model", model, "-p"] : ["-p"];
+    const args: string[] = [];
+    if (model) args.push("--model", model);
+    if (mcpConfigPath) args.push("--mcp-config", mcpConfigPath);
+    if (autonomyMode === "autonomous") {
+      args.push("--permission-mode", "bypassPermissions");
+    } else if (autonomyMode === "assisted") {
+      // Claude CLI requires explicit server prefix `mcp__<server>__*` (generic `mcp__*` is rejected)
+      const mcpRules = mcpServerNames
+        .map((n) => n.trim())
+        .filter(Boolean)
+        .map((n) => `mcp__${n}__*`);
+      const allowed = [
+        "Read",
+        "Glob",
+        "Grep",
+        "WebFetch",
+        "WebSearch",
+        ...mcpRules,
+      ].join(",");
+      args.push("--permission-mode", "auto", "--allowedTools", allowed);
+    } else {
+      args.push("--allowedTools", "Read,Glob,Grep,WebFetch,WebSearch");
+    }
+    args.push("-p");
     return { args, stdin: prompt };
   }
   if (status.provider === "codex") {
-    const args = model ? ["exec", "-m", model, "-"] : ["exec", "-"];
+    const args: string[] = ["exec", "--skip-git-repo-check"];
+    if (model) args.push("-m", model);
+    if (autonomyMode === "autonomous") {
+      args.push("--dangerously-bypass-approvals-and-sandbox");
+    } else if (autonomyMode === "assisted") {
+      args.push("--approve-for-me");
+    } else {
+      args.push("--sandbox", "read-only");
+    }
+    args.push("-");
     return { args, stdin: prompt };
   }
-  // Gemini via native agy.exe (supports --effort low|medium|high) or fallback gemini.cmd (via stdin)
+  // Gemini via native agy.exe (supports --effort low|medium|high and --mode) or fallback gemini.cmd (via stdin)
   if (status.resolvedPath?.toLowerCase().endsWith(".cmd")) {
     const args = model ? ["-m", model, "-p", ""] : ["-p", ""];
     return { args, stdin: prompt };
@@ -60,6 +98,13 @@ function buildCliInvocation(
   const args: string[] = [];
   if (model) args.push("--model", model);
   if (effort) args.push("--effort", effort);
+  if (autonomyMode === "autonomous") {
+    args.push("--dangerously-skip-permissions");
+  } else if (autonomyMode === "assisted") {
+    args.push("--mode", "auto");
+  } else {
+    args.push("--mode", "plan");
+  }
   args.push("-p", prompt);
   return { args };
 }
@@ -87,8 +132,17 @@ export class ProviderRunner {
     }
 
     const guard = options.guardrails ?? new GuardrailsEngine();
+    const autonomyMode = options.autonomyMode ?? guard.getConfig().autonomyMode;
     const { text: safePrompt, redactionsCount } = guard.sanitizeForExternalProvider(prompt);
-    const { args: cliArgs, stdin } = buildCliInvocation(status, safePrompt, options.model, options.effort);
+    const { args: cliArgs, stdin } = buildCliInvocation(
+      status,
+      safePrompt,
+      options.model,
+      options.effort,
+      options.mcpConfigPath,
+      autonomyMode,
+      options.mcpServerNames ?? []
+    );
     const timeout = options.timeoutMs ?? guard.getConfig().subagentTimeoutMs;
     const start = Date.now();
 
@@ -148,8 +202,17 @@ export class ProviderRunner {
     }
 
     const guard = options.guardrails ?? new GuardrailsEngine();
+    const autonomyMode = options.autonomyMode ?? guard.getConfig().autonomyMode;
     const { text: safePrompt, redactionsCount } = guard.sanitizeForExternalProvider(prompt);
-    const { args: cliArgs, stdin } = buildCliInvocation(status, safePrompt, options.model, options.effort);
+    const { args: cliArgs, stdin } = buildCliInvocation(
+      status,
+      safePrompt,
+      options.model,
+      options.effort,
+      options.mcpConfigPath,
+      autonomyMode,
+      options.mcpServerNames ?? []
+    );
     const timeout = options.timeoutMs ?? guard.getConfig().subagentTimeoutMs;
     const start = Date.now();
     const isWinCmd =
