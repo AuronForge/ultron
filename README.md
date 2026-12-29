@@ -5,7 +5,7 @@
 >
 > Unifique suas assinaturas de IA (**Claude**, **ChatGPT/Codex** e **Gemini/Antigravity**) em um único contexto compartilhado, com roteamento inteligente calibrado por telemetria, economia de tokens, subagentes paralelos isolados em Git Worktrees, guardrails DLP e Dashboard Web local com matriz de terminais ConPTY reais.
 
-[![Release](https://img.shields.io/badge/release-v1.2.0-00A6E2)](./CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-v1.2.1-00A6E2)](./CHANGELOG.md)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![MCP](https://img.shields.io/badge/Protocol-MCP%20stdio%20%2B%20HTTP%2FSSE-6E40C9)](https://modelcontextprotocol.io/)

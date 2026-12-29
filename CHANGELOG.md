@@ -10,6 +10,13 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ---
 
+## [1.2.1] — 2026-12-29
+
+### Documentation
+- **Sincronização completa da documentação (`README.md`, `docs/cli-reference.md`, `docs/usage-guide.md`, `/docs` web):** atualizada com todos os recursos da `v1.1.0` e `v1.2.0` (MCP Hub, `ultron mcp list|test|sync|add|remove|call`, pré-decisão Meta-Harness, permissões por `autonomyMode`, TUI estilo Claude Code / Devin CLI, subagentes com navegação `↑`/`↓`, `/menu`, `/status`, `/diff`, `/copy`, `/paste`, `/usage`, `/quota` e rotas SPA `/docs` e `/settings`).
+
+---
+
 ## [1.2.0] — 2026-12-29
 
 ### Added

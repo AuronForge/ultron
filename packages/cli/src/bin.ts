@@ -76,7 +76,7 @@ function copyToClipboard(text: string): boolean {
 
 function printHelp(): void {
   console.log(`
-Ultron CLI v1.2.0 — Multi-Provider AI Harness & MCP Memory
+Ultron CLI v1.2.1 — Multi-Provider AI Harness & MCP Memory
 
 Comandos:
   ultron "<sua instrução>" [--direct | --chat] [--provider claude|codex|gemini] [--model <id>] [--context]
