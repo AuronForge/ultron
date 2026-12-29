@@ -4,13 +4,12 @@ O repositório **Ultron** segue estritamente **Conventional/Semantic Commits** e
 
 ---
 
-## 1. Fluxo de Branches (Git Flow)
+## 1. Fluxo de Branches (Git Flow · 4 Ambientes)
 
-- **`main`**: releases estáveis e tagueadas (`v1.0.0`, `v1.1.0`, `v1.1.1`, ...).
-- **`develop`**: branch de integração contínua das evoluções aprovadas.
-- **`feat/<nome>`**: novas funcionalidades (nascem da `develop`).
-- **`fix/<nome>`**: correções de bugs (nascem da `develop`, ou `hotfix/<nome>` a partir da `main` se crítico).
-- **`docs/<nome>`** / **`refactor/<nome>`**: documentação ou refatorações isoladas.
+- **`main` (Produção):** releases estáveis e tagueadas (`v1.0.0`, `v1.1.0`, `v1.2.1`, ...). Ao publicar uma tag `v*.*.*`, o workflow `cd-production.yml` valida todos os Quality Gates e cria automaticamente o **GitHub Release** com notas extraídas do `CHANGELOG.md`.
+- **`release/<versao>` (Homologação / Staging):** congelamento pré-release; dispara `ci-staging.yml` com validação estrita de SemVer + `CHANGELOG.md`, `npm audit` e empacotamento `npm pack`.
+- **`develop` (Quality):** branch de integração contínua; dispara `ci-quality.yml` em matriz `ubuntu-latest` + `windows-latest` incluindo Smoke Test E2E da CLI e MCPs.
+- **`feature/<nome>` / `fix/<nome>` / `docs/<nome>` (Desenvolvimento):** nascem da `develop`; disparam `ci-dev.yml` (feedback rápido em `ubuntu-latest`).
 
 ---
 
@@ -60,8 +59,22 @@ chore(release): bump version to 1.1.0
 - **MINOR (`1.Y.0`):** novas funcionalidades retrocompatíveis (ex.: `v1.1.0` — Auto-Planner + Merge Visual, PWA `--daemon`, Macros).
 - **PATCH (`1.0.Z`):** correções de bugs e melhorias pontuais retrocompatíveis.
 
-### Checklist de Release
-1. Rodar `npm.cmd run build` e todos os testes (`npm.cmd test` + testes Python de `memory-rag` e `evaluator-meta`).
-2. Atualizar `CHANGELOG.md` movendo os itens de `[Unreleased]` para a nova versão.
-3. Atualizar `version` nos `package.json`, `apps/dashboard/src/server.ts` e `apps/dashboard/public/index.html` com `chore(release): bump version to X.Y.Z`.
-4. Mergear `develop` → `main` (`--no-ff`) e criar a tag anotada `git tag -a vX.Y.Z -m "Release vX.Y.Z"`.
+### Checklist de Release (via `release/X.Y.Z`)
+1. Criar a branch `release/X.Y.Z` a partir da `develop`.
+2. Atualizar `version` nos 5 `package.json`, `packages/cli/src/tui.ts`, `packages/cli/src/bin.ts` e mover os itens de `[Unreleased]` para `## [X.Y.Z]` no `CHANGELOG.md`.
+3. Rodar localmente o gate completo: `npm run ci:check` + testes Python (`memory-rag` e `evaluator-meta`).
+4. Abrir PR de `release/X.Y.Z` → `main` (aguardar aprovação do workflow `CI · Staging / Homologação`).
+5. Após merge na `main`, criar e subir a tag anotada `git tag -a vX.Y.Z -m "Ultron vX.Y.Z"` — o workflow `CD · Production` cria o GitHub Release automaticamente.
+6. Sincronizar `main` de volta na `develop`.
+
+---
+
+## 4. Esteira CI/CD & Quality Gates Locais
+
+Antes de abrir um PR, execute o mesmo conjunto de verificações da esteira localmente no Git Bash:
+
+```bash
+npm run ci:check          # DLP secrets + versões + lint JS + build + testes TS + Smoke E2E (CLI + MCPs)
+npm run ci:commits        # Valida padrão de branch e Semantic Commits
+npm run ci:versions:strict # Valida sincronia dos 5 package.json + presença no CHANGELOG.md
+```

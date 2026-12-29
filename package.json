@@ -10,6 +10,13 @@
   "scripts": {
     "build": "npm run build --workspace=@ultron/shared && npm run build --workspace=@ultron/harness && npm run build --workspace=@ultron/dashboard && npm run build --workspace=@ultron/cli",
     "test": "npm run test --workspace=@ultron/shared && npm run test --workspace=@ultron/harness && npm run test --workspace=@ultron/cli",
+    "lint:js": "node --check apps/dashboard/public/app.js && node --check apps/dashboard/public/docs-view.js",
+    "ci:commits": "node scripts/ci/check-commits.mjs",
+    "ci:secrets": "node scripts/ci/check-secrets.mjs",
+    "ci:versions": "node scripts/ci/check-versions.mjs",
+    "ci:versions:strict": "node scripts/ci/check-versions.mjs --strict-changelog",
+    "ci:e2e": "node scripts/ci/smoke-e2e.mjs",
+    "ci:check": "npm run ci:secrets && npm run ci:versions && npm run lint:js && npm run build && npm test && npm run ci:e2e",
     "ultron": "node packages/cli/dist/bin.js",
     "ui": "node packages/cli/dist/bin.js ui"
   },

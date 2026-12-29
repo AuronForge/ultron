@@ -1,0 +1,67 @@
+name: CI · Development (feature / fix / docs)
+
+on:
+  push:
+    branches:
+      - "feature/**"
+      - "fix/**"
+      - "docs/**"
+
+concurrency:
+  group: ci-dev-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dev-quality-gate:
+    name: Dev Quality Gate (Ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Gate 1 · Governança (Branch & Semantic Commits)
+        run: npm run ci:commits
+
+      - name: Gate 1 · Segurança DLP (Secrets & Sensitive Files)
+        run: npm run ci:secrets
+
+      - name: Gate 1 · Sincronização de Versões
+        run: npm run ci:versions
+
+      - name: Instalar Dependências Node
+        run: npm ci
+
+      - name: Gate 2 · Build TypeScript & Lint JS Dashboard
+        run: |
+          npm run build
+          npm run lint:js
+
+      - name: Gate 2 · Python Compile Check
+        run: python -m compileall -q services/memory-rag services/evaluator-meta
+
+      - name: Gate 2 · Python Lint (Ruff)
+        uses: astral-sh/ruff-action@v3
+        with:
+          src: "services/memory-rag services/evaluator-meta"
+          args: "check --select E9,F63,F7,F82"
+
+      - name: Gate 3 · Testes Unitários TypeScript
+        run: npm test
+
+      - name: Gate 3 · Testes Unitários Python (MCP Memory & Meta-Harness)
+        run: |
+          PYTHONPATH="$PWD/services/memory-rag" python -m unittest discover -s services/memory-rag/tests -v
+          PYTHONPATH="$PWD/services/evaluator-meta" python -m unittest discover -s services/evaluator-meta/tests -v
