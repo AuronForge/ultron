@@ -374,10 +374,16 @@ export async function runUltronTui(
       : "";
     const fullPrompt = `${systemDirective}\n\n${summarySection}${transcript}\n\nUltron:`;
 
-    const providersToTry: ProviderId[] = [
-      activeProvider,
-      ...rec.fallbacks.map((f) => f.provider).filter((p) => p !== activeProvider),
-    ];
+    const providersToTry: ProviderId[] = Array.from(
+      new Set<ProviderId>([
+        activeProvider,
+        rec.primary.provider,
+        ...rec.fallbacks.map((f) => f.provider),
+        "claude",
+        "codex",
+        "gemini",
+      ])
+    );
 
     const start = Date.now();
     const styleNote =
@@ -454,9 +460,28 @@ export async function runUltronTui(
         return;
       }
 
+      const failReason = res.quotaExceeded
+        ? "limite de quota/sessão atingido"
+        : (res.stderr || res.output || "erro desconhecido").split(/\r?\n/)[0].slice(0, 100);
+
+      if (res.quotaExceeded) {
+        try {
+          evaluator.recordUsageEvent({
+            projectRoot,
+            provider: prov,
+            action: "quota_error",
+            model: model ?? "",
+            quotaHit: true,
+            note: failReason,
+          });
+        } catch {
+          // Non-blocking telemetry
+        }
+      }
+
       if (i < providersToTry.length - 1) {
         console.log(
-          `${C.gold}  ▲ Fallback: ${prov.toUpperCase()} falhou; continuando em ${providersToTry[i + 1].toUpperCase()}...${C.reset}`
+          `${C.gold}  ▲ Fallback: ${prov.toUpperCase()} falhou (${failReason}); continuando em ${providersToTry[i + 1].toUpperCase()}...${C.reset}`
         );
       } else {
         console.log(`${C.red}  ✕ Nenhum provedor respondeu: ${res.stderr || res.output}${C.reset}\n`);

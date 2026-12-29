@@ -8,6 +8,7 @@ const QUOTA_ERROR_PATTERNS = [
   /quota/i,
   /\b429\b/,
   /limit reached/i,
+  /hit your.{0,25}limit/i,
   /too many requests/i,
   /usage limit/i,
   /credit.*exhausted/i,

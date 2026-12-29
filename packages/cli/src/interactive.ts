@@ -77,10 +77,16 @@ export async function runInteractiveChat(options: InteractiveChatOptions): Promi
     options.model,
     options.projectRoot
   );
-  const fallbackOrder: ProviderId[] = [
-    activeProvider,
-    ...rec.fallbacks.map((f) => f.provider).filter((p) => p !== activeProvider),
-  ];
+  const fallbackOrder: ProviderId[] = Array.from(
+    new Set<ProviderId>([
+      activeProvider,
+      rec.primary.provider,
+      ...rec.fallbacks.map((f) => f.provider),
+      "claude",
+      "codex",
+      "gemini",
+    ])
+  );
 
   const history: ChatTurn[] = [];
   const rl = readline.createInterface({ input, output });
