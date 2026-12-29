@@ -34,8 +34,30 @@ Acesse **http://127.0.0.1:4310**:
 - **Menu `⚡ Ações rápidas ▾`:** dispara em 1 clique `ultron claude`, `ultron orchestrate --demo`, `ultron bridge status`, `ultron auth status`, `ultron models`, `git status`, `compactar` ou `clear`.
 - **Topbar:**
   - Busca global (`Ctrl + K`) sobre memória, decisões e RAG.
-  - Ícone de **Documentação** (livro) com guia completo pesquisável.
-  - Ícone de **Configurações** (engrenagem) com 4 abas: *Provedores & Auth*, *Geral & Terminal*, *MCP Bridge* e *Memória, RAG & Meta*.
+  - Ícone de **Documentação** (livro) abrindo a rota dedicada em tela inteira `/docs` (recarregável com `F5`).
+  - Ícone de **Configurações** (engrenagem) abrindo a rota dedicada `/settings` com menu lateral vertical (*Provedores & Auth*, *Geral & Terminal*, *MCP Bridge* e *Memória, RAG & Meta*).
+
+---
+
+## 1.5. Usando o CLI Interativo (`ultron` · v1.2.0) & MCP Hub
+
+Abra o CLI interativo estilo **Claude Code / Devin CLI** em qualquer repositório (Git Bash recomendado no Windows):
+
+```bash
+ultron
+```
+
+- **Pré-decisão Meta-Harness automática:** antes de executar, escolhe o melhor provedor (pulando alertas do Quota Guard), tier de modelo (`fast`/`balanced`/`flagship`), esforço (`low`/`medium`/`high`) e modo (`direct`/`conversational`), mapeando `safe`/`assisted`/`autonomous` para as permissões reais de cada CLI.
+- **Streaming ao vivo & Markdown rico:** spinner animado com cronômetro, tool calls do Claude ao vivo (`● WebFetch(...)`, `● minerva · ...`), título dinâmico da aba (OSC 0), syntax highlighting em blocos de código, tabelas Unicode alinhadas e resumo automático de arquivos alterados (`git diff --numstat`).
+- **Produtividade no teclado:** `Tab` completa `/slash` e `@arquivos`; setas `↑`/`↓` navegam no histórico persistente sanitizado por DLP (`~/.ultron/cli-history.json`); `/` ou `/menu` abre o seletor visual de comandos; `/paste` ou `\` permite colar prompts multi-linha; `/copy` e `/copy code` copiam respostas/código.
+- **Subagentes em background & Navegação por setas:** dispare tarefas paralelas com `/subagent <tarefa>` (ou `/subagent --provider gemini <tarefa>`) e navegue pelos resultados com `/agents` usando `↑`/`↓` + `Enter`!
+- **MCP Hub multi-provedor (stdio + HTTP/SSE rodando):**
+  ```bash
+  ultron mcp list    # Lista MCPs de .mcp.json, ~/.ultron/mcp.json, Claude, Codex e Antigravity
+  ultron mcp test    # Testa conectividade ao vivo (stdio e servidores HTTP/SSE rodando)
+  ultron mcp sync    # Replica MCPs (ex: Minerva) para Claude, Codex e Gemini automaticamente
+  ```
+- **Saúde, Diff & Economia no terminal:** use `/status` (`/doctor`), `/diff` colorido e `/usage` / `/quota clear all`.
 
 ---
 
