@@ -197,7 +197,21 @@ ultron handoff --to codex --task "Implementar testes E2E de OAuth" --copy
 ultron sessions
 ultron resume</code></pre><button class="docs-copy-btn" data-copy="ultron sessions">Copiar</button></div>
 
-      <h4>D. Execução Direta, Modo Adaptativo (<code>auto</code>) &amp; Orquestração Paralela</h4>
+      <h4>D. CLI Interativa (<code>ultron</code> · v1.2.0) &amp; MCP Hub Multi-Provedor</h4>
+      <div class="docs-code-block"><pre><code># Abrir a TUI interativa estilo Claude Code / Devin CLI
+ultron
+
+# MCP Hub: descobrir, testar (stdio + HTTP/SSE) e sincronizar MCPs entre Claude, Codex e Gemini
+ultron mcp list
+ultron mcp test
+ultron mcp sync</code></pre><button class="docs-copy-btn" data-copy="ultron mcp list">Copiar</button></div>
+      <ul>
+        <li><strong>Menu &amp; Produtividade:</strong> digite <code>/</code> ou <code>/menu</code> para abrir o menu categorizado com setas <code>↑</code>/<code>↓</code>; use <code>Tab</code> para completar comandos e <code>@arquivos</code>; setas <code>↑</code>/<code>↓</code> preservam o histórico persistente com DLP.</li>
+        <li><strong>Subagentes &amp; Sessões por setas:</strong> <code>/subagent &lt;tarefa&gt;</code> dispara tarefas em background; <code>/agents</code> e <code>/resume</code> abrem seletores interativos com <code>↑</code>/<code>↓</code> + <code>Enter</code>.</li>
+        <li><strong>Código, Diff &amp; Saúde:</strong> <code>/paste</code> (multi-linha), <code>/diff</code> colorido (+ resumo pós-turno), <code>/copy</code> / <code>/copy code</code>, <code>/usage</code> / <code>/quota</code> e <code>/status</code> (<code>/doctor</code>).</li>
+      </ul>
+
+      <h4>E. Execução Direta, Modo Adaptativo (<code>auto</code>) &amp; Orquestração Paralela</h4>
       <div class="docs-code-block"><pre><code># Modo adaptativo (padrão): pedidos objetivos vão direto; pedidos abertos fazem 1–3 perguntas antes
 ultron "Qual o comando git para desfazer o último commit?"
 ultron "Crie uma mensagem de natal para a minha esposa"
@@ -296,6 +310,8 @@ ultron search "arquitetura"      # Busca decisões, tarefas e checkpoints</code>
           <tr><td><code>Ctrl + K</code></td><td>Foca a busca global (memória, decisões e RAG)</td></tr>
           <tr><td><code>Ctrl + \`</code></td><td>Alterna entre Terminal Web e Workspace</td></tr>
           <tr><td><strong>Duplo clique</strong> no nome</td><td>Renomeia terminal ou sessão inline</td></tr>
+          <tr><td><code>Tab</code> (na CLI)</td><td>Autocomplete para comandos <code>/slash</code> e menções <code>@arquivo</code></td></tr>
+          <tr><td><code>↑</code> / <code>↓</code> (na CLI)</td><td>Histórico persistente com DLP e navegação em <code>/menu</code>, <code>/agents</code> e <code>/resume</code></td></tr>
           <tr><td><code>Esc</code></td><td>Fecha modais, menus ou cancela edição inline</td></tr>
           <tr><td><code>Ctrl + C</code> (2× na CLI)</td><td>Pede confirmação antes de sair do chat interativo</td></tr>
         </tbody>
@@ -314,13 +330,14 @@ ultron search "arquitetura"      # Busca decisões, tarefas e checkpoints</code>
     id: "roadmap",
     title: "10. Roadmap",
     kicker: "EVOLUÇÃO DO PRODUTO",
-    subtitle: "O que já está disponível na v1.0.0 e o que estamos planejando para as próximas versões.",
+    subtitle: "O que já está disponível na v1.2.0 e o que estamos planejando para as próximas versões.",
     html: `
-      <h4>✓ Disponível na <code>v1.0.0</code></h4>
+      <h4>✓ Disponível até a <code>v1.2.0</code></h4>
       <ul>
-        <li><strong>Multi-Provider Harness:</strong> Claude, ChatGPT/Codex e Gemini/Antigravity (OAuth ou Env Vars), descoberta dinâmica de modelos e fallback automático.</li>
-        <li><strong>Dual MCP Global (<code>cwd</code> dinâmico):</strong> <code>ultron-memory-rag</code> e <code>ultron-meta-harness</code> conectados automaticamente em todos os projetos.</li>
-        <li><strong>Dashboard Web ConPTY:</strong> matriz <code>1×1</code>/<code>1×2</code>/<code>2×2</code>, reconexão pós-<code>F5</code>, Broadcast Mode, Seletor Multi-Repositório, Favoritos/Projetos, Economia &amp; Quota Guard Ao Vivo, Configurações e Docs (<code>/docs</code>).</li>
+        <li><strong>Multi-Provider Harness &amp; Pré-decisão Meta-Harness:</strong> Claude (<code>opus</code>/<code>sonnet</code>/<code>haiku</code>), ChatGPT/Codex e Gemini/Antigravity (<code>agy</code>), escolha prévia de provedor/tier/esforço, mapeamento de permissões por <code>autonomyMode</code> e fallback automático.</li>
+        <li><strong>Ultron MCP Hub &amp; Dual MCP Global:</strong> <code>ultron-memory-rag</code> e <code>ultron-meta-harness</code> com <code>cwd</code> dinâmico + descoberta/teste/sync de MCPs externos (<code>stdio</code> e <code>HTTP</code>/<code>SSE</code> rodando, ex: Minerva) e concorrência SQLite <code>WAL</code>.</li>
+        <li><strong>CLI Interativa estilo Claude Code / Devin CLI:</strong> banner Orbital Core, spinner ao vivo, streaming de tool calls do Claude, Markdown com syntax highlighting e tabelas alinhadas, autocomplete <code>Tab</code>, histórico persistente DLP, <code>/paste</code>, <code>/subagent</code> + navegação <code>↑</code>/<code>↓</code> em <code>/agents</code>, <code>/resume</code> e <code>/menu</code>, <code>/diff</code> colorido, <code>/copy</code>, <code>/usage</code> e <code>/status</code>.</li>
+        <li><strong>Dashboard Web ConPTY:</strong> matriz <code>1×1</code>/<code>1×2</code>/<code>2×2</code>, reconexão pós-<code>F5</code>, Broadcast Mode, Seletor Multi-Repositório, Favoritos/Projetos, Economia &amp; Quota Guard Ao Vivo, e rotas SPA em tela inteira <code>/settings</code> e <code>/docs</code>.</li>
         <li><strong>Orquestração &amp; Inteligência:</strong> DAG paralelo em Git Worktrees, Quality Gate N1–N3, DLP Secret Scanner, RAG Híbrido e Modo Adaptativo (<code>auto</code>).</li>
       </ul>
 

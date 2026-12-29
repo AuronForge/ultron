@@ -5,11 +5,11 @@
 >
 > Unifique suas assinaturas de IA (**Claude**, **ChatGPT/Codex** e **Gemini/Antigravity**) em um único contexto compartilhado, com roteamento inteligente calibrado por telemetria, economia de tokens, subagentes paralelos isolados em Git Worktrees, guardrails DLP e Dashboard Web local com matriz de terminais ConPTY reais.
 
-[![Release](https://img.shields.io/badge/release-v1.0.0-00A6E2)](./CHANGELOG.md)
+[![Release](https://img.shields.io/badge/release-v1.2.0-00A6E2)](./CHANGELOG.md)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![MCP](https://img.shields.io/badge/Protocol-MCP%20stdio-6E40C9)](https://modelcontextprotocol.io/)
-[![Tests](https://img.shields.io/badge/Tests-20%20passing-10B981)](#testes--qualidade)
+[![MCP](https://img.shields.io/badge/Protocol-MCP%20stdio%20%2B%20HTTP%2FSSE-6E40C9)](https://modelcontextprotocol.io/)
+[![Tests](https://img.shields.io/badge/Tests-33%20passing-10B981)](#testes--qualidade)
 [![SemVer](https://img.shields.io/badge/SemVer-2.0.0-171E26)](./CONTRIBUTING.md)
 
 ---
@@ -26,13 +26,19 @@ O **Ultron** resolve essas dores mantendo o estado do projeto em **dois servidor
 
 ## Principais Recursos
 
+- **Ultron MCP Hub (`ultron mcp list|test|sync|add|remove|call`):** descobre automaticamente servidores MCP (`stdio` e servidores **`HTTP`/`SSE` já em execução**, como Minerva/Alexandria) em `.mcp.json`, `~/.ultron/mcp.json`, Claude, Codex e Gemini/Antigravity, testa conectividade ao vivo, invoca tools diretamente e **sincroniza MCPs entre os 3 provedores** (`ultron mcp sync`) — funcionando com ou sem o servidor web rodando (SQLite `WAL`).
+- **CLI Interativa estilo Claude Code / Devin CLI (`ultron`):**
+  - Banner **Orbital Core `v1.2.0`**, **spinner animado ao vivo**, **streaming de tool calls do Claude** (`● WebFetch(...)`, `● minerva · ...`), título dinâmico na aba do terminal (OSC 0) e rodapé com tokens estimados, tools usadas e badge `⚡ economia Meta-Harness`.
+  - Renderização nativa de **Markdown com syntax highlighting**, checkboxes (`☑`/`☐`), listas numeradas, tabelas Unicode com word-wrap, **`/diff` colorido** (+ resumo automático pós-turno) e **`/copy` / `/copy code`**.
+  - **Autocomplete `Tab`** (`/slash` e `@arquivos`), **histórico persistente com DLP** (`↑`/`↓`), **entrada multi-linha** (`\` e `/paste`), **menu interativo (`/menu` / `/`)**, painel **`/status` (`/doctor`)**, **`/usage` & `/quota`** e **subagentes em background (`/subagent`) com navegação por setas `↑`/`↓` (`/agents` e `/resume`)**.
+- **Pré-decisão Meta-Harness & Permissões por `autonomyMode`:** antes de cada turno, avalia provedor (pulando alertas ativos do Quota Guard), tier de modelo (`fast`/`balanced`/`flagship`), esforço (`--effort low|medium|high`) e modo (`direct`/`conversational`), mapeando automaticamente `safe` / `assisted` / `autonomous` para as flags de permissão do Claude, Codex e Gemini.
 - **Dual MCP Servers Globais (`ultron bridge install all`):** registra `ultron-memory-rag` e `ultron-meta-harness` globalmente com `cwd` dinâmico no **Claude CLI (`--scope user`)**, **ChatGPT/Codex CLI** e **Gemini/Antigravity CLI (`agy`)** — funcionando automaticamente em qualquer repositório, mesmo sem abrir a interface web.
-- **Dashboard Web Local (`ultron ui`):** interface dark mode **Orbital Core (by AuronForge v1.0.0)** em `http://127.0.0.1:4310`, com:
+- **Dashboard Web Local (`ultron ui`):** interface dark mode **Orbital Core (by AuronForge `v1.2.0`)** em `http://127.0.0.1:4310`, com:
   - **Seletor Multi-Repositório** (explorador visual de pastas + memória isolada por repo + terminais vivos em segundo plano).
   - **Matriz Multi-Terminal ConPTY real** (`node-pty` + WebSocket + `xterm.js` + Git Bash) em `1×1`, `1×2` e `2×2`, com auto-abas, renomeação inline, confirmação ao fechar, **reconexão automática pós-`F5`**, **sidebar redimensionável** e **Broadcast Mode**.
   - **Painel de Economia de Tokens & Quota Guard Ao Vivo:** ledger de economia (`Haiku`, `ultron_compact_brief`, `ultron_delegate`), detecção em tempo real de limite no ConPTY (zero falsos positivos) e **Handoff em 1 clique**.
-  - **Favoritos & Projetos**, menu **Ações rápidas**, modal **Configurações (4 abas)** e **Documentação interativa (10 seções)**.
-- **Memória Multi-Dia & RAG Híbrido (`services/memory-rag`):** SQLite + FTS5 + vetores TF-IDF (RRF), compactação híbrida anti-*context rot* e sanitização **DLP Secret Scanner** (9 regras idênticas em TS e Python).
+  - **Favoritos & Projetos**, menu **Ações rápidas**, e rotas SPA em tela inteira **`/settings`** (menu lateral vertical) e **`/docs`** (Documentação interativa com 10 seções).
+- **Memória Multi-Dia & RAG Híbrido (`services/memory-rag`):** SQLite `WAL` + FTS5 + vetores TF-IDF (RRF), compactação híbrida anti-*context rot* e sanitização **DLP Secret Scanner** (9 regras idênticas em TS e Python).
 - **Orquestrador Paralelo & Quality Gate (N1 + N2 + N3):** execução DAG em `git worktree` isoladas, Cross-Model Judge, calibração automática do `TaskRouter` e **Modo Conversacional Adaptativo (`interactionStyle = "auto"`)**.
 
 ---
@@ -167,8 +173,17 @@ ultron claude
 ```
 Dentro do Claude CLI, digite **`/mcp`** para confirmar `ultron-memory-rag` e `ultron-meta-harness` conectados.
 
-### C. CLI Direta, Modo Adaptativo (`auto`), Sessões & Orquestração
+### C. CLI Interativa (`ultron`), MCP Hub & Orquestração
 ```bash
+# Abrir a TUI interativa estilo Claude Code / Devin CLI
+ultron
+
+# MCP Hub: descobrir, testar (stdio + HTTP/SSE), sincronizar entre provedores e chamar tools
+ultron mcp list
+ultron mcp test
+ultron mcp sync                        # replica MCPs (ex: Minerva) para Claude, Codex e Gemini
+ultron mcp add meu-srv --url http://localhost:8080/mcp
+
 # Modo adaptativo (padrão): pedidos objetivos vão direto; pedidos abertos fazem 1–3 perguntas antes
 ultron "Qual o comando git para desfazer o último commit?"
 ultron "Crie uma mensagem de natal para a minha esposa"
@@ -225,7 +240,7 @@ ultron bridge status
 ## Testes & Qualidade
 
 ```bash
-# Testes unitários TypeScript (@ultron/shared + @ultron/harness — 13 testes)
+# Testes unitários TypeScript (@ultron/shared + @ultron/harness + @ultron/cli — 26 testes)
 npm test
 
 # Testes unitários Python — Servidor MCP & RAG Híbrido (4 testes)
