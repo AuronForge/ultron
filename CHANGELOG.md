@@ -8,6 +8,22 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [Unreleased]
 
+### Added
+- **Alerta de terminal no Windows (`packages/cli`):** aviso amigável no `stderr` quando `ultron` é executado em PowerShell ou CMD nativo, recomendando o uso do **Git Bash** (sem afetar comandos `--json`, `mcp-config` ou hooks).
+- **Rotas SPA dedicadas em tela inteira (`/docs`, `/docs/:section`, `/settings`, `/settings/:tab`):** Documentação e Configurações agora abrem em rotas reais recarregáveis com `F5`, suporte ao botão Voltar do navegador e retorno ao terminal sem derrubar os processos ConPTY.
+- **Governança SemVer & Commits:** adicionados `CHANGELOG.md` (Keep a Changelog) e `CONTRIBUTING.md` (Semantic Commits + SemVer 2.0.0 + Git Flow).
+
+### Changed
+- **Menu lateral vertical em Configurações (`/settings`):** substituídas as abas horizontais pelo mesmo menu lateral vertical da página `/docs`.
+- **Documentação & README (`README.md`, `docs/mcp-standalone.md`, `docs-view.js`):**
+  - Exemplos padronizados em **Git Bash** (sem `.cmd`), com seções completas de Instalação, Uso, Atualização e instalação leve apenas dos MCPs para **Claude**, **ChatGPT/Codex**, **Gemini/Antigravity (`agy`)**, **Cursor** e **VS Code**.
+  - Seção **`3. Instalação`** posicionada antes de **`4. Guia de Uso`**, com passo explícito de `git clone` e remoção de caminhos locais hardcoded.
+  - **Roadmap (`docs/roadmap.md` e `/docs/roadmap`)** simplificado em *Disponível na `v1.0.0`* e *Planejado para as Próximas Versões* (sem horizontes/datas pré-fixadas).
+
+### Fixed
+- **Barra de rolagem em `/docs` e `/settings`:** movida da marca de `980px` para a borda direita da tela com estilo escuro fino (`scrollbar-width: thin`).
+- **Loading overlay em `/docs*` e `/settings*`:** removido o overlay `"Carregando sessões recentes..."` ao abrir ou recarregar diretamente as rotas de Documentação e Configurações.
+
 ---
 
 ## [1.0.0] — 2026-12-27
