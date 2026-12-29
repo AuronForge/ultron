@@ -1,6 +1,9 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { stdout } from "node:process";
+import { stdin, stdout } from "node:process";
+import { emitKeypressEvents, Key } from "node:readline";
+import { redactSecrets } from "@ultron/shared";
 
 export const ANSI = {
   reset: "\x1b[0m",
@@ -214,10 +217,12 @@ export interface TurnFooterInfo {
   sidechain?: boolean;
   inputChars: number;
   outputChars: number;
+  toolsUsed?: string[];
 }
 
 /**
- * Renders the Claude Code style completion footer with estimated tokens & Meta-Harness economy badge.
+ * Renders the Claude Code style completion footer with estimated tokens, tools used,
+ * and Meta-Harness economy badge.
  */
 export function formatTurnFooter(info: TurnFooterInfo): string {
   const approxTokens = Math.max(1, Math.round((info.inputChars + info.outputChars) / 4));
@@ -227,7 +232,137 @@ export function formatTurnFooter(info: TurnFooterInfo): string {
       : "";
   const modelPart = info.model ? ` (${info.model})` : "";
   const btwPart = info.sidechain ? " · /btw" : "";
-  return `${ANSI.dim}  ✻ Concluído em ${info.elapsedSec}s · ${info.provider.toUpperCase()}${modelPart}${btwPart} · esforço=${info.effort} · ~${approxTokens} tokens${ANSI.reset}${economyBadge}`;
+  let toolsPart = "";
+  if (info.toolsUsed && info.toolsUsed.length > 0) {
+    const unique = Array.from(
+      new Set(
+        info.toolsUsed.map((t) =>
+          t.startsWith("mcp__") ? t.replace(/^mcp__/, "").split("__")[0] : t
+        )
+      )
+    );
+    const preview = unique.slice(0, 3).join(", ") + (unique.length > 3 ? `, +${unique.length - 3}` : "");
+    toolsPart = ` · ${info.toolsUsed.length} tool(s) (${preview})`;
+  }
+  return `${ANSI.dim}  ✻ Concluído em ${info.elapsedSec}s · ${info.provider.toUpperCase()}${modelPart}${btwPart} · esforço=${info.effort}${toolsPart} · ~${approxTokens} tokens${ANSI.reset}${economyBadge}`;
+}
+
+export function getCliHistoryPath(homeDir = os.homedir()): string {
+  return path.join(homeDir, ".ultron", "cli-history.json");
+}
+
+/**
+ * Loads persisted CLI prompt history (newest first, as expected by Node readline).
+ */
+export function loadCliHistory(homeDir = os.homedir(), maxItems = 200): string[] {
+  const filePath = getCliHistoryPath(homeDir);
+  try {
+    if (!fs.existsSync(filePath)) return [];
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+      .slice(0, maxItems);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Appends a prompt to `~/.ultron/cli-history.json` after DLP secret redaction.
+ */
+export function appendCliHistory(prompt: string, homeDir = os.homedir(), maxItems = 200): string[] {
+  const clean = redactSecrets(prompt.trim()).sanitized;
+  if (!clean) return loadCliHistory(homeDir, maxItems);
+  const prev = loadCliHistory(homeDir, maxItems).filter((item) => item !== clean);
+  const next = [clean, ...prev].slice(0, maxItems);
+  const filePath = getCliHistoryPath(homeDir);
+  try {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(filePath, JSON.stringify(next, null, 2) + "\n", "utf8");
+  } catch {
+    // Non-fatal if history cannot be persisted
+  }
+  return next;
+}
+
+export interface ArrowSelectItem<T> {
+  label: string;
+  sublabel?: string;
+  badge?: string;
+  value: T;
+}
+
+/**
+ * Interactive arrow-key selector (`↑`/`↓` + `Enter` + `Esc`/`q`) for navigating
+ * subagents or sessions cleanly in TTY terminals.
+ */
+export async function runArrowSelect<T>(
+  title: string,
+  items: ArrowSelectItem<T>[]
+): Promise<T | null> {
+  if (items.length === 0) return null;
+  if (!stdin.isTTY || !stdout.isTTY) {
+    return items[0].value;
+  }
+
+  return new Promise<T | null>((resolve) => {
+    let index = 0;
+    let renderedLines = 0;
+    const wasRaw = Boolean(stdin.isRaw);
+
+    const draw = () => {
+      if (renderedLines > 0) {
+        stdout.write(`\x1b[${renderedLines}A\x1b[0J`);
+      }
+      const lines: string[] = [];
+      items.forEach((item, idx) => {
+        const selected = idx === index;
+        const pointer = selected ? `${ANSI.cyan}❯${ANSI.reset}` : " ";
+        const badge = item.badge ? `${item.badge} ` : "";
+        const label = selected
+          ? `${ANSI.bold}${ANSI.white}${item.label}${ANSI.reset}`
+          : `${ANSI.gray}${item.label}${ANSI.reset}`;
+        const sub = item.sublabel ? ` ${ANSI.dim}— ${item.sublabel}${ANSI.reset}` : "";
+        lines.push(`${pointer} [${idx + 1}] ${badge}${label}${sub}`);
+      });
+      lines.push(`${ANSI.dim}Use ↑/↓ para navegar · Enter para abrir · Esc ou q para voltar${ANSI.reset}`);
+      const card = renderCard(title, lines, ANSI.sky);
+      const outputLines = card.split("\n");
+      renderedLines = outputLines.length;
+      stdout.write(card + "\n");
+    };
+
+    const cleanup = (result: T | null) => {
+      stdin.off("keypress", onKeypress);
+      if (stdin.isTTY && typeof stdin.setRawMode === "function") {
+        stdin.setRawMode(wasRaw);
+      }
+      resolve(result);
+    };
+
+    const onKeypress = (str: string, key: Key) => {
+      if (key?.name === "up" || str === "k") {
+        index = (index - 1 + items.length) % items.length;
+        draw();
+      } else if (key?.name === "down" || str === "j") {
+        index = (index + 1) % items.length;
+        draw();
+      } else if (key?.name === "return" || key?.name === "enter") {
+        cleanup(items[index].value);
+      } else if (key?.name === "escape" || str === "q" || (key?.ctrl && key?.name === "c")) {
+        cleanup(null);
+      }
+    };
+
+    emitKeypressEvents(stdin);
+    if (stdin.isTTY && typeof stdin.setRawMode === "function") {
+      stdin.setRawMode(true);
+    }
+    stdin.resume();
+    draw();
+    stdin.on("keypress", onKeypress);
+  });
 }
 
 const CODE_KEYWORDS = new Set([
@@ -300,9 +435,15 @@ export const SLASH_COMMANDS_CATALOG: string[] = [
   "/resume ",
   "/new",
   "/status",
+  "/usage",
+  "/quota",
+  "/quota clear ",
   "/providers",
   "/models",
   "/agents",
+  "/subagent ",
+  "/spawn ",
+  "/paste",
   "/handoff ",
   "/fork",
   "/revert",
