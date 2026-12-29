@@ -365,6 +365,109 @@ export async function runArrowSelect<T>(
   });
 }
 
+/**
+ * Sets the terminal window / tab title using OSC 0 (supported in Windows Terminal,
+ * Git Bash mintty, ConPTY/xterm.js, macOS Terminal, and Linux terminals).
+ */
+export function setTerminalTitle(title: string): void {
+  if (!stdout.isTTY) return;
+  const clean = title.replace(/[\x00-\x1f\x7f]/g, " ").trim();
+  stdout.write(`\x1b]0;${clean}\x07`);
+}
+
+/**
+ * Extracts the last fenced code block from a Markdown response (for `/copy code`).
+ */
+export function extractLastCodeBlock(markdown: string): string | null {
+  const re = /```[a-zA-Z0-9_+-]*\r?\n([\s\S]*?)```/g;
+  let last: string | null = null;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(markdown)) !== null) {
+    last = match[1].replace(/\r?\n$/, "");
+  }
+  return last;
+}
+
+/**
+ * Renders a unified Git diff with Claude Code / Devin style colors:
+ * green `+` additions, red `-` deletions, cyan `@@` hunk headers, bold file headers.
+ */
+export function renderColoredGitDiff(diffText: string, maxLines = 120): string {
+  const rawLines = diffText.replace(/\r\n/g, "\n").split("\n");
+  const clipped = rawLines.slice(0, maxLines);
+  const out = clipped.map((line) => {
+    if (line.startsWith("diff --git") || line.startsWith("+++") || line.startsWith("---")) {
+      return `  ${ANSI.bold}${ANSI.white}${line}${ANSI.reset}`;
+    }
+    if (line.startsWith("@@")) {
+      return `  ${ANSI.cyan}${line}${ANSI.reset}`;
+    }
+    if (line.startsWith("+")) {
+      return `  ${ANSI.green}${line}${ANSI.reset}`;
+    }
+    if (line.startsWith("-")) {
+      return `  ${ANSI.red}${line}${ANSI.reset}`;
+    }
+    return `  ${ANSI.gray}${line}${ANSI.reset}`;
+  });
+  if (rawLines.length > maxLines) {
+    out.push(`  ${ANSI.dim}… (+${rawLines.length - maxLines} linhas omitidas; use !git diff para ver tudo)${ANSI.reset}`);
+  }
+  return out.join("\n");
+}
+
+/**
+ * Parses `git diff --numstat` output into a compact Claude/Devin style change summary line.
+ */
+export function formatGitNumstatSummary(numstatText: string): string | null {
+  const rows = numstatText
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (rows.length === 0) return null;
+
+  let added = 0;
+  let removed = 0;
+  const files: string[] = [];
+  for (const row of rows) {
+    const parts = row.split(/\t+/);
+    if (parts.length < 3) continue;
+    const a = Number(parts[0]);
+    const r = Number(parts[1]);
+    if (!Number.isNaN(a)) added += a;
+    if (!Number.isNaN(r)) removed += r;
+    files.push(parts[2]);
+  }
+  if (files.length === 0) return null;
+  const preview = files.slice(0, 3).join(", ") + (files.length > 3 ? `, +${files.length - 3}` : "");
+  return `  ${ANSI.gold}✎${ANSI.reset} ${ANSI.white}${files.length} arquivo(s) alterado(s)${ANSI.reset} (${ANSI.green}+${added}${ANSI.reset} / ${ANSI.red}-${removed}${ANSI.reset}): ${ANSI.gray}${preview}${ANSI.reset} ${ANSI.dim}· use /diff${ANSI.reset}`;
+}
+
+export interface SlashMenuEntry {
+  command: string;
+  description: string;
+  category: string;
+}
+
+export const SLASH_MENU_ITEMS: SlashMenuEntry[] = [
+  { command: "/mcp", description: "Listar MCPs descobertos (stdio + HTTP/SSE)", category: "MCP" },
+  { command: "/mcp test", description: "Testar conectividade e tools dos MCPs ao vivo", category: "MCP" },
+  { command: "/mcp sync", description: "Sincronizar MCPs entre Claude, Codex e Gemini", category: "MCP" },
+  { command: "/providers", description: "Ver status dos provedores (Claude, Codex, Gemini)", category: "IA" },
+  { command: "/models", description: "Listar modelos disponíveis por provedor", category: "IA" },
+  { command: "/trocar auto", description: "Reativar roteamento automático Meta-Harness", category: "IA" },
+  { command: "/agents", description: "Navegar e inspecionar subagentes com ↑/↓", category: "Agentes" },
+  { command: "/usage", description: "Ver economia de tokens e alertas do Quota Guard", category: "Métricas" },
+  { command: "/status", description: "Painel consolidado de saúde do Ultron (/doctor)", category: "Sistema" },
+  { command: "/diff", description: "Visualizar alterações Git coloridas no repo", category: "Git" },
+  { command: "/copy", description: "Copiar última resposta do Ultron para clipboard", category: "Utilitário" },
+  { command: "/copy code", description: "Copiar apenas o último bloco de código", category: "Utilitário" },
+  { command: "/paste", description: "Entrar no modo multi-linha para colar textos longos", category: "Utilitário" },
+  { command: "/resume", description: "Retomar sessão anterior com seletor ↑/↓", category: "Sessão" },
+  { command: "/shortcuts", description: "Mostrar guia completo de atalhos", category: "Ajuda" },
+];
+
 const CODE_KEYWORDS = new Set([
   "const", "let", "var", "function", "return", "export", "import", "from", "default",
   "async", "await", "if", "else", "for", "while", "switch", "case", "break", "continue",
@@ -435,6 +538,11 @@ export const SLASH_COMMANDS_CATALOG: string[] = [
   "/resume ",
   "/new",
   "/status",
+  "/doctor",
+  "/diff",
+  "/copy",
+  "/copy code",
+  "/menu",
   "/usage",
   "/quota",
   "/quota clear ",

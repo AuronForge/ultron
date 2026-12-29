@@ -6,14 +6,18 @@ import test from "node:test";
 import {
   appendCliHistory,
   createTuiCompleter,
+  extractLastCodeBlock,
+  formatGitNumstatSummary,
   formatToolActivityLine,
   formatTurnFooter,
   highlightCodeLine,
   loadCliHistory,
   renderCard,
+  renderColoredGitDiff,
   renderMarkdownResponse,
   renderPromptHeader,
   renderWelcomeBanner,
+  SLASH_MENU_ITEMS,
   stripAnsi,
   visibleLength,
   wrapText,
@@ -203,4 +207,27 @@ test("appendCliHistory persists deduplicated prompts with DLP redaction and form
     })
   );
   assert.ok(footer.includes("3 tool(s) (WebFetch, minerva)"));
+});
+
+test("extractLastCodeBlock, renderColoredGitDiff, formatGitNumstatSummary, and SLASH_MENU_ITEMS work cleanly", () => {
+  const md = "Texto\n```js\nconst a = 1;\n```\nMais texto\n```ts\nexport const b = 2;\n```";
+  assert.equal(extractLastCodeBlock(md), "export const b = 2;");
+  assert.equal(extractLastCodeBlock("sem blocos"), null);
+
+  const diff = renderColoredGitDiff(
+    "diff --git a/a.ts b/a.ts\n@@ -1,2 +1,2 @@\n-const x = 1;\n+const x = 2;"
+  );
+  assert.ok(diff.includes("\x1b["));
+  assert.ok(stripAnsi(diff).includes("+const x = 2;"));
+  assert.ok(stripAnsi(diff).includes("-const x = 1;"));
+
+  const summary = stripAnsi(
+    formatGitNumstatSummary("12\t3\tpackages/cli/src/tui.ts\n5\t1\tREADME.md") ?? ""
+  );
+  assert.ok(summary.includes("2 arquivo(s) alterado(s) (+17 / -4)"));
+  assert.ok(summary.includes("packages/cli/src/tui.ts"));
+
+  assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/diff"));
+  assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/copy code"));
+  assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/status"));
 });

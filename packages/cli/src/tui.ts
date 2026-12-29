@@ -39,15 +39,20 @@ import {
   appendCliHistory,
   ArrowSelectItem,
   createTuiCompleter,
+  extractLastCodeBlock,
+  formatGitNumstatSummary,
   formatToolActivityLine,
   formatTurnFooter,
   loadCliHistory,
   renderCard,
+  renderColoredGitDiff,
   renderMarkdownResponse,
   renderPromptBottomRule,
   renderPromptHeader,
   renderWelcomeBanner,
   runArrowSelect,
+  setTerminalTitle,
+  SLASH_MENU_ITEMS,
   startLiveSpinner,
 } from "./tui-renderer.js";
 
@@ -86,6 +91,36 @@ function getGitBranch(cwd: string): string {
     }).trim();
   } catch {
     return "no-git";
+  }
+}
+
+function getGitNumstat(cwd: string): string {
+  try {
+    return execFileSync("git", ["diff", "--numstat"], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return "";
+  }
+}
+
+function getGitDiffText(cwd: string): string {
+  try {
+    const unstaged = execFileSync("git", ["diff"], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    if (unstaged) return unstaged;
+    return execFileSync("git", ["diff", "--cached"], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return "";
   }
 }
 
@@ -161,7 +196,15 @@ export async function runUltronTui(
   const subagents = new Map<string, SubagentRecord>();
   const subagentOrder: string[] = [];
   let chatHistory: ChatTurn[] = [];
+  let lastAssistantOutput = "";
+  let queuedCommand: string | null = null;
   const forks: SessionFork[] = [];
+
+  const setIdleTitle = (): void => {
+    setTerminalTitle(
+      `◆ Ultron · ${path.basename(projectRoot)} (${getGitBranch(projectRoot)}) · ${activeProvider.toUpperCase()}`
+    );
+  };
 
   // Persistent session state (auto-saved on every turn)
   let currentSessionId: string | null = null;
@@ -410,6 +453,7 @@ export async function runUltronTui(
     const fullPrompt = `${systemDirective}\n\n${summarySection}${transcript}\n\nUltron:`;
 
     const providersToTry: ProviderId[] = plan.fallbackChain;
+    const beforeNumstat = getGitNumstat(projectRoot);
 
     const start = Date.now();
     const styleNote =
@@ -429,6 +473,7 @@ export async function runUltronTui(
       const model =
         prov === plan.provider ? plan.model : resolveModelForProvider(prov, undefined, projectRoot);
       const toolsUsed: string[] = [];
+      setTerminalTitle(`✻ Ultron · ${prov.toUpperCase()} trabalhando…`);
       const spinner = startLiveSpinner(
         `${C.sky}${prov.toUpperCase()}${C.reset}${model ? ` ${C.gray}(${model})${C.reset}` : ""} trabalhando…`
       );
@@ -493,6 +538,8 @@ export async function runUltronTui(
           }
         }
         const elapsed = ((Date.now() - start) / 1000).toFixed(1);
+        lastAssistantOutput = res.output;
+        setIdleTitle();
         console.log("");
         console.log(renderMarkdownResponse(res.output));
         console.log("");
@@ -509,6 +556,11 @@ export async function runUltronTui(
             toolsUsed,
           })
         );
+        const afterNumstat = getGitNumstat(projectRoot);
+        if (afterNumstat && afterNumstat !== beforeNumstat) {
+          const diffSummary = formatGitNumstatSummary(afterNumstat);
+          if (diffSummary) console.log(diffSummary);
+        }
         console.log("");
         return;
       }
@@ -537,12 +589,14 @@ export async function runUltronTui(
           `${C.gold}  ▲ Fallback: ${prov.toUpperCase()} falhou (${failReason}); continuando em ${providersToTry[i + 1].toUpperCase()}...${C.reset}`
         );
       } else {
+        setIdleTitle();
         console.log(`${C.red}  ✕ Nenhum provedor respondeu: ${res.stderr || res.output}${C.reset}\n`);
       }
     }
   }
 
   renderHeader();
+  setIdleTitle();
   if (currentSessionId) {
     drawCard(`SESSÃO RETOMADA · ${currentSessionId}`, [
       `${C.white}Título:${C.reset} ${currentSessionTitle}`,
@@ -553,14 +607,19 @@ export async function runUltronTui(
 
   try {
     while (true) {
-      renderStatusLine();
       let line: string;
-      try {
-        // Use standard 16-color ASCII prompt (`> `) to prevent Windows ConHost/readline
-        // cursor-row drift & line duplication when pasting/editing long wrapped prompts.
-        line = await rl.question("\x1b[36m>\x1b[0m ");
-      } catch {
-        break;
+      if (queuedCommand) {
+        line = queuedCommand;
+        queuedCommand = null;
+      } else {
+        renderStatusLine();
+        try {
+          // Use standard 16-color ASCII prompt (`> `) to prevent Windows ConHost/readline
+          // cursor-row drift & line duplication when pasting/editing long wrapped prompts.
+          line = await rl.question("\x1b[36m>\x1b[0m ");
+        } catch {
+          break;
+        }
       }
 
       // Support trailing backslash (`\`) for clean multi-line continuation
@@ -616,6 +675,93 @@ export async function runUltronTui(
       if (/^\/?(?:sair|encerrar|fechar|tchau|exit|quit)[!.\s]*$/i.test(trimmed)) {
         console.log(`${C.cyan}Encerrando Ultron CLI. Até logo!${C.reset}`);
         break;
+      }
+
+      if (trimmed === "/" || trimmed === "/menu" || trimmed === "/?") {
+        if (input.isTTY && output.isTTY) {
+          rl.pause();
+          const pickedCmd = await runArrowSelect(
+            "MENU DE COMANDOS ULTRON (↑/↓ navegar · Enter executar · Esc voltar)",
+            SLASH_MENU_ITEMS.map((item) => ({
+              label: item.command,
+              sublabel: item.description,
+              badge: `${C.sky}[${item.category}]${C.reset}`,
+              value: item.command,
+            }))
+          );
+          rl.resume();
+          if (pickedCmd) {
+            queuedCommand = pickedCmd;
+          }
+          continue;
+        }
+        printShortcuts();
+        continue;
+      }
+
+      if (trimmed === "/status" || trimmed === "/doctor") {
+        const statuses = detectProviders();
+        const activeProvs = statuses.filter((s) => s.installed).length;
+        const mcps = discoverMcpServers(projectRoot);
+        const branch = getGitBranch(projectRoot);
+        const dbExists = fs.existsSync(memory.getDbPath());
+        const usage = evaluator.getUsageSummary(projectRoot, 5) as {
+          active_quota_alerts?: Array<{ provider: string }>;
+        };
+        const quotaAlerts = usage.active_quota_alerts ?? [];
+        const quotaLine =
+          quotaAlerts.length === 0
+            ? `${C.green}● Saudável (nenhum alerta ativo)${C.reset}`
+            : `${C.gold}▲ Alerta ativo em: ${quotaAlerts.map((a) => a.provider.toUpperCase()).join(", ")}${C.reset}`;
+        drawCard("ULTRON STATUS & HEALTH (/DOCTOR)", [
+          `${C.white}Workspace:${C.reset}  ${projectRoot} ${C.cyan}(${branch})${C.reset}`,
+          `${C.white}Provedores:${C.reset} ${C.green}${activeProvs}/${statuses.length} ativos${C.reset} ${C.gray}(${statuses.filter((s) => s.installed).map((s) => s.provider).join(", ")})${C.reset}`,
+          `${C.white}MCP Hub:${C.reset}    ${C.green}${mcps.length} servidor(es)${C.reset} ${C.gray}(${mcps.map((m) => m.name).join(", ") || "nenhum"})${C.reset}`,
+          `${C.white}Memória DB:${C.reset} ${dbExists ? `${C.green}● OK${C.reset}` : `${C.gold}○ não inicializado${C.reset}`} ${C.gray}(${memory.getDbPath()})${C.reset}`,
+          `${C.white}Config:${C.reset}     mode=${C.cyan}${planMode ? "plan" : autonomyMode}${C.reset} · style=${C.gold}${interactionStyle}${C.reset} · route=${C.sky}${pinnedProvider ? `fixo:${pinnedProvider}` : "auto (Meta-Harness)"}${C.reset}`,
+          `${C.white}Quota Guard:${C.reset} ${quotaLine}`,
+        ], C.cyan);
+        console.log("");
+        continue;
+      }
+
+      if (trimmed === "/diff") {
+        const diff = getGitDiffText(projectRoot);
+        if (!diff) {
+          console.log(`${C.gray}Nenhuma alteração Git pendente no workspace.${C.reset}\n`);
+          continue;
+        }
+        const numstat = getGitNumstat(projectRoot);
+        const summary = formatGitNumstatSummary(numstat);
+        if (summary) console.log(summary);
+        console.log("");
+        console.log(renderColoredGitDiff(diff));
+        console.log("");
+        continue;
+      }
+
+      if (trimmed === "/copy" || trimmed === "/copy code") {
+        const sourceText =
+          lastAssistantOutput ||
+          [...chatHistory].reverse().find((t) => t.role === "assistant")?.content ||
+          "";
+        if (!sourceText) {
+          console.log(`${C.gold}Nenhuma resposta do Ultron disponível para copiar ainda.${C.reset}\n`);
+          continue;
+        }
+        const isCodeOnly = trimmed === "/copy code";
+        const payload = isCodeOnly ? extractLastCodeBlock(sourceText) : sourceText;
+        if (!payload) {
+          console.log(`${C.gold}Nenhum bloco de código encontrado na última resposta.${C.reset}\n`);
+          continue;
+        }
+        const ok = copyClipboard(payload);
+        console.log(
+          ok
+            ? `${C.green}✓ ${isCodeOnly ? "Último bloco de código" : "Última resposta"} copiado para a área de transferência (${payload.length} chars).${C.reset}\n`
+            : `${C.gold}Clipboard não disponível neste terminal.${C.reset}\n`
+        );
+        continue;
       }
 
       if (trimmed === "/help" || trimmed === "/shortcuts") {
