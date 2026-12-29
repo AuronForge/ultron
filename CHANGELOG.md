@@ -8,6 +8,21 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [Unreleased]
 
+### Added
+- **Subagentes em background & Navegação interativa por setas (`packages/cli`):**
+  - Novo comando `/subagent [--provider claude|codex|gemini] <tarefa>` (alias `/spawn`) para disparar subagentes em paralelo sem travar o prompt principal.
+  - `/agents` e `/resume` agora abrem **seletor interativo com setas `↑` / `↓` + `Enter` + `Esc`** no terminal TTY para navegar e inspecionar subagentes (em Markdown) ou retomar sessões rapidamente.
+- **Histórico persistente de prompts com DLP (`~/.ultron/cli-history.json`):** setas `↑` / `↓` preservam os últimos 200 prompts entre sessões, sanitizados automaticamente contra segredos.
+- **Entrada multi-linha no CLI:** suporte a continuação com `\` no final da linha e modo dedicado `/paste` (envio com `/end` ou `/cancel`).
+- **Comandos `/usage` e `/quota` na TUI:** exibe economia de tokens, execuções por provedor, alertas ativos do Quota Guard e permite limpar alertas com `/quota clear <provider|all>`.
+- **Resumo de tools no rodapé de cada turno:** contabiliza e lista as ferramentas acionadas (ex: `· 3 tool(s) (WebFetch, minerva)`).
+- **Polimento estilo Claude Code / Devin CLI (`packages/cli`):**
+  - **Resumo automático de alterações Git (`git diff --numstat`)** ao fim de cada turno que modificar arquivos + comando **`/diff`** colorido (`+` verde, `-` vermelho, `@@` ciano).
+  - **Título dinâmico da aba/janela do terminal (OSC 0):** alterna entre `✻ Ultron · <PROVEDOR> trabalhando…` e `◆ Ultron · <repo> (<branch>)`.
+  - **Comandos `/copy` e `/copy code`:** copia a última resposta completa ou apenas o último bloco de código para a área de transferência.
+  - **Menu interativo `/` / `/menu` / `/?`:** seletor categorizado com setas `↑`/`↓` e descrição curta de cada comando.
+  - **Painel `/status` (`/doctor`) consolidado:** card visual único com workspace, provedores ativos, MCP Hub, memória SQLite, configuração ativa e saúde do Quota Guard.
+
 ### Fixed
 - **Duplicação de linha ao colar/editar texto longo no terminal Windows (`packages/cli/src/tui.ts`):** substituído o prompt TrueColor Unicode (`❯`) no `readline` por prompt ASCII padrão 16-cores (`> `) com `crlfDelay: Infinity`, evitando desalinhamento de cursor (`prevRows`) no Windows ConHost (`cmd.exe`) / Git Bash UCRT64 ao apagar linhas quebradas.
 - **Alinhamento de tabelas Markdown com células longas (`packages/cli/src/tui-renderer.ts`):** células que excedem a largura da coluna agora quebram em múltiplas linhas alinhadas dentro da tabela sem estourar a borda direita `│`.

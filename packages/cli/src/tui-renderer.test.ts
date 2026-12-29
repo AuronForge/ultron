@@ -1,14 +1,23 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import {
+  appendCliHistory,
   createTuiCompleter,
+  extractLastCodeBlock,
+  formatGitNumstatSummary,
   formatToolActivityLine,
   formatTurnFooter,
   highlightCodeLine,
+  loadCliHistory,
   renderCard,
+  renderColoredGitDiff,
   renderMarkdownResponse,
   renderPromptHeader,
   renderWelcomeBanner,
+  SLASH_MENU_ITEMS,
   stripAnsi,
   visibleLength,
   wrapText,
@@ -168,4 +177,57 @@ test("renderMarkdownResponse wraps wide Markdown table cells without breaking ri
   for (const line of plainLines) {
     assert.equal(line.length, topLen);
   }
+});
+
+test("appendCliHistory persists deduplicated prompts with DLP redaction and formatTurnFooter summarizes tools", () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "ultron-hist-"));
+  try {
+    appendCliHistory("primeiro prompt", tmpHome);
+    appendCliHistory("api_key=sk-ant-api03-secretvalue1234567890", tmpHome);
+    appendCliHistory("primeiro prompt", tmpHome);
+
+    const loaded = loadCliHistory(tmpHome);
+    assert.equal(loaded.length, 2);
+    assert.equal(loaded[0], "primeiro prompt");
+    assert.ok(!loaded[1].includes("secretvalue1234567890"));
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+
+  const footer = stripAnsi(
+    formatTurnFooter({
+      elapsedSec: "9.4",
+      provider: "claude",
+      model: "sonnet",
+      modelTier: "balanced",
+      effort: "medium",
+      inputChars: 800,
+      outputChars: 400,
+      toolsUsed: ["WebFetch", "mcp__minerva__publish_artifact", "mcp__minerva__list_projects"],
+    })
+  );
+  assert.ok(footer.includes("3 tool(s) (WebFetch, minerva)"));
+});
+
+test("extractLastCodeBlock, renderColoredGitDiff, formatGitNumstatSummary, and SLASH_MENU_ITEMS work cleanly", () => {
+  const md = "Texto\n```js\nconst a = 1;\n```\nMais texto\n```ts\nexport const b = 2;\n```";
+  assert.equal(extractLastCodeBlock(md), "export const b = 2;");
+  assert.equal(extractLastCodeBlock("sem blocos"), null);
+
+  const diff = renderColoredGitDiff(
+    "diff --git a/a.ts b/a.ts\n@@ -1,2 +1,2 @@\n-const x = 1;\n+const x = 2;"
+  );
+  assert.ok(diff.includes("\x1b["));
+  assert.ok(stripAnsi(diff).includes("+const x = 2;"));
+  assert.ok(stripAnsi(diff).includes("-const x = 1;"));
+
+  const summary = stripAnsi(
+    formatGitNumstatSummary("12\t3\tpackages/cli/src/tui.ts\n5\t1\tREADME.md") ?? ""
+  );
+  assert.ok(summary.includes("2 arquivo(s) alterado(s) (+17 / -4)"));
+  assert.ok(summary.includes("packages/cli/src/tui.ts"));
+
+  assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/diff"));
+  assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/copy code"));
+  assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/status"));
 });
