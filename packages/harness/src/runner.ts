@@ -18,6 +18,7 @@ const QUOTA_ERROR_PATTERNS = [
 export interface RunProviderOptions {
   cwd: string;
   model?: string;
+  effort?: "low" | "medium" | "high";
   timeoutMs?: number;
   guardrails?: GuardrailsEngine;
 }
@@ -40,7 +41,8 @@ export function isQuotaError(text: string): boolean {
 function buildCliInvocation(
   status: ProviderStatus,
   prompt: string,
-  model?: string
+  model?: string,
+  effort?: "low" | "medium" | "high"
 ): { args: string[]; stdin?: string } {
   if (status.provider === "claude") {
     const args = model ? ["--model", model, "-p"] : ["-p"];
@@ -50,12 +52,15 @@ function buildCliInvocation(
     const args = model ? ["exec", "-m", model, "-"] : ["exec", "-"];
     return { args, stdin: prompt };
   }
-  // Gemini via native agy.exe (safe via argv) or fallback gemini.cmd (via stdin)
+  // Gemini via native agy.exe (supports --effort low|medium|high) or fallback gemini.cmd (via stdin)
   if (status.resolvedPath?.toLowerCase().endsWith(".cmd")) {
     const args = model ? ["-m", model, "-p", ""] : ["-p", ""];
     return { args, stdin: prompt };
   }
-  const args = model ? ["-m", model, "-p", prompt] : ["-p", prompt];
+  const args: string[] = [];
+  if (model) args.push("-m", model);
+  if (effort) args.push("--effort", effort);
+  args.push("-p", prompt);
   return { args };
 }
 
@@ -83,7 +88,7 @@ export class ProviderRunner {
 
     const guard = options.guardrails ?? new GuardrailsEngine();
     const { text: safePrompt, redactionsCount } = guard.sanitizeForExternalProvider(prompt);
-    const { args: cliArgs, stdin } = buildCliInvocation(status, safePrompt, options.model);
+    const { args: cliArgs, stdin } = buildCliInvocation(status, safePrompt, options.model, options.effort);
     const timeout = options.timeoutMs ?? guard.getConfig().subagentTimeoutMs;
     const start = Date.now();
 
@@ -144,7 +149,7 @@ export class ProviderRunner {
 
     const guard = options.guardrails ?? new GuardrailsEngine();
     const { text: safePrompt, redactionsCount } = guard.sanitizeForExternalProvider(prompt);
-    const { args: cliArgs, stdin } = buildCliInvocation(status, safePrompt, options.model);
+    const { args: cliArgs, stdin } = buildCliInvocation(status, safePrompt, options.model, options.effort);
     const timeout = options.timeoutMs ?? guard.getConfig().subagentTimeoutMs;
     const start = Date.now();
     const isWinCmd =

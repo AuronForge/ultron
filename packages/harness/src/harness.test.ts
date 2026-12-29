@@ -5,6 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { analyzePromptAmbiguity, resolveInteractionStyle } from "./ambiguity.js";
 import { loadUltronConfig, saveUltronConfig } from "./config.js";
+import { decideExecutionPlan } from "./pre-router.js";
 import { GuardrailsEngine } from "./guardrails.js";
 import { parseJudgeJsonScore, selectCrossModelJudge } from "./judge.js";
 import { listAvailableModels, resolveModelForProvider } from "./models.js";
@@ -219,4 +220,39 @@ test("analyzePromptAmbiguity classifies vague creative requests as conversationa
 
   const resolvedForced = resolveInteractionStyle("direct", "Crie uma mensagem de natal para a minha esposa");
   assert.equal(resolvedForced.style, "direct");
+});
+
+test("decideExecutionPlan selects provider, model tier, effort, and mode before execution", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ultron-plan-"));
+  try {
+    const shortQ = decideExecutionPlan({
+      prompt: "O que é um MCP?",
+      projectRoot: tmpDir,
+      configuredStyle: "auto",
+    });
+    assert.equal(shortQ.effort, "low");
+    assert.equal(shortQ.modelTier, "fast");
+    assert.equal(shortQ.interactionStyle, "direct");
+    assert.equal(shortQ.fallbackChain.length, 3);
+
+    const archQ = decideExecutionPlan({
+      prompt: "Planejar a arquitetura distribuída de microsserviços com alta escalabilidade",
+      projectRoot: tmpDir,
+      configuredStyle: "auto",
+    });
+    assert.equal(archQ.effort, "high");
+    assert.equal(archQ.modelTier, "flagship");
+    assert.equal(archQ.provider, "claude");
+    assert.equal(archQ.model, "opus");
+
+    const testQ = decideExecutionPlan({
+      prompt: "Criar suite de testes unitários com cobertura para o módulo de auth",
+      projectRoot: tmpDir,
+      configuredStyle: "auto",
+    });
+    assert.equal(testQ.provider, "codex");
+    assert.equal(testQ.effort, "medium");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

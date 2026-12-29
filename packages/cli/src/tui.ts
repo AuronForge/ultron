@@ -13,6 +13,7 @@ import {
 } from "@ultron/shared";
 import {
   AgentStreamEvent,
+  decideExecutionPlan,
   detectProviders,
   EvaluatorClient,
   GuardrailsEngine,
@@ -154,6 +155,8 @@ export async function runUltronTui(
   let autonomyMode: AutonomyMode = initialCfg.autonomyMode;
   let interactionStyle: InteractionStyle = initialCfg.interactionStyle;
   let planMode = false;
+  let pinnedProvider: ProviderId | undefined = undefined;
+  let pinnedModel: string | undefined = undefined;
   let activeProvider: ProviderId = initialCfg.defaultProvider ?? "claude";
   let activeModel = resolveModelForProvider(activeProvider, undefined, projectRoot);
   const workspaceDirs: string[] = [path.resolve(projectRoot)];
@@ -339,18 +342,24 @@ export async function runUltronTui(
       console.log(`${C.gold}  🛡 DLP bloqueou arquivo(s) sensível(is): ${blockedFiles.join(", ")}${C.reset}`);
     }
 
-    const cal = evaluator.getRouterCalibration(projectRoot);
-    const cat = router.classify(userInput);
-    const rec = router.route(userInput, {
-      learnedBoosts: cal.boosts_by_category[cat] as Partial<Record<ProviderId, number>> | undefined,
+    // Pre-execution Meta-Harness decision round (provider + model tier + effort + mode + Quota Guard)
+    const plan = decideExecutionPlan({
+      prompt: userInput,
+      projectRoot,
+      configuredStyle: interactionStyle,
+      pinnedProvider,
+      pinnedModel,
+      router,
+      evaluator,
     });
+    activeProvider = plan.provider;
+    activeModel = plan.model;
+    const effectiveStyle = plan.interactionStyle;
+    const cat = plan.category;
 
     const tempHistory: ChatTurn[] = opts.oneShot
       ? [{ role: "user", content: expandedPrompt, timestamp: new Date().toISOString() }]
       : [...chatHistory, { role: "user", content: expandedPrompt, timestamp: new Date().toISOString() }];
-
-    const resolved = resolveInteractionStyle(interactionStyle, userInput);
-    const effectiveStyle = resolved.style;
 
     const systemDirective = [
       "Você é o Ultron CLI (estilo Devin CLI), assistente multi-provedor no terminal.",
@@ -374,33 +383,28 @@ export async function runUltronTui(
       : "";
     const fullPrompt = `${systemDirective}\n\n${summarySection}${transcript}\n\nUltron:`;
 
-    const providersToTry: ProviderId[] = Array.from(
-      new Set<ProviderId>([
-        activeProvider,
-        rec.primary.provider,
-        ...rec.fallbacks.map((f) => f.provider),
-        "claude",
-        "codex",
-        "gemini",
-      ])
-    );
+    const providersToTry: ProviderId[] = plan.fallbackChain;
 
     const start = Date.now();
     const styleNote =
       interactionStyle === "auto"
-        ? ` · estilo=${effectiveStyle} (auto:${resolved.analysis?.score ?? 0})`
-        : ` · estilo=${effectiveStyle}`;
+        ? `modo=${effectiveStyle} (auto:${plan.ambiguity?.score ?? 0})`
+        : `modo=${effectiveStyle}`;
     console.log(
-      `${C.sky}  ▸ ${activeProvider.toUpperCase()}${activeModel ? ` (${activeModel})` : ""} · categoria=${cat}${styleNote}${opts.sidechain ? " · /btw" : ""} · pensando...${C.reset}`
+      `${C.cyan}  ◆ Pré-decisão Meta-Harness: ${plan.provider.toUpperCase()}${plan.model ? ` (${plan.model} · ${plan.modelTier})` : ""} · esforço=${plan.effort} · ${styleNote} · categoria=${cat}${opts.sidechain ? " · /btw" : ""}${C.reset}`
     );
+    if (plan.reasons.length > 0) {
+      console.log(`${C.gray}    ↳ ${plan.reasons.join(" | ")}${C.reset}`);
+    }
 
     for (let i = 0; i < providersToTry.length; i++) {
       const prov = providersToTry[i];
       const model =
-        prov === activeProvider ? activeModel : resolveModelForProvider(prov, undefined, projectRoot);
+        prov === plan.provider ? plan.model : resolveModelForProvider(prov, undefined, projectRoot);
       const res = await runner.runAsync(prov, fullPrompt, {
         cwd: projectRoot,
         model,
+        effort: plan.effort,
         guardrails: getGuardrails(),
       });
 
@@ -577,16 +581,25 @@ export async function runUltronTui(
         continue;
       }
 
+      if (trimmed === "/auto-route" || trimmed === "/provider auto" || trimmed === "/trocar auto") {
+        pinnedProvider = undefined;
+        pinnedModel = undefined;
+        console.log(`${C.green}✓ Roteamento automático Meta-Harness reativado (provedor, modelo e esforço escolhidos por turno).${C.reset}\n`);
+        continue;
+      }
+
       if (trimmed.startsWith("/provider ") || trimmed.startsWith("/trocar ")) {
         const next = trimmed.split(/\s+/)[1] as ProviderId;
         if (["claude", "codex", "gemini"].includes(next)) {
+          pinnedProvider = next;
+          pinnedModel = undefined;
           activeProvider = next;
           activeModel = resolveModelForProvider(next, undefined, projectRoot);
           console.log(
-            `${C.green}✓ Provedor alterado para ${next.toUpperCase()}${activeModel ? ` (${activeModel})` : ""} (histórico preservado).${C.reset}\n`
+            `${C.green}✓ Provedor fixado em ${next.toUpperCase()}${activeModel ? ` (${activeModel})` : ""} (use /trocar auto para voltar ao Meta-Harness).${C.reset}\n`
           );
         } else {
-          console.log(`${C.gold}Use: /provider claude | codex | gemini${C.reset}\n`);
+          console.log(`${C.gold}Use: /provider auto | claude | codex | gemini${C.reset}\n`);
         }
         continue;
       }
