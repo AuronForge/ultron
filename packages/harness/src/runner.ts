@@ -5,14 +5,14 @@ import { detectProviders } from "./providers.js";
 
 const QUOTA_ERROR_PATTERNS = [
   /rate.?limit/i,
-  /quota/i,
-  /\b429\b/,
+  /quota\s*(?:exceeded|exhausted|limit|reached)/i,
+  /insufficient_quota|out of quota|RESOURCE_EXHAUSTED/i,
+  /\bHTTP\s*429\b|\b429\s+Too Many Requests\b/i,
   /limit reached/i,
   /hit your.{0,25}limit/i,
   /too many requests/i,
   /usage limit/i,
   /credit.*exhausted/i,
-  /capacity/i,
 ];
 
 export interface RunProviderOptions {
@@ -58,7 +58,7 @@ function buildCliInvocation(
     return { args, stdin: prompt };
   }
   const args: string[] = [];
-  if (model) args.push("-m", model);
+  if (model) args.push("--model", model);
   if (effort) args.push("--effort", effort);
   args.push("-p", prompt);
   return { args };
