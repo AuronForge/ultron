@@ -6,9 +6,9 @@
     "ultron": "dist/bin.js"
   },
   "dependencies": {
-    "@ultron/shared": "0.1.0",
-    "@ultron/harness": "0.1.0",
-    "@ultron/dashboard": "0.4.0"
+    "@ultron/shared": "*",
+    "@ultron/harness": "*",
+    "@ultron/dashboard": "*"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
