@@ -580,9 +580,28 @@ export async function runUltronTui(
         continue;
       }
 
-      if (trimmed === "/auto" || trimmed === "/direct" || trimmed === "/conversational" || trimmed === "/conv") {
-        interactionStyle =
-          trimmed === "/auto" ? "auto" : trimmed === "/direct" ? "direct" : "conversational";
+      if (
+        trimmed === "/auto" ||
+        trimmed === "/direct" ||
+        trimmed === "/conversational" ||
+        trimmed === "/conv" ||
+        trimmed === "/style" ||
+        trimmed.startsWith("/style ")
+      ) {
+        const rawStyle = trimmed.startsWith("/style") ? trimmed.slice(6).trim().toLowerCase() : trimmed.slice(1);
+        const mapped =
+          rawStyle === "auto"
+            ? "auto"
+            : rawStyle === "direct"
+              ? "direct"
+              : rawStyle === "conversational" || rawStyle === "conv"
+                ? "conversational"
+                : null;
+        if (!mapped) {
+          console.log(`${C.gold}Uso: /style auto | direct | conversational${C.reset}\n`);
+          continue;
+        }
+        interactionStyle = mapped;
         saveUltronConfig({ interactionStyle }, { scope: "global", projectRoot });
         console.log(`${C.green}✓ Estilo de interação salvo como: ${interactionStyle}${C.reset}\n`);
         continue;
@@ -609,7 +628,13 @@ export async function runUltronTui(
         continue;
       }
 
-      if (trimmed.startsWith("/mode") || trimmed === "/safe" || trimmed === "/assisted" || trimmed === "/auto") {
+      if (
+        trimmed === "/mode" ||
+        trimmed.startsWith("/mode ") ||
+        trimmed === "/safe" ||
+        trimmed === "/assisted" ||
+        trimmed === "/autonomous"
+      ) {
         const arg = trimmed.startsWith("/mode") ? trimmed.slice(5).trim() : trimmed.slice(1);
         const mapped = arg === "auto" ? "autonomous" : arg;
         if (mapped === "safe" || mapped === "assisted" || mapped === "autonomous") {
@@ -645,18 +670,30 @@ export async function runUltronTui(
         continue;
       }
 
-      if (trimmed === "/model" || trimmed.startsWith("/model ")) {
-        const arg = trimmed.slice(6).trim();
+      if (
+        trimmed === "/models" ||
+        trimmed === "/model" ||
+        trimmed.startsWith("/model ") ||
+        trimmed === "/modelo" ||
+        trimmed.startsWith("/modelo ")
+      ) {
+        const arg =
+          trimmed === "/models"
+            ? ""
+            : trimmed.startsWith("/modelo")
+              ? trimmed.slice(7).trim()
+              : trimmed.slice(6).trim();
         if (arg) {
-          activeModel = arg === "auto" ? undefined : arg;
-          console.log(`${C.green}✓ Modelo ativo: ${activeModel ?? "auto"}${C.reset}\n`);
+          pinnedModel = arg === "auto" ? undefined : arg;
+          activeModel = pinnedModel;
+          console.log(`${C.green}✓ Modelo ativo: ${activeModel ?? "auto (Meta-Harness)"}${C.reset}\n`);
         } else {
           const groups = listAvailableModels({ projectRoot });
           const lines: string[] = [];
           for (const g of groups) {
             lines.push(`${C.sky}${g.displayName}${C.reset}: ${g.models.map((m) => m.id).join(", ")}`);
           }
-          lines.push(`${C.gray}Para trocar: /model <id>  ou  /provider <claude|codex|gemini>${C.reset}`);
+          lines.push(`${C.gray}Para trocar: /model <id|auto>  ou  /trocar <auto|claude|codex|gemini>${C.reset}`);
           drawCard("MODELOS DISPONÍVEIS", lines, C.cyan);
           console.log("");
         }
