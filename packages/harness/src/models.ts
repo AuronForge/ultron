@@ -7,40 +7,40 @@ import { detectProviders } from "./providers.js";
 const MODEL_CATALOG: Record<ProviderId, Omit<ModelInfo, "provider" | "source" | "isDefault">[]> = {
   claude: [
     {
-      id: "claude-opus-4-1",
-      label: "Claude Opus 4.1",
+      id: "opus",
+      label: "Claude Opus (Latest)",
       tier: "flagship",
       recommendedFor: ["architecture", "complex refactoring", "code-review"],
     },
     {
-      id: "claude-sonnet-4-5",
-      label: "Claude Sonnet 4.5",
+      id: "sonnet",
+      label: "Claude Sonnet (Latest)",
       tier: "balanced",
       recommendedFor: ["implementation", "debugging", "daily coding"],
     },
     {
-      id: "claude-haiku-3-5",
-      label: "Claude Haiku 3.5",
+      id: "haiku",
+      label: "Claude Haiku (Latest)",
       tier: "fast",
       recommendedFor: ["quick edits", "summaries", "classification"],
     },
   ],
   codex: [
     {
-      id: "gpt-5.3-codex",
-      label: "GPT-5.3 Codex",
+      id: "gpt-6.3-astra",
+      label: "GPT-6.3 Astra",
       tier: "flagship",
       recommendedFor: ["implementation", "testing", "debugging"],
     },
     {
-      id: "gpt-5.2-codex",
-      label: "GPT-5.2 Codex",
+      id: "gpt-6.2-sol",
+      label: "GPT-6.2 Sol",
       tier: "balanced",
       recommendedFor: ["testing", "code-review", "refactoring"],
     },
     {
-      id: "o4-mini",
-      label: "o4-mini",
+      id: "gpt-6-luna",
+      label: "GPT-6 Luna",
       tier: "fast",
       recommendedFor: ["fast reasoning", "unit tests"],
     },
@@ -59,10 +59,22 @@ const MODEL_CATALOG: Record<ProviderId, Omit<ModelInfo, "provider" | "source" | 
       recommendedFor: ["implementation", "refactoring", "code-review"],
     },
     {
+      id: "gemini-helium-medium",
+      label: "Gemini Helium (Medium)",
+      tier: "balanced",
+      recommendedFor: ["daily coding", "analysis"],
+    },
+    {
       id: "gemini-4-hydrogen-low",
       label: "Gemini Hydrogen (Low)",
       tier: "fast",
       recommendedFor: ["fast execution", "documentation", "summaries"],
+    },
+    {
+      id: "gemini-pro-orchestrator-neon",
+      label: "Orchestrator (Neon)",
+      tier: "flagship",
+      recommendedFor: ["multi-step orchestration", "planning"],
     },
   ],
 };

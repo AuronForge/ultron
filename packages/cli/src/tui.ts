@@ -34,18 +34,20 @@ import {
   writeUnifiedMcpConfig,
 } from "@ultron/harness";
 
-const C = {
-  reset: "\x1b[0m",
-  bold: "\x1b[1m",
-  dim: "\x1b[2m",
-  cyan: "\x1b[38;2;0;166;226m",
-  sky: "\x1b[38;2;113;209;246m",
-  gold: "\x1b[38;2;255;196;0m",
-  green: "\x1b[38;2;16;185;129m",
-  red: "\x1b[38;2;239;68;68m",
-  gray: "\x1b[38;2;136;153;174m",
-  white: "\x1b[38;2;245;246;248m",
-};
+import {
+  ANSI,
+  createTuiCompleter,
+  formatToolActivityLine,
+  formatTurnFooter,
+  renderCard,
+  renderMarkdownResponse,
+  renderPromptBottomRule,
+  renderPromptHeader,
+  renderWelcomeBanner,
+  startLiveSpinner,
+} from "./tui-renderer.js";
+
+const C = ANSI;
 
 interface ChatTurn {
   role: "user" | "assistant";
@@ -91,21 +93,8 @@ function copyClipboard(text: string): boolean {
   return false;
 }
 
-const ANSI_REGEX = /\x1b\[[0-9;]*m/g;
-
-function visibleLength(str: string): number {
-  return str.replace(ANSI_REGEX, "").length;
-}
-
 function drawCard(title: string, lines: string[], borderColor = C.cyan): void {
-  const width = Math.min(Math.max(process.stdout.columns || 92, 72), 110);
-  const topTitle = ` ${title} `;
-  const fillLen = Math.max(2, width - 3 - visibleLength(topTitle));
-  console.log(`${borderColor}╭─${C.bold}${topTitle}${C.reset}${borderColor}${"─".repeat(fillLen)}╮${C.reset}`);
-  for (const rawLine of lines) {
-    console.log(`${borderColor}│${C.reset} ${rawLine}${C.reset}`);
-  }
-  console.log(`${borderColor}╰${"─".repeat(width - 2)}╯${C.reset}`);
+  console.log(renderCard(title, lines, borderColor));
 }
 
 function expandAtFileMentions(
@@ -210,7 +199,11 @@ export async function runUltronTui(
 
   const getGuardrails = () => new GuardrailsEngine({ autonomyMode });
 
-  const rl = readline.createInterface({ input, output });
+  const rl = readline.createInterface({
+    input,
+    output,
+    completer: createTuiCompleter(workspaceDirs),
+  });
   let lastSigintAt = 0;
 
   const handleSigint = (): void => {
@@ -230,30 +223,38 @@ export async function runUltronTui(
     const providers = detectProviders();
     const activeCount = providers.filter((p) => p.installed).length;
     const branch = getGitBranch(projectRoot);
-    const modeLabel = planMode ? `${C.gold}plan${C.reset}` : `${C.cyan}${autonomyMode}${C.reset}`;
     const mcps = discoverMcpServers(projectRoot);
-    const mcpNames = mcps.slice(0, 3).map((m) => m.name).join(", ");
-    const mcpSummary =
-      mcps.length === 0
-        ? `${C.gray}nenhum${C.reset}`
-        : `${C.green}${mcps.length} ativo(s)${C.reset} ${C.gray}(${mcpNames}${mcps.length > 3 ? `, +${mcps.length - 3}` : ""})${C.reset}`;
 
-    console.log("");
-    drawCard("◆ ULTRON CLI · by AuronForge v0.4.0", [
-      `${C.white}Workspace:${C.reset} ${path.basename(projectRoot)} ${C.gray}(${branch})${C.reset}   ${C.white}Provedores:${C.reset} ${C.green}${activeCount}/${providers.length} ativos${C.reset}`,
-      `${C.white}Ativo:${C.reset}     ${C.sky}${activeProvider.toUpperCase()}${C.reset}${activeModel ? ` (${activeModel})` : ""}   ${C.white}Modo:${C.reset} ${modeLabel}   ${C.white}MCP:${C.reset} ${mcpSummary}`,
-      `${C.gray}Use @arquivo p/ anexar contexto · !<cmd> p/ shell · /mcp p/ MCP Hub · /shortcuts p/ comandos · Ctrl+C (2x) sair${C.reset}`,
-    ]);
-    console.log("");
+    console.log(
+      renderWelcomeBanner({
+        version: "1.0.0",
+        workspaceName: path.basename(projectRoot),
+        workspacePath: projectRoot,
+        branch,
+        activeProvidersCount: activeCount,
+        totalProvidersCount: providers.length,
+        activeProvider,
+        activeModel,
+        autoRoute: !pinnedProvider,
+        autonomyMode,
+        planMode,
+        mcpNames: mcps.map((m) => m.name),
+      })
+    );
   }
 
   function renderStatusLine(): void {
-    const modeTag = planMode ? `${C.gold}plan${C.reset}` : `${C.cyan}${autonomyMode}${C.reset}`;
-    const sessTag = currentSessionId ? `${C.green}${currentSessionId}${C.dim}` : "nova";
-    const agentsTag = `${subagentOrder.length} subagent(s)`;
-    const turnsTag = `${chatHistory.length} turno(s)`;
     console.log(
-      `${C.dim}── [sess: ${sessTag}] [mode: ${modeTag}${C.dim}] [style: ${C.gold}${interactionStyle}${C.dim}] [provider: ${C.sky}${activeProvider}${C.dim}] [${agentsTag}] [${turnsTag}] ──${C.reset}`
+      renderPromptHeader({
+        sessionId: currentSessionId,
+        autonomyMode,
+        planMode,
+        interactionStyle,
+        activeProvider,
+        autoRoute: !pinnedProvider,
+        subagentsCount: subagentOrder.length,
+        turnsCount: chatHistory.length,
+      })
     );
   }
 
@@ -407,8 +408,9 @@ export async function runUltronTui(
       interactionStyle === "auto"
         ? `modo=${effectiveStyle} (auto:${plan.ambiguity?.score ?? 0})`
         : `modo=${effectiveStyle}`;
+    console.log("");
     console.log(
-      `${C.cyan}  ◆ Pré-decisão Meta-Harness: ${plan.provider.toUpperCase()}${plan.model ? ` (${plan.model} · ${plan.modelTier})` : ""} · esforço=${plan.effort} · ${styleNote} · categoria=${cat}${opts.sidechain ? " · /btw" : ""}${C.reset}`
+      `${C.dim}  ◆ Meta-Harness:${C.reset} ${C.sky}${plan.provider.toUpperCase()}${C.reset}${plan.model ? ` ${C.gray}(${plan.model} · ${plan.modelTier})${C.reset}` : ""} ${C.dim}· esforço=${plan.effort} · ${styleNote} · ${cat}${opts.sidechain ? " · /btw" : ""}${C.reset}`
     );
     if (plan.reasons.length > 0) {
       console.log(`${C.gray}    ↳ ${plan.reasons.join(" | ")}${C.reset}`);
@@ -418,6 +420,9 @@ export async function runUltronTui(
       const prov = providersToTry[i];
       const model =
         prov === plan.provider ? plan.model : resolveModelForProvider(prov, undefined, projectRoot);
+      const spinner = startLiveSpinner(
+        `${C.sky}${prov.toUpperCase()}${C.reset}${model ? ` ${C.gray}(${model})${C.reset}` : ""} trabalhando…`
+      );
       const res = await runner.runAsync(prov, fullPrompt, {
         cwd: projectRoot,
         model,
@@ -426,7 +431,11 @@ export async function runUltronTui(
         mcpServerNames: mcpHub.servers.map((s) => s.name),
         timeoutMs: plan.effort === "high" ? 600_000 : 300_000,
         guardrails: getGuardrails(),
+        onToolActivity: (ev) => {
+          spinner.logAbove(formatToolActivityLine(ev.toolName, ev.detail));
+        },
       });
+      spinner.stop();
 
       if (res.ok && res.output) {
         if (!opts.sidechain && !opts.oneShot) {
@@ -475,10 +484,19 @@ export async function runUltronTui(
         }
         const elapsed = ((Date.now() - start) / 1000).toFixed(1);
         console.log("");
-        drawCard(
-          `ULTRON · ${prov.toUpperCase()}${opts.sidechain ? " (SIDECHAIN /BTW)" : ""} · ${elapsed}s`,
-          res.output.split(/\r?\n/),
-          opts.sidechain ? C.gold : C.green
+        console.log(renderMarkdownResponse(res.output));
+        console.log("");
+        console.log(
+          formatTurnFooter({
+            elapsedSec: elapsed,
+            provider: prov,
+            model,
+            modelTier: prov === plan.provider ? plan.modelTier : undefined,
+            effort: plan.effort,
+            sidechain: opts.sidechain,
+            inputChars: fullPrompt.length,
+            outputChars: res.output.length,
+          })
         );
         console.log("");
         return;
@@ -533,6 +551,9 @@ export async function runUltronTui(
       }
 
       const trimmed = line.trim();
+      if (trimmed) {
+        console.log(renderPromptBottomRule());
+      }
       lastSigintAt = 0;
       if (!trimmed) continue;
 
@@ -559,9 +580,28 @@ export async function runUltronTui(
         continue;
       }
 
-      if (trimmed === "/auto" || trimmed === "/direct" || trimmed === "/conversational" || trimmed === "/conv") {
-        interactionStyle =
-          trimmed === "/auto" ? "auto" : trimmed === "/direct" ? "direct" : "conversational";
+      if (
+        trimmed === "/auto" ||
+        trimmed === "/direct" ||
+        trimmed === "/conversational" ||
+        trimmed === "/conv" ||
+        trimmed === "/style" ||
+        trimmed.startsWith("/style ")
+      ) {
+        const rawStyle = trimmed.startsWith("/style") ? trimmed.slice(6).trim().toLowerCase() : trimmed.slice(1);
+        const mapped =
+          rawStyle === "auto"
+            ? "auto"
+            : rawStyle === "direct"
+              ? "direct"
+              : rawStyle === "conversational" || rawStyle === "conv"
+                ? "conversational"
+                : null;
+        if (!mapped) {
+          console.log(`${C.gold}Uso: /style auto | direct | conversational${C.reset}\n`);
+          continue;
+        }
+        interactionStyle = mapped;
         saveUltronConfig({ interactionStyle }, { scope: "global", projectRoot });
         console.log(`${C.green}✓ Estilo de interação salvo como: ${interactionStyle}${C.reset}\n`);
         continue;
@@ -588,7 +628,13 @@ export async function runUltronTui(
         continue;
       }
 
-      if (trimmed.startsWith("/mode") || trimmed === "/safe" || trimmed === "/assisted" || trimmed === "/auto") {
+      if (
+        trimmed === "/mode" ||
+        trimmed.startsWith("/mode ") ||
+        trimmed === "/safe" ||
+        trimmed === "/assisted" ||
+        trimmed === "/autonomous"
+      ) {
         const arg = trimmed.startsWith("/mode") ? trimmed.slice(5).trim() : trimmed.slice(1);
         const mapped = arg === "auto" ? "autonomous" : arg;
         if (mapped === "safe" || mapped === "assisted" || mapped === "autonomous") {
@@ -608,6 +654,28 @@ export async function runUltronTui(
         continue;
       }
 
+      if (trimmed === "/providers" || trimmed === "/provider") {
+        const statuses = detectProviders();
+        const lines = statuses.map((s) => {
+          const badge = s.installed ? `${C.green}● ATIVO` : `${C.red}✕ OFFLINE`;
+          const isCurrent = s.provider === activeProvider ? ` ${C.cyan}[em uso]${C.reset}` : "";
+          const isPinned =
+            pinnedProvider === s.provider
+              ? ` ${C.gold}(fixado)${C.reset}`
+              : !pinnedProvider && s.provider === activeProvider
+                ? ` ${C.dim}(auto-route)${C.reset}`
+                : "";
+          const detail = s.installed
+            ? `${C.gray}${s.cliName}${s.version ? ` v${s.version}` : ""}${C.reset}`
+            : `${C.gray}${s.installHint}${C.reset}`;
+          return `${badge}${C.reset}  ${C.white}${s.displayName}${C.reset} (${s.provider})${isCurrent}${isPinned} — ${detail}`;
+        });
+        lines.push(`${C.gray}Para trocar: /trocar <auto|claude|codex|gemini>  ou  /provider <auto|claude|codex|gemini>${C.reset}`);
+        drawCard("PROVEDORES DISPONÍVEIS", lines, C.sky);
+        console.log("");
+        continue;
+      }
+
       if (trimmed.startsWith("/provider ") || trimmed.startsWith("/trocar ")) {
         const next = trimmed.split(/\s+/)[1] as ProviderId;
         if (["claude", "codex", "gemini"].includes(next)) {
@@ -624,18 +692,30 @@ export async function runUltronTui(
         continue;
       }
 
-      if (trimmed === "/model" || trimmed.startsWith("/model ")) {
-        const arg = trimmed.slice(6).trim();
+      if (
+        trimmed === "/models" ||
+        trimmed === "/model" ||
+        trimmed.startsWith("/model ") ||
+        trimmed === "/modelo" ||
+        trimmed.startsWith("/modelo ")
+      ) {
+        const arg =
+          trimmed === "/models"
+            ? ""
+            : trimmed.startsWith("/modelo")
+              ? trimmed.slice(7).trim()
+              : trimmed.slice(6).trim();
         if (arg) {
-          activeModel = arg === "auto" ? undefined : arg;
-          console.log(`${C.green}✓ Modelo ativo: ${activeModel ?? "auto"}${C.reset}\n`);
+          pinnedModel = arg === "auto" ? undefined : arg;
+          activeModel = pinnedModel;
+          console.log(`${C.green}✓ Modelo ativo: ${activeModel ?? "auto (Meta-Harness)"}${C.reset}\n`);
         } else {
           const groups = listAvailableModels({ projectRoot });
           const lines: string[] = [];
           for (const g of groups) {
             lines.push(`${C.sky}${g.displayName}${C.reset}: ${g.models.map((m) => m.id).join(", ")}`);
           }
-          lines.push(`${C.gray}Para trocar: /model <id>  ou  /provider <claude|codex|gemini>${C.reset}`);
+          lines.push(`${C.gray}Para trocar: /model <id|auto>  ou  /trocar <auto|claude|codex|gemini>${C.reset}`);
           drawCard("MODELOS DISPONÍVEIS", lines, C.cyan);
           console.log("");
         }

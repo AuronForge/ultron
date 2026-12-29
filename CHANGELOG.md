@@ -19,6 +19,11 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 - **Governança SemVer & Commits:** adicionados `CHANGELOG.md` (Keep a Changelog) e `CONTRIBUTING.md` (Semantic Commits + SemVer 2.0.0 + Git Flow).
 
 ### Changed
+- **Novo layout do CLI estilo Claude Code / Devin CLI (`packages/cli/src/tui-renderer.ts`, `tui.ts`):**
+  - Banner de boas-vindas com emblema pixel-art **Orbital Core**, versão `v1.0.0`, provedor/modelo, modo e resumo do MCP Hub.
+  - Spinner animado com cronômetro ao vivo (`✻ CLAUDE (opus) trabalhando… 14.2s`), **streaming ao vivo de tool calls do Claude** (`● WebFetch(...)`, `● minerva · publish_artifact(...)`) via `--output-format stream-json --verbose`, e rodapé de conclusão com **estimativa de tokens e badge `⚡ economia Meta-Harness`**.
+  - Respostas com indicador `●` e renderização nativa de Markdown com **syntax highlighting em blocos de código** (TS/JS/Python/JSON/Bash/SQL), **checkboxes (`☑`/`☐`)**, **listas numeradas**, listas `•`, citações `▎` e tabelas Unicode alinhadas (`┌─┬─┐`).
+  - **Caixa de input delimitada (bordas superior e inferior)** + **autocomplete com `Tab`** para comandos `/slash` e menções `@arquivo` do workspace, além de cards alinhados com word-wrap ANSI.
 - **Menu lateral vertical em Configurações (`/settings`):** substituídas as abas horizontais pelo mesmo menu lateral vertical da página `/docs`.
 - **Documentação & README (`README.md`, `docs/mcp-standalone.md`, `docs-view.js`):**
   - Exemplos padronizados em **Git Bash** (sem `.cmd`), com seções completas de Instalação, Uso, Atualização e instalação leve apenas dos MCPs para **Claude**, **ChatGPT/Codex**, **Gemini/Antigravity (`agy`)**, **Cursor** e **VS Code**.

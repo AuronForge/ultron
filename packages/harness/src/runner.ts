@@ -15,6 +15,11 @@ const QUOTA_ERROR_PATTERNS = [
   /credit.*exhausted/i,
 ];
 
+export interface ToolActivityEvent {
+  toolName: string;
+  detail?: string;
+}
+
 export interface RunProviderOptions {
   cwd: string;
   model?: string;
@@ -24,6 +29,7 @@ export interface RunProviderOptions {
   autonomyMode?: AutonomyMode;
   timeoutMs?: number;
   guardrails?: GuardrailsEngine;
+  onToolActivity?: (event: ToolActivityEvent) => void;
 }
 
 export interface ProviderRunResult {
@@ -41,6 +47,68 @@ export function isQuotaError(text: string): boolean {
   return QUOTA_ERROR_PATTERNS.some((p) => p.test(text));
 }
 
+export function summarizeToolInput(toolName: string, input: unknown): string | undefined {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return undefined;
+  const obj = input as Record<string, unknown>;
+  const preferredKeys = ["url", "file_path", "path", "command", "query", "pattern", "title", "name", "prompt"];
+  for (const key of preferredKeys) {
+    if (typeof obj[key] === "string" && obj[key].trim().length > 0) {
+      const val = obj[key].trim().replace(/\s+/g, " ");
+      return val.length > 68 ? `${val.slice(0, 65)}...` : val;
+    }
+  }
+  const firstStr = Object.values(obj).find((v) => typeof v === "string" && v.trim().length > 0) as
+    | string
+    | undefined;
+  if (firstStr) {
+    const clean = firstStr.trim().replace(/\s+/g, " ");
+    return clean.length > 68 ? `${clean.slice(0, 65)}...` : clean;
+  }
+  void toolName;
+  return undefined;
+}
+
+export function parseClaudeStreamJsonLine(line: string): {
+  toolUses: ToolActivityEvent[];
+  assistantText?: string;
+  finalResult?: string;
+} {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("{")) return { toolUses: [] };
+  try {
+    const msg = JSON.parse(trimmed) as Record<string, unknown>;
+    const toolUses: ToolActivityEvent[] = [];
+    let assistantText: string | undefined;
+    let finalResult: string | undefined;
+
+    if (msg.type === "assistant" && msg.message && typeof msg.message === "object") {
+      const content = (msg.message as Record<string, unknown>).content;
+      if (Array.isArray(content)) {
+        const textParts: string[] = [];
+        for (const block of content) {
+          if (!block || typeof block !== "object") continue;
+          const b = block as Record<string, unknown>;
+          if (b.type === "tool_use" && typeof b.name === "string") {
+            toolUses.push({
+              toolName: b.name,
+              detail: summarizeToolInput(b.name, b.input),
+            });
+          } else if (b.type === "text" && typeof b.text === "string") {
+            textParts.push(b.text);
+          }
+        }
+        if (textParts.length > 0) assistantText = textParts.join("\n");
+      }
+    } else if (msg.type === "result" && typeof msg.result === "string") {
+      finalResult = msg.result;
+    }
+
+    return { toolUses, assistantText, finalResult };
+  } catch {
+    return { toolUses: [] };
+  }
+}
+
 export function buildCliInvocation(
   status: ProviderStatus,
   prompt: string,
@@ -48,7 +116,8 @@ export function buildCliInvocation(
   effort?: "low" | "medium" | "high",
   mcpConfigPath?: string,
   autonomyMode: AutonomyMode = "assisted",
-  mcpServerNames: string[] = []
+  mcpServerNames: string[] = [],
+  streamJson = false
 ): { args: string[]; stdin?: string } {
   if (status.provider === "claude") {
     const args: string[] = [];
@@ -73,6 +142,9 @@ export function buildCliInvocation(
       args.push("--permission-mode", "auto", "--allowedTools", allowed);
     } else {
       args.push("--allowedTools", "Read,Glob,Grep,WebFetch,WebSearch");
+    }
+    if (streamJson) {
+      args.push("--output-format", "stream-json", "--verbose");
     }
     args.push("-p");
     return { args, stdin: prompt };
@@ -203,6 +275,7 @@ export class ProviderRunner {
 
     const guard = options.guardrails ?? new GuardrailsEngine();
     const autonomyMode = options.autonomyMode ?? guard.getConfig().autonomyMode;
+    const useClaudeStream = provider === "claude" && Boolean(options.onToolActivity);
     const { text: safePrompt, redactionsCount } = guard.sanitizeForExternalProvider(prompt);
     const { args: cliArgs, stdin } = buildCliInvocation(
       status,
@@ -211,7 +284,8 @@ export class ProviderRunner {
       options.effort,
       options.mcpConfigPath,
       autonomyMode,
-      options.mcpServerNames ?? []
+      options.mcpServerNames ?? [],
+      useClaudeStream
     );
     const timeout = options.timeoutMs ?? guard.getConfig().subagentTimeoutMs;
     const start = Date.now();
@@ -229,6 +303,9 @@ export class ProviderRunner {
       });
 
       let stdout = "";
+      let streamLineBuf = "";
+      let streamFinalResult = "";
+      let streamLastAssistantText = "";
       let stderr = "";
       let settled = false;
 
@@ -241,7 +318,7 @@ export class ProviderRunner {
             cliName: status.cliName,
             ok: false,
             quotaExceeded: false,
-            output: stdout.trim(),
+            output: (useClaudeStream ? streamFinalResult || streamLastAssistantText : stdout).trim(),
             stderr: `Timeout após ${timeout}ms`,
             durationMs: Date.now() - start,
             dlpRedactionsCount: redactionsCount,
@@ -250,7 +327,21 @@ export class ProviderRunner {
       }, timeout);
 
       child.stdout.on("data", (chunk: Buffer) => {
-        stdout += chunk.toString("utf8");
+        const text = chunk.toString("utf8");
+        stdout += text;
+        if (useClaudeStream) {
+          streamLineBuf += text;
+          const lines = streamLineBuf.split(/\r?\n/);
+          streamLineBuf = lines.pop() ?? "";
+          for (const line of lines) {
+            const parsed = parseClaudeStreamJsonLine(line);
+            for (const ev of parsed.toolUses) {
+              options.onToolActivity?.(ev);
+            }
+            if (parsed.assistantText) streamLastAssistantText = parsed.assistantText;
+            if (parsed.finalResult) streamFinalResult = parsed.finalResult;
+          }
+        }
       });
       child.stderr.on("data", (chunk: Buffer) => {
         stderr += chunk.toString("utf8");
@@ -277,7 +368,19 @@ export class ProviderRunner {
         if (!settled) {
           settled = true;
           clearTimeout(timer);
-          const outTrim = stdout.trim();
+          if (useClaudeStream && streamLineBuf.trim()) {
+            const parsed = parseClaudeStreamJsonLine(streamLineBuf);
+            for (const ev of parsed.toolUses) {
+              options.onToolActivity?.(ev);
+            }
+            if (parsed.assistantText) streamLastAssistantText = parsed.assistantText;
+            if (parsed.finalResult) streamFinalResult = parsed.finalResult;
+          }
+          const outTrim = (
+            useClaudeStream
+              ? streamFinalResult || streamLastAssistantText || stdout
+              : stdout
+          ).trim();
           const errTrim = stderr.trim();
           const failedExit = code !== 0;
           const quotaExceeded =
