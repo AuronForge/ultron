@@ -606,7 +606,9 @@ async function main(): Promise<void> {
 
       const runner = new ProviderRunner();
       const guardrails = new GuardrailsEngine();
-      const mcpHub = writeUnifiedMcpConfig(projectRoot);
+      const mcpHub = writeUnifiedMcpConfig(projectRoot, {
+        excludeSources: ["claude", "project"],
+      });
       const allowFallback = Boolean(flags.fallback);
       const explicitModel = typeof flags.model === "string" ? flags.model : undefined;
       let finalResult = null;
@@ -628,7 +630,8 @@ async function main(): Promise<void> {
         const res = runner.run(prov, handoff.markdown, {
           cwd: projectRoot,
           model: chosenModel,
-          mcpConfigPath: mcpHub.servers.length > 0 ? mcpHub.configPath : undefined,
+          mcpConfigPath: mcpHub.extraServers.length > 0 ? mcpHub.configPath : undefined,
+          mcpServerNames: mcpHub.servers.map((s) => s.name),
           guardrails,
         });
         finalResult = res;

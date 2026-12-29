@@ -20,6 +20,7 @@ export interface RunProviderOptions {
   model?: string;
   effort?: "low" | "medium" | "high";
   mcpConfigPath?: string;
+  mcpServerNames?: string[];
   autonomyMode?: AutonomyMode;
   timeoutMs?: number;
   guardrails?: GuardrailsEngine;
@@ -46,7 +47,8 @@ export function buildCliInvocation(
   model?: string,
   effort?: "low" | "medium" | "high",
   mcpConfigPath?: string,
-  autonomyMode: AutonomyMode = "assisted"
+  autonomyMode: AutonomyMode = "assisted",
+  mcpServerNames: string[] = []
 ): { args: string[]; stdin?: string } {
   if (status.provider === "claude") {
     const args: string[] = [];
@@ -55,12 +57,20 @@ export function buildCliInvocation(
     if (autonomyMode === "autonomous") {
       args.push("--permission-mode", "bypassPermissions");
     } else if (autonomyMode === "assisted") {
-      args.push(
-        "--permission-mode",
-        "auto",
-        "--allowedTools",
-        "Read,Glob,Grep,WebFetch,WebSearch,mcp__*"
-      );
+      // Claude CLI requires explicit server prefix `mcp__<server>__*` (generic `mcp__*` is rejected)
+      const mcpRules = mcpServerNames
+        .map((n) => n.trim())
+        .filter(Boolean)
+        .map((n) => `mcp__${n}__*`);
+      const allowed = [
+        "Read",
+        "Glob",
+        "Grep",
+        "WebFetch",
+        "WebSearch",
+        ...mcpRules,
+      ].join(",");
+      args.push("--permission-mode", "auto", "--allowedTools", allowed);
     } else {
       args.push("--allowedTools", "Read,Glob,Grep,WebFetch,WebSearch");
     }
@@ -68,7 +78,7 @@ export function buildCliInvocation(
     return { args, stdin: prompt };
   }
   if (status.provider === "codex") {
-    const args: string[] = ["exec"];
+    const args: string[] = ["exec", "--skip-git-repo-check"];
     if (model) args.push("-m", model);
     if (autonomyMode === "autonomous") {
       args.push("--dangerously-bypass-approvals-and-sandbox");
@@ -130,7 +140,8 @@ export class ProviderRunner {
       options.model,
       options.effort,
       options.mcpConfigPath,
-      autonomyMode
+      autonomyMode,
+      options.mcpServerNames ?? []
     );
     const timeout = options.timeoutMs ?? guard.getConfig().subagentTimeoutMs;
     const start = Date.now();
@@ -199,7 +210,8 @@ export class ProviderRunner {
       options.model,
       options.effort,
       options.mcpConfigPath,
-      autonomyMode
+      autonomyMode,
+      options.mcpServerNames ?? []
     );
     const timeout = options.timeoutMs ?? guard.getConfig().subagentTimeoutMs;
     const start = Date.now();

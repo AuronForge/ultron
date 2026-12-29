@@ -451,15 +451,32 @@ test("buildCliInvocation maps autonomyMode to provider permission flags for Clau
     loginCommand: "",
   };
 
-  // Assisted (default): allows WebFetch + MCP tools in Claude, --approve-for-me in Codex, --mode auto in Agy
-  const claudeAssisted = buildCliInvocation(claudeStatus, "hi", "haiku", "low", "hub.json", "assisted");
+  // Assisted (default): allows WebFetch + explicit mcp__<server>__* rules in Claude, --skip-git-repo-check + --approve-for-me in Codex, --mode auto in Agy
+  const claudeAssisted = buildCliInvocation(
+    claudeStatus,
+    "hi",
+    "haiku",
+    "low",
+    "hub.json",
+    "assisted",
+    ["minerva", "ultron-memory-rag"]
+  );
   assert.ok(claudeAssisted.args.includes("--permission-mode"));
   assert.ok(claudeAssisted.args.includes("auto"));
   assert.ok(claudeAssisted.args.includes("--allowedTools"));
-  assert.ok(claudeAssisted.args.some((a) => a.includes("WebFetch") && a.includes("mcp__*")));
+  assert.ok(
+    claudeAssisted.args.some(
+      (a) =>
+        a.includes("WebFetch") &&
+        a.includes("mcp__minerva__*") &&
+        a.includes("mcp__ultron-memory-rag__*") &&
+        !a.includes(",mcp__*")
+    )
+  );
   assert.ok(claudeAssisted.args.includes("--mcp-config"));
 
   const codexAssisted = buildCliInvocation(codexStatus, "hi", "gpt-6.2-sol", "low", undefined, "assisted");
+  assert.ok(codexAssisted.args.includes("--skip-git-repo-check"));
   assert.ok(codexAssisted.args.includes("--approve-for-me"));
 
   const agyAssisted = buildCliInvocation(agyStatus, "hi", "gemini-4-hydrogen-low", "low", undefined, "assisted");

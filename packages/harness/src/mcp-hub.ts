@@ -399,15 +399,19 @@ export function removeMcpServerFromRegistry(
 /**
  * Writes a unified, provider-ready `.ultron/mcp-hub.generated.json` containing all
  * discovered & enabled MCP servers (both stdio and running HTTP/SSE servers).
+ * Pass `excludeSources` (e.g. `["claude", "project"]` for Claude CLI) to avoid
+ * duplicating MCP servers that the provider CLI already loads natively.
  */
 export function writeUnifiedMcpConfig(
   projectRoot: string,
-  options: McpDiscoverOptions = {}
-): { configPath: string; servers: McpServerEntry[] } {
+  options: McpDiscoverOptions & { excludeSources?: McpConfigSource[] } = {}
+): { configPath: string; servers: McpServerEntry[]; extraServers: McpServerEntry[] } {
   const servers = discoverMcpServers(projectRoot, options);
+  const excluded = new Set(options.excludeSources ?? []);
+  const extraServers = servers.filter((s) => !excluded.has(s.source));
   const mcpServers: Record<string, Record<string, unknown>> = {};
 
-  for (const s of servers) {
+  for (const s of extraServers) {
     if (s.transport === "http" || s.transport === "sse") {
       mcpServers[s.name] = {
         type: s.transport,
@@ -424,8 +428,10 @@ export function writeUnifiedMcpConfig(
   }
 
   const configPath = path.join(projectRoot, ".ultron", "mcp-hub.generated.json");
-  writeJsonPretty(configPath, { mcpServers });
-  return { configPath, servers };
+  if (extraServers.length > 0) {
+    writeJsonPretty(configPath, { mcpServers });
+  }
+  return { configPath, servers, extraServers };
 }
 
 export function formatMcpAwarenessDirective(servers: McpServerEntry[]): string {

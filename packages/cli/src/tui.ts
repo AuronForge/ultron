@@ -371,7 +371,9 @@ export async function runUltronTui(
       ? [{ role: "user", content: expandedPrompt, timestamp: new Date().toISOString() }]
       : [...chatHistory, { role: "user", content: expandedPrompt, timestamp: new Date().toISOString() }];
 
-    const mcpHub = writeUnifiedMcpConfig(projectRoot);
+    const mcpHub = writeUnifiedMcpConfig(projectRoot, {
+      excludeSources: ["claude", "project"],
+    });
     const mcpDirective = formatMcpAwarenessDirective(mcpHub.servers);
 
     const systemDirective = [
@@ -419,7 +421,9 @@ export async function runUltronTui(
         cwd: projectRoot,
         model,
         effort: plan.effort,
-        mcpConfigPath: mcpHub.servers.length > 0 ? mcpHub.configPath : undefined,
+        mcpConfigPath: mcpHub.extraServers.length > 0 ? mcpHub.configPath : undefined,
+        mcpServerNames: mcpHub.servers.map((s) => s.name),
+        timeoutMs: plan.effort === "high" ? 600_000 : 300_000,
         guardrails: getGuardrails(),
       });
 

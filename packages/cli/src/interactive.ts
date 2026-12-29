@@ -130,7 +130,9 @@ export async function runInteractiveChat(options: InteractiveChatOptions): Promi
       }
     }
 
-    const mcpHub = writeUnifiedMcpConfig(options.projectRoot);
+    const mcpHub = writeUnifiedMcpConfig(options.projectRoot, {
+      excludeSources: ["claude", "project"],
+    });
     const mcpNotice = formatMcpAwarenessDirective(mcpHub.servers);
     const prompt = [
       mcpNotice,
@@ -154,7 +156,8 @@ export async function runInteractiveChat(options: InteractiveChatOptions): Promi
       const res = await runner.runAsync(prov, prompt, {
         cwd: options.projectRoot,
         model,
-        mcpConfigPath: mcpHub.servers.length > 0 ? mcpHub.configPath : undefined,
+        mcpConfigPath: mcpHub.extraServers.length > 0 ? mcpHub.configPath : undefined,
+        mcpServerNames: mcpHub.servers.map((s) => s.name),
         guardrails,
       });
 
