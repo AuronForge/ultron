@@ -1,0 +1,426 @@
+import { stdout } from "node:process";
+
+export const ANSI = {
+  reset: "\x1b[0m",
+  bold: "\x1b[1m",
+  dim: "\x1b[2m",
+  italic: "\x1b[3m",
+  underline: "\x1b[4m",
+  // AuronForge Orbital Core palette
+  cyan: "\x1b[38;2;0;166;226m",
+  sky: "\x1b[38;2;113;209;246m",
+  gold: "\x1b[38;2;255;196;0m",
+  green: "\x1b[38;2;16;185;129m",
+  red: "\x1b[38;2;239;68;68m",
+  purple: "\x1b[38;2;167;139;250m",
+  slate: "\x1b[38;2;71;85;105m",
+  gray: "\x1b[38;2;136;153;174m",
+  white: "\x1b[38;2;245;246;248m",
+  codeBg: "\x1b[48;2;18;24;36m",
+};
+
+const ANSI_REGEX = /\x1b\[[0-9;]*m/g;
+
+export function stripAnsi(str: string): string {
+  return str.replace(ANSI_REGEX, "");
+}
+
+export function visibleLength(str: string): number {
+  return stripAnsi(str).length;
+}
+
+export function getTermWidth(): number {
+  const cols = stdout.columns || 100;
+  return Math.max(64, Math.min(cols, 120));
+}
+
+export function renderRule(color = ANSI.slate, char = "─"): string {
+  return `${color}${char.repeat(getTermWidth())}${ANSI.reset}`;
+}
+
+/**
+ * Word-wraps a plain or ANSI-styled line to `maxWidth` visible characters.
+ */
+export function wrapText(text: string, maxWidth: number): string[] {
+  if (maxWidth <= 8) return [text];
+  if (visibleLength(text) <= maxWidth) return [text];
+
+  const words = text.split(/(\s+)/);
+  const lines: string[] = [];
+  let current = "";
+
+  for (const token of words) {
+    if (!token) continue;
+    const candidate = current + token;
+    if (visibleLength(candidate) <= maxWidth) {
+      current = candidate;
+      continue;
+    }
+    if (current.trim().length > 0) {
+      lines.push(current.trimEnd());
+      current = token.trimStart();
+    } else {
+      // Single long unbreakable token (e.g. URL)
+      lines.push(token);
+      current = "";
+    }
+  }
+  if (current.length > 0) {
+    lines.push(current.trimEnd());
+  }
+  return lines.length > 0 ? lines : [""];
+}
+
+export interface BannerInfo {
+  version: string;
+  workspaceName: string;
+  workspacePath: string;
+  branch: string;
+  activeProvidersCount: number;
+  totalProvidersCount: number;
+  activeProvider: string;
+  activeModel?: string;
+  autoRoute: boolean;
+  autonomyMode: string;
+  planMode: boolean;
+  mcpNames: string[];
+}
+
+/**
+ * Renders a sleek Claude Code / Devin CLI style welcome banner with the
+ * Orbital Core Ultron emblem on the left and live session metadata on the right.
+ */
+export function renderWelcomeBanner(info: BannerInfo): string {
+  const w = getTermWidth();
+  const modeLabel = info.planMode
+    ? `${ANSI.gold}plan${ANSI.reset}`
+    : `${ANSI.cyan}${info.autonomyMode}${ANSI.reset}`;
+  const providerLabel = info.autoRoute
+    ? `${ANSI.sky}${info.activeProvider.toUpperCase()}${ANSI.reset} ${ANSI.dim}(auto-route)${ANSI.reset}`
+    : `${ANSI.sky}${info.activeProvider.toUpperCase()}${ANSI.reset}${info.activeModel ? ` ${ANSI.gray}(${info.activeModel})${ANSI.reset}` : ""}`;
+  const mcpPreview =
+    info.mcpNames.length === 0
+      ? `${ANSI.gray}nenhum${ANSI.reset}`
+      : `${ANSI.green}${info.mcpNames.length} ativo(s)${ANSI.reset} ${ANSI.gray}(${info.mcpNames.slice(0, 3).join(", ")}${info.mcpNames.length > 3 ? `, +${info.mcpNames.length - 3}` : ""})${ANSI.reset}`;
+
+  const emblem = [
+    ` ${ANSI.cyan}▐▛███▜▌${ANSI.reset} `,
+    ` ${ANSI.sky}▝▜${ANSI.gold}◈${ANSI.sky}█${ANSI.gold}◈${ANSI.sky}▛▘${ANSI.reset} `,
+    ` ${ANSI.cyan} ▘▘ ▝▝ ${ANSI.reset} `,
+  ];
+
+  const meta = [
+    `${ANSI.bold}${ANSI.white}Ultron CLI${ANSI.reset} ${ANSI.gray}v${info.version} · by AuronForge${ANSI.reset}`,
+    `${providerLabel} ${ANSI.slate}·${ANSI.reset} Modo: ${modeLabel} ${ANSI.slate}·${ANSI.reset} Provedores: ${ANSI.green}${info.activeProvidersCount}/${info.totalProvidersCount}${ANSI.reset}`,
+    `${ANSI.gray}${info.workspacePath}${ANSI.reset} ${ANSI.cyan}(${info.branch})${ANSI.reset}`,
+  ];
+
+  const lines: string[] = [
+    "",
+    `${emblem[0]}  ${meta[0]}`,
+    `${emblem[1]}  ${meta[1]}`,
+    `${emblem[2]}  ${meta[2]}`,
+    "",
+    `  ${ANSI.slate}MCP Hub:${ANSI.reset} ${mcpPreview}`,
+    `  ${ANSI.dim}Dicas: @arquivo anexar · !<cmd> shell · /mcp Hub · /shortcuts comandos · Ctrl+C (2x) sair${ANSI.reset}`,
+    renderRule(ANSI.slate),
+  ];
+
+  void w;
+  return lines.join("\n");
+}
+
+/**
+ * Renders a crisp, aligned rounded card (used for /shortcuts, /mcp, /agents, guardrails).
+ */
+export function renderCard(title: string, lines: string[], borderColor = ANSI.cyan): string {
+  const width = getTermWidth();
+  const innerWidth = width - 4; // "│ " + content + " │"
+  const topTitle = ` ${title} `;
+  const fillLen = Math.max(2, width - 3 - visibleLength(topTitle));
+
+  const out: string[] = [];
+  out.push(
+    `${borderColor}╭─${ANSI.bold}${topTitle}${ANSI.reset}${borderColor}${"─".repeat(fillLen)}╮${ANSI.reset}`
+  );
+
+  for (const rawLine of lines) {
+    const wrapped = wrapText(rawLine, innerWidth);
+    for (const part of wrapped) {
+      const pad = Math.max(0, innerWidth - visibleLength(part));
+      out.push(
+        `${borderColor}│${ANSI.reset} ${part}${ANSI.reset}${" ".repeat(pad)} ${borderColor}│${ANSI.reset}`
+      );
+    }
+  }
+
+  out.push(`${borderColor}╰${"─".repeat(width - 2)}╯${ANSI.reset}`);
+  return out.join("\n");
+}
+
+export interface StatusStripInfo {
+  sessionId: string | null;
+  autonomyMode: string;
+  planMode: boolean;
+  interactionStyle: string;
+  activeProvider: string;
+  autoRoute: boolean;
+  subagentsCount: number;
+  turnsCount: number;
+}
+
+/**
+ * Renders the Claude Code / Devin style subtle status bar & divider right above the `❯` prompt.
+ */
+export function renderPromptHeader(info: StatusStripInfo): string {
+  const modeIcon = info.planMode ? `${ANSI.gold}⏸ plan` : `${ANSI.cyan}⏵⏵ ${info.autonomyMode}`;
+  const provTag = info.autoRoute
+    ? `${ANSI.sky}${info.activeProvider}${ANSI.dim}(auto)`
+    : `${ANSI.sky}${info.activeProvider}`;
+  const sessTag = info.sessionId ? `${ANSI.green}${info.sessionId}` : `${ANSI.gray}nova`;
+  const parts = [
+    `${modeIcon}${ANSI.reset}`,
+    `${ANSI.dim}style:${ANSI.reset} ${ANSI.gold}${info.interactionStyle}${ANSI.reset}`,
+    `${ANSI.dim}provider:${ANSI.reset} ${provTag}${ANSI.reset}`,
+    `${ANSI.dim}sess:${ANSI.reset} ${sessTag}${ANSI.reset}`,
+    `${ANSI.dim}${info.turnsCount} turno(s)${info.subagentsCount > 0 ? ` · ${info.subagentsCount} subagent(s)` : ""}${ANSI.reset}`,
+  ];
+  return `${renderRule(ANSI.slate)}\n${parts.join(` ${ANSI.slate}·${ANSI.reset} `)}`;
+}
+
+function formatInlineMarkdown(text: string): string {
+  let out = text;
+  // Inline code `...`
+  out = out.replace(/`([^`]+)`/g, (_m, code: string) => `${ANSI.sky}${code}${ANSI.reset}`);
+  // Bold **...**
+  out = out.replace(/\*\*([^*]+)\*\*/g, (_m, bold: string) => `${ANSI.bold}${ANSI.white}${bold}${ANSI.reset}`);
+  // Links [label](url)
+  out = out.replace(
+    /\[([^\]]+)\]\(([^)]+)\)/g,
+    (_m, label: string, url: string) => `${ANSI.underline}${ANSI.sky}${label}${ANSI.reset} ${ANSI.dim}(${url})${ANSI.reset}`
+  );
+  return out;
+}
+
+function renderMarkdownTable(tableLines: string[], maxWidth: number): string[] {
+  const rows = tableLines
+    .map((line) =>
+      line
+        .trim()
+        .replace(/^\|/, "")
+        .replace(/\|$/, "")
+        .split("|")
+        .map((c) => c.trim())
+    )
+    .filter((cells) => !cells.every((c) => /^:?-+:?$/.test(c)));
+
+  if (rows.length === 0) return [];
+  const colCount = Math.max(...rows.map((r) => r.length));
+  const widths = new Array<number>(colCount).fill(3);
+  for (const r of rows) {
+    for (let i = 0; i < colCount; i++) {
+      const cellLen = visibleLength(formatInlineMarkdown(r[i] ?? ""));
+      widths[i] = Math.max(widths[i], cellLen);
+    }
+  }
+
+  // Cap total table width to terminal width if needed
+  const overhead = colCount * 3 + 1;
+  const totalContent = widths.reduce((a, b) => a + b, 0);
+  if (totalContent + overhead > maxWidth) {
+    const scale = Math.max(0.35, (maxWidth - overhead) / Math.max(1, totalContent));
+    for (let i = 0; i < colCount; i++) {
+      widths[i] = Math.max(6, Math.floor(widths[i] * scale));
+    }
+  }
+
+  const hLine = (left: string, mid: string, right: string) =>
+    `  ${ANSI.slate}${left}${widths.map((w) => "─".repeat(w + 2)).join(mid)}${right}${ANSI.reset}`;
+
+  const out: string[] = [hLine("┌", "┬", "┐")];
+  rows.forEach((row, rIdx) => {
+    const cells = widths.map((w, i) => {
+      const raw = row[i] ?? "";
+      const styled = rIdx === 0 ? `${ANSI.bold}${ANSI.white}${raw}${ANSI.reset}` : formatInlineMarkdown(raw);
+      const vis = visibleLength(styled);
+      const pad = Math.max(0, w - vis);
+      return ` ${styled}${" ".repeat(pad)} `;
+    });
+    out.push(`  ${ANSI.slate}│${ANSI.reset}${cells.join(`${ANSI.slate}│${ANSI.reset}`)}${ANSI.slate}│${ANSI.reset}`);
+    if (rIdx === 0 && rows.length > 1) {
+      out.push(hLine("├", "┼", "┤"));
+    }
+  });
+  out.push(hLine("└", "┴", "┘"));
+  return out;
+}
+
+/**
+ * Renders Markdown response text cleanly in Claude Code / Devin CLI style:
+ * leading `● ` indicator, highlighted headings/bold/inline-code, left-barred code blocks,
+ * and box-drawn Markdown tables (preserving easy copy-paste).
+ */
+export function renderMarkdownResponse(markdown: string): string {
+  const maxWidth = getTermWidth() - 4;
+  const rawLines = markdown.replace(/\r\n/g, "\n").split("\n");
+  const rendered: string[] = [];
+
+  let inCodeBlock = false;
+  let i = 0;
+
+  while (i < rawLines.length) {
+    const line = rawLines[i];
+
+    // Fenced code blocks
+    const fenceMatch = line.trim().match(/^```([a-zA-Z0-9_+-]*)$/);
+    if (fenceMatch) {
+      if (!inCodeBlock) {
+        inCodeBlock = true;
+        const lang = fenceMatch[1] || "code";
+        rendered.push(`  ${ANSI.slate}┌─ ${ANSI.dim}${lang}${ANSI.reset}`);
+      } else {
+        inCodeBlock = false;
+        rendered.push(`  ${ANSI.slate}└─${ANSI.reset}`);
+      }
+      i++;
+      continue;
+    }
+
+    if (inCodeBlock) {
+      rendered.push(`  ${ANSI.slate}│${ANSI.reset} ${ANSI.sky}${line}${ANSI.reset}`);
+      i++;
+      continue;
+    }
+
+    // Markdown table block
+    if (line.trim().startsWith("|") && i + 1 < rawLines.length && rawLines[i + 1].trim().startsWith("|")) {
+      const tableLines: string[] = [];
+      while (i < rawLines.length && rawLines[i].trim().startsWith("|")) {
+        tableLines.push(rawLines[i]);
+        i++;
+      }
+      rendered.push(...renderMarkdownTable(tableLines, maxWidth));
+      continue;
+    }
+
+    // Horizontal rule
+    if (/^\s*([-*_]){3,}\s*$/.test(line)) {
+      rendered.push(`  ${ANSI.slate}${"─".repeat(Math.min(60, maxWidth))}${ANSI.reset}`);
+      i++;
+      continue;
+    }
+
+    // Headings
+    const hMatch = line.match(/^(#{1,4})\s+(.+)$/);
+    if (hMatch) {
+      const level = hMatch[1].length;
+      const color = level === 1 ? ANSI.cyan : level === 2 ? ANSI.sky : ANSI.white;
+      rendered.push(`  ${ANSI.bold}${color}${formatInlineMarkdown(hMatch[2])}${ANSI.reset}`);
+      i++;
+      continue;
+    }
+
+    // Blockquotes
+    if (line.trim().startsWith("> ")) {
+      const content = formatInlineMarkdown(line.trim().slice(2));
+      for (const wLine of wrapText(content, maxWidth - 4)) {
+        rendered.push(`  ${ANSI.slate}▎${ANSI.reset} ${ANSI.gray}${wLine}${ANSI.reset}`);
+      }
+      i++;
+      continue;
+    }
+
+    // Bullet lists
+    const bulletMatch = line.match(/^(\s*)[-*]\s+(.+)$/);
+    if (bulletMatch) {
+      const indent = bulletMatch[1];
+      const content = formatInlineMarkdown(bulletMatch[2]);
+      const wrapped = wrapText(content, maxWidth - indent.length - 4);
+      wrapped.forEach((wLine, idx) => {
+        const prefix = idx === 0 ? `${indent}${ANSI.cyan}•${ANSI.reset} ` : `${indent}  `;
+        rendered.push(`  ${prefix}${wLine}`);
+      });
+      i++;
+      continue;
+    }
+
+    // Empty line
+    if (line.trim() === "") {
+      rendered.push("");
+      i++;
+      continue;
+    }
+
+    // Normal paragraph
+    const formatted = formatInlineMarkdown(line);
+    for (const wLine of wrapText(formatted, maxWidth)) {
+      rendered.push(`  ${wLine}`);
+    }
+    i++;
+  }
+
+  // Attach Claude-style `●` bullet on the first non-empty line
+  const firstIdx = rendered.findIndex((l) => l.trim().length > 0);
+  if (firstIdx >= 0) {
+    rendered[firstIdx] = `${ANSI.cyan}●${ANSI.reset} ${rendered[firstIdx].replace(/^ {2}/, "")}`;
+  }
+
+  return rendered.join("\n");
+}
+
+export interface LiveSpinner {
+  update(label: string): void;
+  stop(finalLine?: string): void;
+}
+
+const SPINNER_FRAMES = ["✻", "✦", "✶", "✷", "✸", "✹"];
+
+/**
+ * Starts a Claude Code style animated live spinner with elapsed timer on a single TTY line.
+ * Gracefully degrades to a static log line when stdout is not a TTY.
+ */
+export function startLiveSpinner(initialLabel: string): LiveSpinner {
+  const startTime = Date.now();
+  let label = initialLabel;
+  let frame = 0;
+  let stopped = false;
+
+  if (!stdout.isTTY) {
+    stdout.write(`  ${ANSI.cyan}✻${ANSI.reset} ${label}\n`);
+    return {
+      update(next: string) {
+        label = next;
+      },
+      stop(finalLine?: string) {
+        if (finalLine) stdout.write(`${finalLine}\n`);
+      },
+    };
+  }
+
+  const renderTick = () => {
+    if (stopped) return;
+    const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
+    const glyph = SPINNER_FRAMES[frame % SPINNER_FRAMES.length];
+    frame++;
+    const line = `  ${ANSI.cyan}${glyph}${ANSI.reset} ${label} ${ANSI.dim}${elapsed}s${ANSI.reset}`;
+    stdout.write(`\r\x1b[2K${line}`);
+  };
+
+  renderTick();
+  const interval = setInterval(renderTick, 140);
+
+  return {
+    update(next: string) {
+      label = next;
+    },
+    stop(finalLine?: string) {
+      if (stopped) return;
+      stopped = true;
+      clearInterval(interval);
+      stdout.write("\r\x1b[2K");
+      if (finalLine) {
+        stdout.write(`${finalLine}\n`);
+      }
+    },
+  };
+}

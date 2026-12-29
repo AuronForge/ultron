@@ -19,6 +19,11 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 - **Governança SemVer & Commits:** adicionados `CHANGELOG.md` (Keep a Changelog) e `CONTRIBUTING.md` (Semantic Commits + SemVer 2.0.0 + Git Flow).
 
 ### Changed
+- **Novo layout do CLI estilo Claude Code / Devin CLI (`packages/cli/src/tui-renderer.ts`, `tui.ts`):**
+  - Banner de boas-vindas com emblema pixel-art **Orbital Core**, versão `v1.0.0`, provedor/modelo, modo e resumo do MCP Hub.
+  - Spinner animado com cronômetro ao vivo (`✻ CLAUDE (opus) trabalhando… 14.2s`) e rodapé discreto de conclusão (`✻ Concluído em 8.1s · ...`).
+  - Respostas com indicador `●` e renderização nativa de Markdown (títulos, negrito, inline code, blocos de código com barra lateral `│` fáceis de copiar, listas `•` e tabelas Unicode alinhadas `┌─┬─┐`).
+  - Cards alinhados com borda direita + word-wrap ANSI para `/shortcuts`, `/mcp`, `/agents` e barra de status compacta acima do prompt `❯`.
 - **Menu lateral vertical em Configurações (`/settings`):** substituídas as abas horizontais pelo mesmo menu lateral vertical da página `/docs`.
 - **Documentação & README (`README.md`, `docs/mcp-standalone.md`, `docs-view.js`):**
   - Exemplos padronizados em **Git Bash** (sem `.cmd`), com seções completas de Instalação, Uso, Atualização e instalação leve apenas dos MCPs para **Claude**, **ChatGPT/Codex**, **Gemini/Antigravity (`agy`)**, **Cursor** e **VS Code**.

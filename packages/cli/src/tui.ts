@@ -34,18 +34,16 @@ import {
   writeUnifiedMcpConfig,
 } from "@ultron/harness";
 
-const C = {
-  reset: "\x1b[0m",
-  bold: "\x1b[1m",
-  dim: "\x1b[2m",
-  cyan: "\x1b[38;2;0;166;226m",
-  sky: "\x1b[38;2;113;209;246m",
-  gold: "\x1b[38;2;255;196;0m",
-  green: "\x1b[38;2;16;185;129m",
-  red: "\x1b[38;2;239;68;68m",
-  gray: "\x1b[38;2;136;153;174m",
-  white: "\x1b[38;2;245;246;248m",
-};
+import {
+  ANSI,
+  renderCard,
+  renderMarkdownResponse,
+  renderPromptHeader,
+  renderWelcomeBanner,
+  startLiveSpinner,
+} from "./tui-renderer.js";
+
+const C = ANSI;
 
 interface ChatTurn {
   role: "user" | "assistant";
@@ -91,21 +89,8 @@ function copyClipboard(text: string): boolean {
   return false;
 }
 
-const ANSI_REGEX = /\x1b\[[0-9;]*m/g;
-
-function visibleLength(str: string): number {
-  return str.replace(ANSI_REGEX, "").length;
-}
-
 function drawCard(title: string, lines: string[], borderColor = C.cyan): void {
-  const width = Math.min(Math.max(process.stdout.columns || 92, 72), 110);
-  const topTitle = ` ${title} `;
-  const fillLen = Math.max(2, width - 3 - visibleLength(topTitle));
-  console.log(`${borderColor}╭─${C.bold}${topTitle}${C.reset}${borderColor}${"─".repeat(fillLen)}╮${C.reset}`);
-  for (const rawLine of lines) {
-    console.log(`${borderColor}│${C.reset} ${rawLine}${C.reset}`);
-  }
-  console.log(`${borderColor}╰${"─".repeat(width - 2)}╯${C.reset}`);
+  console.log(renderCard(title, lines, borderColor));
 }
 
 function expandAtFileMentions(
@@ -230,30 +215,38 @@ export async function runUltronTui(
     const providers = detectProviders();
     const activeCount = providers.filter((p) => p.installed).length;
     const branch = getGitBranch(projectRoot);
-    const modeLabel = planMode ? `${C.gold}plan${C.reset}` : `${C.cyan}${autonomyMode}${C.reset}`;
     const mcps = discoverMcpServers(projectRoot);
-    const mcpNames = mcps.slice(0, 3).map((m) => m.name).join(", ");
-    const mcpSummary =
-      mcps.length === 0
-        ? `${C.gray}nenhum${C.reset}`
-        : `${C.green}${mcps.length} ativo(s)${C.reset} ${C.gray}(${mcpNames}${mcps.length > 3 ? `, +${mcps.length - 3}` : ""})${C.reset}`;
 
-    console.log("");
-    drawCard("◆ ULTRON CLI · by AuronForge v0.4.0", [
-      `${C.white}Workspace:${C.reset} ${path.basename(projectRoot)} ${C.gray}(${branch})${C.reset}   ${C.white}Provedores:${C.reset} ${C.green}${activeCount}/${providers.length} ativos${C.reset}`,
-      `${C.white}Ativo:${C.reset}     ${C.sky}${activeProvider.toUpperCase()}${C.reset}${activeModel ? ` (${activeModel})` : ""}   ${C.white}Modo:${C.reset} ${modeLabel}   ${C.white}MCP:${C.reset} ${mcpSummary}`,
-      `${C.gray}Use @arquivo p/ anexar contexto · !<cmd> p/ shell · /mcp p/ MCP Hub · /shortcuts p/ comandos · Ctrl+C (2x) sair${C.reset}`,
-    ]);
-    console.log("");
+    console.log(
+      renderWelcomeBanner({
+        version: "1.0.0",
+        workspaceName: path.basename(projectRoot),
+        workspacePath: projectRoot,
+        branch,
+        activeProvidersCount: activeCount,
+        totalProvidersCount: providers.length,
+        activeProvider,
+        activeModel,
+        autoRoute: !pinnedProvider,
+        autonomyMode,
+        planMode,
+        mcpNames: mcps.map((m) => m.name),
+      })
+    );
   }
 
   function renderStatusLine(): void {
-    const modeTag = planMode ? `${C.gold}plan${C.reset}` : `${C.cyan}${autonomyMode}${C.reset}`;
-    const sessTag = currentSessionId ? `${C.green}${currentSessionId}${C.dim}` : "nova";
-    const agentsTag = `${subagentOrder.length} subagent(s)`;
-    const turnsTag = `${chatHistory.length} turno(s)`;
     console.log(
-      `${C.dim}── [sess: ${sessTag}] [mode: ${modeTag}${C.dim}] [style: ${C.gold}${interactionStyle}${C.dim}] [provider: ${C.sky}${activeProvider}${C.dim}] [${agentsTag}] [${turnsTag}] ──${C.reset}`
+      renderPromptHeader({
+        sessionId: currentSessionId,
+        autonomyMode,
+        planMode,
+        interactionStyle,
+        activeProvider,
+        autoRoute: !pinnedProvider,
+        subagentsCount: subagentOrder.length,
+        turnsCount: chatHistory.length,
+      })
     );
   }
 
@@ -407,8 +400,9 @@ export async function runUltronTui(
       interactionStyle === "auto"
         ? `modo=${effectiveStyle} (auto:${plan.ambiguity?.score ?? 0})`
         : `modo=${effectiveStyle}`;
+    console.log("");
     console.log(
-      `${C.cyan}  ◆ Pré-decisão Meta-Harness: ${plan.provider.toUpperCase()}${plan.model ? ` (${plan.model} · ${plan.modelTier})` : ""} · esforço=${plan.effort} · ${styleNote} · categoria=${cat}${opts.sidechain ? " · /btw" : ""}${C.reset}`
+      `${C.dim}  ◆ Meta-Harness:${C.reset} ${C.sky}${plan.provider.toUpperCase()}${C.reset}${plan.model ? ` ${C.gray}(${plan.model} · ${plan.modelTier})${C.reset}` : ""} ${C.dim}· esforço=${plan.effort} · ${styleNote} · ${cat}${opts.sidechain ? " · /btw" : ""}${C.reset}`
     );
     if (plan.reasons.length > 0) {
       console.log(`${C.gray}    ↳ ${plan.reasons.join(" | ")}${C.reset}`);
@@ -418,6 +412,9 @@ export async function runUltronTui(
       const prov = providersToTry[i];
       const model =
         prov === plan.provider ? plan.model : resolveModelForProvider(prov, undefined, projectRoot);
+      const spinner = startLiveSpinner(
+        `${C.sky}${prov.toUpperCase()}${C.reset}${model ? ` ${C.gray}(${model})${C.reset}` : ""} trabalhando…`
+      );
       const res = await runner.runAsync(prov, fullPrompt, {
         cwd: projectRoot,
         model,
@@ -427,6 +424,7 @@ export async function runUltronTui(
         timeoutMs: plan.effort === "high" ? 600_000 : 300_000,
         guardrails: getGuardrails(),
       });
+      spinner.stop();
 
       if (res.ok && res.output) {
         if (!opts.sidechain && !opts.oneShot) {
@@ -475,10 +473,10 @@ export async function runUltronTui(
         }
         const elapsed = ((Date.now() - start) / 1000).toFixed(1);
         console.log("");
-        drawCard(
-          `ULTRON · ${prov.toUpperCase()}${opts.sidechain ? " (SIDECHAIN /BTW)" : ""} · ${elapsed}s`,
-          res.output.split(/\r?\n/),
-          opts.sidechain ? C.gold : C.green
+        console.log(renderMarkdownResponse(res.output));
+        console.log("");
+        console.log(
+          `${C.dim}  ✻ Concluído em ${elapsed}s · ${prov.toUpperCase()}${model ? ` (${model})` : ""}${opts.sidechain ? " · /btw" : ""} · esforço=${plan.effort}${C.reset}`
         );
         console.log("");
         return;
