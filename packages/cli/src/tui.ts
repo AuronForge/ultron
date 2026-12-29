@@ -202,6 +202,8 @@ export async function runUltronTui(
   const rl = readline.createInterface({
     input,
     output,
+    terminal: Boolean(input.isTTY),
+    crlfDelay: Infinity,
     completer: createTuiCompleter(workspaceDirs),
   });
   let lastSigintAt = 0;
@@ -545,7 +547,9 @@ export async function runUltronTui(
       renderStatusLine();
       let line: string;
       try {
-        line = await rl.question(`${C.cyan}❯${C.reset} `);
+        // Use standard 16-color ASCII prompt (`> `) to prevent Windows ConHost/readline
+        // cursor-row drift & line duplication when pasting/editing long wrapped prompts.
+        line = await rl.question("\x1b[36m>\x1b[0m ");
       } catch {
         break;
       }

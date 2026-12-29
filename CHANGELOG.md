@@ -8,6 +8,10 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [Unreleased]
 
+### Fixed
+- **Duplicação de linha ao colar/editar texto longo no terminal Windows (`packages/cli/src/tui.ts`):** substituído o prompt TrueColor Unicode (`❯`) no `readline` por prompt ASCII padrão 16-cores (`> `) com `crlfDelay: Infinity`, evitando desalinhamento de cursor (`prevRows`) no Windows ConHost (`cmd.exe`) / Git Bash UCRT64 ao apagar linhas quebradas.
+- **Alinhamento de tabelas Markdown com células longas (`packages/cli/src/tui-renderer.ts`):** células que excedem a largura da coluna agora quebram em múltiplas linhas alinhadas dentro da tabela sem estourar a borda direita `│`.
+
 ---
 
 ## [1.1.0] — 2026-12-29

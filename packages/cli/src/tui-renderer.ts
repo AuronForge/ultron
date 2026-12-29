@@ -404,14 +404,31 @@ function renderMarkdownTable(tableLines: string[], maxWidth: number): string[] {
 
   const out: string[] = [hLine("┌", "┬", "┐")];
   rows.forEach((row, rIdx) => {
-    const cells = widths.map((w, i) => {
+    // Wrap each formatted cell cleanly to its column width so wide cells never overflow the right border
+    const wrappedCells = widths.map((w, i) => {
       const raw = row[i] ?? "";
-      const styled = rIdx === 0 ? `${ANSI.bold}${ANSI.white}${raw}${ANSI.reset}` : formatInlineMarkdown(raw);
-      const vis = visibleLength(styled);
-      const pad = Math.max(0, w - vis);
-      return ` ${styled}${" ".repeat(pad)} `;
+      const styled =
+        rIdx === 0 ? `${ANSI.bold}${ANSI.white}${raw}${ANSI.reset}` : formatInlineMarkdown(raw);
+      return wrapText(styled, w).map((part) => {
+        if (visibleLength(part) > w) {
+          const plain = stripAnsi(part);
+          return `${plain.slice(0, Math.max(1, w - 1))}…`;
+        }
+        return part;
+      });
     });
-    out.push(`  ${ANSI.slate}│${ANSI.reset}${cells.join(`${ANSI.slate}│${ANSI.reset}`)}${ANSI.slate}│${ANSI.reset}`);
+
+    const rowHeight = Math.max(1, ...wrappedCells.map((c) => c.length));
+    for (let lineIdx = 0; lineIdx < rowHeight; lineIdx++) {
+      const cells = widths.map((w, i) => {
+        const styled = wrappedCells[i][lineIdx] ?? "";
+        const vis = visibleLength(styled);
+        const pad = Math.max(0, w - vis);
+        return ` ${styled}${" ".repeat(pad)} `;
+      });
+      out.push(`  ${ANSI.slate}│${ANSI.reset}${cells.join(`${ANSI.slate}│${ANSI.reset}`)}${ANSI.slate}│${ANSI.reset}`);
+    }
+
     if (rIdx === 0 && rows.length > 1) {
       out.push(hLine("├", "┼", "┤"));
     }

@@ -151,3 +151,21 @@ test("renderMarkdownResponse highlights code syntax, checkboxes, numbered lists,
   assert.ok(slashHits.includes("/mcp test"));
   assert.ok(slashHits.includes("/mcp sync"));
 });
+
+test("renderMarkdownResponse wraps wide Markdown table cells without breaking right border alignment", () => {
+  const md = [
+    "| Provedor | Modelos / acesso | Status |",
+    "|---|---|---|",
+    "| Anthropic (Claude) | Fable 5.1, Opus 5.5, Sonnet 5.5, Haiku 5.5 — texto muito longo para testar quebra de coluna dentro da tabela | Conectado e ativo |",
+  ].join("\n");
+
+  const plainLines = stripAnsi(renderMarkdownResponse(md))
+    .split("\n")
+    .map((l) => l.replace(/^● /, "  "))
+    .filter((l) => l.trim().length > 0);
+
+  const topLen = plainLines[0].length;
+  for (const line of plainLines) {
+    assert.equal(line.length, topLen);
+  }
+});
