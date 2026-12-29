@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { ProviderId, ProviderStatus } from "@ultron/shared";
+import { AutonomyMode, ProviderId, ProviderStatus } from "@ultron/shared";
 import { GuardrailsEngine } from "./guardrails.js";
 import { detectProviders } from "./providers.js";
 
@@ -20,6 +20,7 @@ export interface RunProviderOptions {
   model?: string;
   effort?: "low" | "medium" | "high";
   mcpConfigPath?: string;
+  autonomyMode?: AutonomyMode;
   timeoutMs?: number;
   guardrails?: GuardrailsEngine;
 }
@@ -39,25 +40,47 @@ export function isQuotaError(text: string): boolean {
   return QUOTA_ERROR_PATTERNS.some((p) => p.test(text));
 }
 
-function buildCliInvocation(
+export function buildCliInvocation(
   status: ProviderStatus,
   prompt: string,
   model?: string,
   effort?: "low" | "medium" | "high",
-  mcpConfigPath?: string
+  mcpConfigPath?: string,
+  autonomyMode: AutonomyMode = "assisted"
 ): { args: string[]; stdin?: string } {
   if (status.provider === "claude") {
     const args: string[] = [];
     if (model) args.push("--model", model);
     if (mcpConfigPath) args.push("--mcp-config", mcpConfigPath);
+    if (autonomyMode === "autonomous") {
+      args.push("--permission-mode", "bypassPermissions");
+    } else if (autonomyMode === "assisted") {
+      args.push(
+        "--permission-mode",
+        "auto",
+        "--allowedTools",
+        "Read,Glob,Grep,WebFetch,WebSearch,mcp__*"
+      );
+    } else {
+      args.push("--allowedTools", "Read,Glob,Grep,WebFetch,WebSearch");
+    }
     args.push("-p");
     return { args, stdin: prompt };
   }
   if (status.provider === "codex") {
-    const args = model ? ["exec", "-m", model, "-"] : ["exec", "-"];
+    const args: string[] = ["exec"];
+    if (model) args.push("-m", model);
+    if (autonomyMode === "autonomous") {
+      args.push("--dangerously-bypass-approvals-and-sandbox");
+    } else if (autonomyMode === "assisted") {
+      args.push("--approve-for-me");
+    } else {
+      args.push("--sandbox", "read-only");
+    }
+    args.push("-");
     return { args, stdin: prompt };
   }
-  // Gemini via native agy.exe (supports --effort low|medium|high) or fallback gemini.cmd (via stdin)
+  // Gemini via native agy.exe (supports --effort low|medium|high and --mode) or fallback gemini.cmd (via stdin)
   if (status.resolvedPath?.toLowerCase().endsWith(".cmd")) {
     const args = model ? ["-m", model, "-p", ""] : ["-p", ""];
     return { args, stdin: prompt };
@@ -65,6 +88,13 @@ function buildCliInvocation(
   const args: string[] = [];
   if (model) args.push("--model", model);
   if (effort) args.push("--effort", effort);
+  if (autonomyMode === "autonomous") {
+    args.push("--dangerously-skip-permissions");
+  } else if (autonomyMode === "assisted") {
+    args.push("--mode", "auto");
+  } else {
+    args.push("--mode", "plan");
+  }
   args.push("-p", prompt);
   return { args };
 }
@@ -92,13 +122,15 @@ export class ProviderRunner {
     }
 
     const guard = options.guardrails ?? new GuardrailsEngine();
+    const autonomyMode = options.autonomyMode ?? guard.getConfig().autonomyMode;
     const { text: safePrompt, redactionsCount } = guard.sanitizeForExternalProvider(prompt);
     const { args: cliArgs, stdin } = buildCliInvocation(
       status,
       safePrompt,
       options.model,
       options.effort,
-      options.mcpConfigPath
+      options.mcpConfigPath,
+      autonomyMode
     );
     const timeout = options.timeoutMs ?? guard.getConfig().subagentTimeoutMs;
     const start = Date.now();
@@ -159,13 +191,15 @@ export class ProviderRunner {
     }
 
     const guard = options.guardrails ?? new GuardrailsEngine();
+    const autonomyMode = options.autonomyMode ?? guard.getConfig().autonomyMode;
     const { text: safePrompt, redactionsCount } = guard.sanitizeForExternalProvider(prompt);
     const { args: cliArgs, stdin } = buildCliInvocation(
       status,
       safePrompt,
       options.model,
       options.effort,
-      options.mcpConfigPath
+      options.mcpConfigPath,
+      autonomyMode
     );
     const timeout = options.timeoutMs ?? guard.getConfig().subagentTimeoutMs;
     const start = Date.now();

@@ -19,6 +19,7 @@ import {
   writeUnifiedMcpConfig,
 } from "./mcp-hub.js";
 import { listAvailableModels, resolveModelForProvider } from "./models.js";
+import { buildCliInvocation } from "./runner.js";
 import { resolveDagWaves } from "./orchestrator.js";
 import { getProviderSetupGuides } from "./provider-setup.js";
 import { TaskRouter } from "./router.js";
@@ -419,4 +420,71 @@ test("MCP Hub probes and invokes tools on an already-running HTTP MCP server", a
   } finally {
     server.close();
   }
+});
+
+test("buildCliInvocation maps autonomyMode to provider permission flags for Claude, Codex, and Gemini", () => {
+  const claudeStatus = {
+    provider: "claude" as const,
+    displayName: "Claude",
+    cliName: "claude",
+    installed: true,
+    resolvedPath: "C:\\claude.cmd",
+    installHint: "",
+    loginCommand: "",
+  };
+  const codexStatus = {
+    provider: "codex" as const,
+    displayName: "Codex",
+    cliName: "codex",
+    installed: true,
+    resolvedPath: "C:\\codex.cmd",
+    installHint: "",
+    loginCommand: "",
+  };
+  const agyStatus = {
+    provider: "gemini" as const,
+    displayName: "Gemini",
+    cliName: "agy",
+    installed: true,
+    resolvedPath: "C:\\agy.exe",
+    installHint: "",
+    loginCommand: "",
+  };
+
+  // Assisted (default): allows WebFetch + MCP tools in Claude, --approve-for-me in Codex, --mode auto in Agy
+  const claudeAssisted = buildCliInvocation(claudeStatus, "hi", "haiku", "low", "hub.json", "assisted");
+  assert.ok(claudeAssisted.args.includes("--permission-mode"));
+  assert.ok(claudeAssisted.args.includes("auto"));
+  assert.ok(claudeAssisted.args.includes("--allowedTools"));
+  assert.ok(claudeAssisted.args.some((a) => a.includes("WebFetch") && a.includes("mcp__*")));
+  assert.ok(claudeAssisted.args.includes("--mcp-config"));
+
+  const codexAssisted = buildCliInvocation(codexStatus, "hi", "gpt-6.2-sol", "low", undefined, "assisted");
+  assert.ok(codexAssisted.args.includes("--approve-for-me"));
+
+  const agyAssisted = buildCliInvocation(agyStatus, "hi", "gemini-4-hydrogen-low", "low", undefined, "assisted");
+  assert.ok(agyAssisted.args.includes("--mode"));
+  assert.ok(agyAssisted.args.includes("auto"));
+
+  // Safe: read-only
+  const claudeSafe = buildCliInvocation(claudeStatus, "hi", "haiku", "low", undefined, "safe");
+  assert.ok(!claudeSafe.args.includes("--permission-mode"));
+  assert.ok(claudeSafe.args.includes("--allowedTools"));
+
+  const codexSafe = buildCliInvocation(codexStatus, "hi", undefined, undefined, undefined, "safe");
+  assert.ok(codexSafe.args.includes("--sandbox"));
+  assert.ok(codexSafe.args.includes("read-only"));
+
+  const agySafe = buildCliInvocation(agyStatus, "hi", undefined, undefined, undefined, "safe");
+  assert.ok(agySafe.args.includes("plan"));
+
+  // Autonomous: full bypass
+  const claudeAuto = buildCliInvocation(claudeStatus, "hi", "sonnet", "medium", undefined, "autonomous");
+  assert.ok(claudeAuto.args.includes("bypassPermissions"));
+
+  const codexAuto = buildCliInvocation(codexStatus, "hi", undefined, undefined, undefined, "autonomous");
+  assert.ok(codexAuto.args.includes("--dangerously-bypass-approvals-and-sandbox"));
+
+  const agyAuto = buildCliInvocation(agyStatus, "hi", undefined, undefined, undefined, "autonomous");
+  assert.ok(agyAuto.args.includes("--dangerously-skip-permissions"));
 });
