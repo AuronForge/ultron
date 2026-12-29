@@ -15,18 +15,22 @@ import {
   AgentStreamEvent,
   decideExecutionPlan,
   detectProviders,
+  discoverMcpServers,
   EvaluatorClient,
+  formatMcpAwarenessDirective,
   GuardrailsEngine,
   LeadOrchestrator,
   listAvailableModels,
   loadUltronConfig,
   McpMemoryClient,
+  probeMcpServer,
   ProviderRunner,
   resolveInteractionStyle,
   resolveModelForProvider,
   saveUltronConfig,
   SessionManager,
   TaskRouter,
+  writeUnifiedMcpConfig,
 } from "@ultron/harness";
 
 const C = {
@@ -226,12 +230,18 @@ export async function runUltronTui(
     const activeCount = providers.filter((p) => p.installed).length;
     const branch = getGitBranch(projectRoot);
     const modeLabel = planMode ? `${C.gold}plan${C.reset}` : `${C.cyan}${autonomyMode}${C.reset}`;
+    const mcps = discoverMcpServers(projectRoot);
+    const mcpNames = mcps.slice(0, 3).map((m) => m.name).join(", ");
+    const mcpSummary =
+      mcps.length === 0
+        ? `${C.gray}nenhum${C.reset}`
+        : `${C.green}${mcps.length} ativo(s)${C.reset} ${C.gray}(${mcpNames}${mcps.length > 3 ? `, +${mcps.length - 3}` : ""})${C.reset}`;
 
     console.log("");
     drawCard("◆ ULTRON CLI · by AuronForge v0.4.0", [
       `${C.white}Workspace:${C.reset} ${path.basename(projectRoot)} ${C.gray}(${branch})${C.reset}   ${C.white}Provedores:${C.reset} ${C.green}${activeCount}/${providers.length} ativos${C.reset}`,
-      `${C.white}Ativo:${C.reset}     ${C.sky}${activeProvider.toUpperCase()}${C.reset}${activeModel ? ` (${activeModel})` : ""}   ${C.white}Modo:${C.reset} ${modeLabel}   ${C.white}MCP:${C.reset} ${C.green}ultron-memory-rag${C.reset}`,
-      `${C.gray}Use @arquivo p/ anexar contexto · !<cmd> p/ shell · /shortcuts p/ comandos · Ctrl+C (2x) sair${C.reset}`,
+      `${C.white}Ativo:${C.reset}     ${C.sky}${activeProvider.toUpperCase()}${C.reset}${activeModel ? ` (${activeModel})` : ""}   ${C.white}Modo:${C.reset} ${modeLabel}   ${C.white}MCP:${C.reset} ${mcpSummary}`,
+      `${C.gray}Use @arquivo p/ anexar contexto · !<cmd> p/ shell · /mcp p/ MCP Hub · /shortcuts p/ comandos · Ctrl+C (2x) sair${C.reset}`,
     ]);
     console.log("");
   }
@@ -361,8 +371,12 @@ export async function runUltronTui(
       ? [{ role: "user", content: expandedPrompt, timestamp: new Date().toISOString() }]
       : [...chatHistory, { role: "user", content: expandedPrompt, timestamp: new Date().toISOString() }];
 
+    const mcpHub = writeUnifiedMcpConfig(projectRoot);
+    const mcpDirective = formatMcpAwarenessDirective(mcpHub.servers);
+
     const systemDirective = [
       "Você é o Ultron CLI (estilo Devin CLI), assistente multi-provedor no terminal.",
+      mcpDirective,
       planMode
         ? "MODO PLAN ATIVO: produza um plano estruturado (objetivo, etapas, riscos, arquivos afetados) antes de qualquer implementação."
         : effectiveStyle === "direct"
@@ -405,6 +419,7 @@ export async function runUltronTui(
         cwd: projectRoot,
         model,
         effort: plan.effort,
+        mcpConfigPath: mcpHub.servers.length > 0 ? mcpHub.configPath : undefined,
         guardrails: getGuardrails(),
       });
 
@@ -794,12 +809,37 @@ export async function runUltronTui(
         continue;
       }
 
-      if (trimmed === "/mcp") {
-        drawCard("MCP SERVERS CONECTADOS", [
-          `${C.green}● ultron-memory-rag${C.reset} (Python stdio · ${memory.getDbPath()})`,
-          `  Tools: get_project_context, log_decision, upsert_task, save_checkpoint,`,
-          `         search_memory, prepare_handoff, index_codebase, search_codebase_rag`,
-        ], C.green);
+      if (trimmed === "/mcp" || trimmed.startsWith("/mcp ")) {
+        const sub = trimmed.slice(4).trim().toLowerCase();
+        const mcps = discoverMcpServers(projectRoot);
+        if (mcps.length === 0) {
+          drawCard("MCP HUB · NENHUM SERVIDOR DETECTADO", [
+            `${C.gray}Nenhum MCP encontrado em .mcp.json, ~/.ultron/mcp.json, Claude, Codex ou Antigravity.${C.reset}`,
+            `Use ${C.sky}ultron mcp add <nome> --url http://localhost:PORT/mcp${C.reset} para conectar um servidor rodando.`,
+          ], C.gold);
+          console.log("");
+          continue;
+        }
+        if (sub === "test") {
+          console.log(`${C.cyan}  ◆ Testando ${mcps.length} servidor(es) MCP (stdio + HTTP/SSE)...${C.reset}`);
+          const results = await Promise.all(mcps.map((m) => probeMcpServer(m, projectRoot, 6000)));
+          const lines = results.map((r) => {
+            const dot = r.online ? `${C.green}● ONLINE` : `${C.red}✕ OFFLINE`;
+            const detail = r.online
+              ? `${r.tools.length} tool(s) · ${r.latencyMs}ms`
+              : `${r.error ?? "sem resposta"}`;
+            return `${dot}${C.reset}  ${C.white}${r.name}${C.reset} ${C.gray}[${r.transport} · ${r.source}]${C.reset} — ${detail}`;
+          });
+          drawCard("MCP HUB · DIAGNÓSTICO AO VIVO", lines, C.cyan);
+          console.log("");
+          continue;
+        }
+        const lines = mcps.map((m) => {
+          const endpoint = m.url ? m.url : `${m.command} ${(m.args ?? []).slice(0, 3).join(" ")}`;
+          return `${C.green}●${C.reset} ${C.white}${m.name}${C.reset} ${C.sky}[${m.transport}]${C.reset} ${C.gray}(${m.source}) -> ${endpoint}${C.reset}`;
+        });
+        lines.push(`${C.gray}Dica: digite /mcp test para testar conectividade e listar tools ao vivo.${C.reset}`);
+        drawCard(`MCP HUB (${mcps.length} SERVIDOR(ES) DESCOBERTOS)`, lines, C.green);
         console.log("");
         continue;
       }

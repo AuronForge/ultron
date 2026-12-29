@@ -19,6 +19,7 @@ export interface RunProviderOptions {
   cwd: string;
   model?: string;
   effort?: "low" | "medium" | "high";
+  mcpConfigPath?: string;
   timeoutMs?: number;
   guardrails?: GuardrailsEngine;
 }
@@ -42,10 +43,14 @@ function buildCliInvocation(
   status: ProviderStatus,
   prompt: string,
   model?: string,
-  effort?: "low" | "medium" | "high"
+  effort?: "low" | "medium" | "high",
+  mcpConfigPath?: string
 ): { args: string[]; stdin?: string } {
   if (status.provider === "claude") {
-    const args = model ? ["--model", model, "-p"] : ["-p"];
+    const args: string[] = [];
+    if (model) args.push("--model", model);
+    if (mcpConfigPath) args.push("--mcp-config", mcpConfigPath);
+    args.push("-p");
     return { args, stdin: prompt };
   }
   if (status.provider === "codex") {
@@ -88,7 +93,13 @@ export class ProviderRunner {
 
     const guard = options.guardrails ?? new GuardrailsEngine();
     const { text: safePrompt, redactionsCount } = guard.sanitizeForExternalProvider(prompt);
-    const { args: cliArgs, stdin } = buildCliInvocation(status, safePrompt, options.model, options.effort);
+    const { args: cliArgs, stdin } = buildCliInvocation(
+      status,
+      safePrompt,
+      options.model,
+      options.effort,
+      options.mcpConfigPath
+    );
     const timeout = options.timeoutMs ?? guard.getConfig().subagentTimeoutMs;
     const start = Date.now();
 
@@ -149,7 +160,13 @@ export class ProviderRunner {
 
     const guard = options.guardrails ?? new GuardrailsEngine();
     const { text: safePrompt, redactionsCount } = guard.sanitizeForExternalProvider(prompt);
-    const { args: cliArgs, stdin } = buildCliInvocation(status, safePrompt, options.model, options.effort);
+    const { args: cliArgs, stdin } = buildCliInvocation(
+      status,
+      safePrompt,
+      options.model,
+      options.effort,
+      options.mcpConfigPath
+    );
     const timeout = options.timeoutMs ?? guard.getConfig().subagentTimeoutMs;
     const start = Date.now();
     const isWinCmd =

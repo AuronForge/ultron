@@ -7,6 +7,7 @@ export * from "./router.js";
 export * from "./providers.js";
 export * from "./provider-setup.js";
 export * from "./models.js";
+export * from "./mcp-hub.js";
 export * from "./memory-client.js";
 export * from "./sessions.js";
 export * from "./evaluator-client.js";

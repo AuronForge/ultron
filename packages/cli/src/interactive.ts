@@ -3,6 +3,7 @@ import readline from "node:readline/promises";
 import { InteractionStyle, ProviderId } from "@ultron/shared";
 import {
   EvaluatorClient,
+  formatMcpAwarenessDirective,
   GuardrailsEngine,
   loadUltronConfig,
   McpMemoryClient,
@@ -10,6 +11,7 @@ import {
   resolveInteractionStyle,
   resolveModelForProvider,
   TaskRouter,
+  writeUnifiedMcpConfig,
 } from "@ultron/harness";
 
 interface ChatTurn {
@@ -128,7 +130,14 @@ export async function runInteractiveChat(options: InteractiveChatOptions): Promi
       }
     }
 
-    const prompt = buildConversationalPrompt(history, style, projectContextMarkdown);
+    const mcpHub = writeUnifiedMcpConfig(options.projectRoot);
+    const mcpNotice = formatMcpAwarenessDirective(mcpHub.servers);
+    const prompt = [
+      mcpNotice,
+      buildConversationalPrompt(history, style, projectContextMarkdown),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
     const providersToTry: ProviderId[] = [
       activeProvider,
       ...fallbackOrder.filter((p) => p !== activeProvider),
@@ -145,6 +154,7 @@ export async function runInteractiveChat(options: InteractiveChatOptions): Promi
       const res = await runner.runAsync(prov, prompt, {
         cwd: options.projectRoot,
         model,
+        mcpConfigPath: mcpHub.servers.length > 0 ? mcpHub.configPath : undefined,
         guardrails,
       });
 

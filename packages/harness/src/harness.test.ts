@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -8,6 +9,15 @@ import { loadUltronConfig, saveUltronConfig } from "./config.js";
 import { decideExecutionPlan } from "./pre-router.js";
 import { GuardrailsEngine } from "./guardrails.js";
 import { parseJudgeJsonScore, selectCrossModelJudge } from "./judge.js";
+import {
+  addMcpServerToRegistry,
+  callMcpServerTool,
+  discoverMcpServers,
+  parseCodexMcpToml,
+  probeMcpServer,
+  removeMcpServerFromRegistry,
+  writeUnifiedMcpConfig,
+} from "./mcp-hub.js";
 import { listAvailableModels, resolveModelForProvider } from "./models.js";
 import { resolveDagWaves } from "./orchestrator.js";
 import { getProviderSetupGuides } from "./provider-setup.js";
@@ -254,5 +264,159 @@ test("decideExecutionPlan selects provider, model tier, effort, and mode before 
     assert.equal(testQ.effort, "medium");
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("MCP Hub discovers stdio & HTTP/SSE servers across providers with proper precedence", () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "ultron-home-"));
+  const tmpProj = fs.mkdtempSync(path.join(os.tmpdir(), "ultron-proj-"));
+  try {
+    // Codex TOML
+    fs.mkdirSync(path.join(tmpHome, ".codex"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpHome, ".codex", "config.toml"),
+      `[mcp_servers.codex-http]\nurl = "http://127.0.0.1:9001/mcp"\n\n[mcp_servers.shared-srv]\ncommand = "python"\nargs = ["-m", "from_codex"]\n`,
+      "utf8"
+    );
+
+    // Antigravity mcp_config.json (with serverUrl)
+    fs.mkdirSync(path.join(tmpHome, ".gemini", "antigravity"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpHome, ".gemini", "antigravity", "mcp_config.json"),
+      JSON.stringify({
+        mcpServers: {
+          minerva: { serverUrl: "http://127.0.0.1:8787/sse" },
+        },
+      }),
+      "utf8"
+    );
+
+    // Ultron global registry via helper
+    addMcpServerToRegistry(tmpProj, {
+      name: "shared-srv",
+      url: "http://127.0.0.1:7777/mcp",
+      scope: "global",
+      homeDir: tmpHome,
+    });
+
+    // Project .mcp.json
+    fs.writeFileSync(
+      path.join(tmpProj, ".mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          "ultron-memory-rag": { command: "python", args: ["-m", "ultron_memory.mcp_server"] },
+        },
+      }),
+      "utf8"
+    );
+
+    const discovered = discoverMcpServers(tmpProj, { homeDir: tmpHome });
+    const byName = new Map(discovered.map((s) => [s.name, s]));
+
+    assert.equal(byName.get("codex-http")?.transport, "http");
+    assert.equal(byName.get("minerva")?.transport, "sse");
+    assert.equal(byName.get("minerva")?.source, "antigravity");
+    // Ultron global overrides Codex for shared-srv
+    assert.equal(byName.get("shared-srv")?.source, "ultron-global");
+    assert.equal(byName.get("shared-srv")?.transport, "http");
+    assert.equal(byName.get("ultron-memory-rag")?.transport, "stdio");
+
+    // Unified config written
+    const unified = writeUnifiedMcpConfig(tmpProj, { homeDir: tmpHome });
+    assert.ok(fs.existsSync(unified.configPath));
+    const parsedUnified = JSON.parse(fs.readFileSync(unified.configPath, "utf8"));
+    assert.equal(parsedUnified.mcpServers.minerva.type, "sse");
+    assert.equal(parsedUnified.mcpServers.minerva.url, "http://127.0.0.1:8787/sse");
+
+    // Removal from registry
+    const rm = removeMcpServerFromRegistry(tmpProj, "shared-srv", "global", tmpHome);
+    assert.equal(rm.removed, true);
+
+    // Direct TOML parser check
+    const tomlParsed = parseCodexMcpToml(
+      `[mcp_servers.alpha]\ncommand = "node"\nargs = ["server.js", "--port", "3000"]\n`,
+      "config.toml"
+    );
+    assert.equal(tomlParsed.length, 1);
+    assert.deepEqual(tomlParsed[0].args, ["server.js", "--port", "3000"]);
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+    fs.rmSync(tmpProj, { recursive: true, force: true });
+  }
+});
+
+test("MCP Hub probes and invokes tools on an already-running HTTP MCP server", async () => {
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      const msg = JSON.parse(body || "{}");
+      res.setHeader("Content-Type", "application/json");
+      res.setHeader("Mcp-Session-Id", "sess-test-1");
+      if (msg.method === "initialize") {
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: {
+              protocolVersion: "2024-11-05",
+              serverInfo: { name: "mock-minerva", version: "1.0.0" },
+              capabilities: { tools: {} },
+            },
+          })
+        );
+      } else if (msg.method === "tools/list") {
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: {
+              tools: [{ name: "ping_minerva", description: "Health check tool" }],
+            },
+          })
+        );
+      } else if (msg.method === "tools/call") {
+        res.end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: msg.id,
+            result: { content: [{ type: "text", text: `pong:${msg.params?.arguments?.who ?? ""}` }] },
+          })
+        );
+      } else {
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: msg.id ?? null, result: {} }));
+      }
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const addr = server.address();
+  const port = typeof addr === "object" && addr ? addr.port : 0;
+
+  try {
+    const entry = {
+      name: "mock-minerva",
+      transport: "http" as const,
+      source: "ultron-global" as const,
+      sourcePath: "test",
+      enabled: true,
+      url: `http://127.0.0.1:${port}/mcp`,
+    };
+    const probe = await probeMcpServer(entry, process.cwd(), 4000);
+    assert.equal(probe.online, true);
+    assert.equal(probe.serverInfo?.name, "mock-minerva");
+    assert.equal(probe.tools.length, 1);
+    assert.equal(probe.tools[0].name, "ping_minerva");
+
+    const callRes = (await callMcpServerTool(
+      entry,
+      "ping_minerva",
+      { who: "ultron" },
+      process.cwd(),
+      4000
+    )) as { content: Array<{ text: string }> };
+    assert.equal(callRes.content[0].text, "pong:ultron");
+  } finally {
+    server.close();
   }
 });
