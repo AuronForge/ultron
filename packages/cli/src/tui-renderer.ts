@@ -300,6 +300,7 @@ export const SLASH_COMMANDS_CATALOG: string[] = [
   "/resume ",
   "/new",
   "/status",
+  "/providers",
   "/models",
   "/agents",
   "/handoff ",

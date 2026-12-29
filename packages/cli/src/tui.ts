@@ -654,6 +654,28 @@ export async function runUltronTui(
         continue;
       }
 
+      if (trimmed === "/providers" || trimmed === "/provider") {
+        const statuses = detectProviders();
+        const lines = statuses.map((s) => {
+          const badge = s.installed ? `${C.green}● ATIVO` : `${C.red}✕ OFFLINE`;
+          const isCurrent = s.provider === activeProvider ? ` ${C.cyan}[em uso]${C.reset}` : "";
+          const isPinned =
+            pinnedProvider === s.provider
+              ? ` ${C.gold}(fixado)${C.reset}`
+              : !pinnedProvider && s.provider === activeProvider
+                ? ` ${C.dim}(auto-route)${C.reset}`
+                : "";
+          const detail = s.installed
+            ? `${C.gray}${s.cliName}${s.version ? ` v${s.version}` : ""}${C.reset}`
+            : `${C.gray}${s.installHint}${C.reset}`;
+          return `${badge}${C.reset}  ${C.white}${s.displayName}${C.reset} (${s.provider})${isCurrent}${isPinned} — ${detail}`;
+        });
+        lines.push(`${C.gray}Para trocar: /trocar <auto|claude|codex|gemini>  ou  /provider <auto|claude|codex|gemini>${C.reset}`);
+        drawCard("PROVEDORES DISPONÍVEIS", lines, C.sky);
+        console.log("");
+        continue;
+      }
+
       if (trimmed.startsWith("/provider ") || trimmed.startsWith("/trocar ")) {
         const next = trimmed.split(/\s+/)[1] as ProviderId;
         if (["claude", "codex", "gemini"].includes(next)) {
