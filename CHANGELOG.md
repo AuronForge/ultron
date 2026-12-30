@@ -16,6 +16,9 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
   - `.github/workflows/cd-production.yml` (**Produção** · `main` e tags `v*.*.*`): Quality Gate completo multi-SO + **GitHub Release automatizado** com extração de notas do `CHANGELOG.md` e tarballs anexados (sem publish em registry externo).
   - Scripts reutilizáveis em `scripts/ci/` (`check-commits.mjs`, `check-secrets.mjs`, `check-versions.mjs`, `smoke-e2e.mjs`, `extract-release-notes.mjs`), comando local `npm run ci:check` e template de PR em `.github/pull_request_template.md`.
 
+### Fixed
+- **Permissões MCP e escrita no Gemini / Antigravity (`agy.exe`) em modo headless (`packages/harness/src/runner.ts`):** no modo `assisted`, passa `--settings '{"permissions":{"allow":["read_file","write_file","edit_file","web_fetch","web_search","run_command","mcp(<servidor>/*)", ...]}}'` para todos os servidores descobertos pelo MCP Hub (`minerva`, `ultron-memory-rag`, `ultron-meta-harness`), eliminando bloqueios headless.
+
 ---
 
 ## [1.2.1] — 2026-12-29

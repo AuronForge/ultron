@@ -479,9 +479,27 @@ test("buildCliInvocation maps autonomyMode to provider permission flags for Clau
   assert.ok(codexAssisted.args.includes("--skip-git-repo-check"));
   assert.ok(codexAssisted.args.includes("--approve-for-me"));
 
-  const agyAssisted = buildCliInvocation(agyStatus, "hi", "gemini-4-hydrogen-low", "low", undefined, "assisted");
+  const agyAssisted = buildCliInvocation(
+    agyStatus,
+    "hi",
+    "gemini-4-hydrogen-low",
+    "low",
+    undefined,
+    "assisted",
+    ["minerva", "ultron-memory-rag"]
+  );
   assert.ok(agyAssisted.args.includes("--mode"));
   assert.ok(agyAssisted.args.includes("auto"));
+  assert.ok(agyAssisted.args.includes("--settings"));
+  assert.ok(
+    agyAssisted.args.some(
+      (a) =>
+        a.includes("write_file") &&
+        a.includes("edit_file") &&
+        a.includes("mcp(minerva/*)") &&
+        a.includes("mcp(ultron-memory-rag/*)")
+    )
+  );
 
   // Safe: read-only
   const claudeSafe = buildCliInvocation(claudeStatus, "hi", "haiku", "low", undefined, "safe");

@@ -174,6 +174,20 @@ export function buildCliInvocation(
     args.push("--dangerously-skip-permissions");
   } else if (autonomyMode === "assisted") {
     args.push("--mode", "auto");
+    const mcpAllows = mcpServerNames
+      .map((n) => n.trim())
+      .filter(Boolean)
+      .map((n) => `mcp(${n}/*)`);
+    const agyAllows = [
+      "read_file",
+      "write_file",
+      "edit_file",
+      "web_fetch",
+      "web_search",
+      "run_command",
+      ...mcpAllows,
+    ];
+    args.push("--settings", JSON.stringify({ permissions: { allow: agyAllows } }));
   } else {
     args.push("--mode", "plan");
   }
