@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -376,6 +377,36 @@ export function setTerminalTitle(title: string): void {
 }
 
 /**
+ * Plays a subtle, non-blocking completion sound when a chat turn or subagent finishes.
+ * Emits standard terminal BEL (`\x07`) and, on Windows, triggers the native system notification chime.
+ */
+export function playCompletionSound(kind: "done" | "error" = "done", enabled = true): boolean {
+  if (!enabled) return false;
+  if (stdout.isTTY) {
+    stdout.write("\x07");
+  }
+  if (process.platform === "win32") {
+    try {
+      const soundMethod = kind === "error" ? "Hand" : "Asterisk";
+      const child = spawn(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `[System.Media.SystemSounds]::${soundMethod}.Play(); Start-Sleep -Milliseconds 350`,
+        ],
+        { stdio: "ignore", windowsHide: true, detached: true }
+      );
+      child.unref();
+    } catch {
+      // Fallback to terminal BEL already written above
+    }
+  }
+  return true;
+}
+
+/**
  * Extracts the last fenced code block from a Markdown response (for `/copy code`).
  */
 export function extractLastCodeBlock(markdown: string): string | null {
@@ -463,6 +494,7 @@ export const SLASH_MENU_ITEMS: SlashMenuEntry[] = [
   { command: "/diff", description: "Visualizar alterações Git coloridas no repo", category: "Git" },
   { command: "/copy", description: "Copiar última resposta do Ultron para clipboard", category: "Utilitário" },
   { command: "/copy code", description: "Copiar apenas o último bloco de código", category: "Utilitário" },
+  { command: "/sound", description: "Ativar/desativar alerta sonoro ao concluir respostas", category: "Utilitário" },
   { command: "/paste", description: "Entrar no modo multi-linha para colar textos longos", category: "Utilitário" },
   { command: "/resume", description: "Retomar sessão anterior com seletor ↑/↓", category: "Sessão" },
   { command: "/shortcuts", description: "Mostrar guia completo de atalhos", category: "Ajuda" },
@@ -542,6 +574,10 @@ export const SLASH_COMMANDS_CATALOG: string[] = [
   "/diff",
   "/copy",
   "/copy code",
+  "/sound",
+  "/sound on",
+  "/sound off",
+  "/sound test",
   "/menu",
   "/usage",
   "/quota",

@@ -8,6 +8,9 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [Unreleased]
 
+### Added
+- **Alerta sonoro ao concluir respostas e subagentes (`packages/cli`):** emite sinal sonoro discreto (BEL `\x07` + som nativo de notificação do Windows sem bloquear o terminal) ao finalizar um turno ou subagente em background, com controle via **`/sound [on|off|test]`**.
+
 ---
 
 ## [1.2.1] — 2026-12-29

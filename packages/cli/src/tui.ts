@@ -44,6 +44,7 @@ import {
   formatToolActivityLine,
   formatTurnFooter,
   loadCliHistory,
+  playCompletionSound,
   renderCard,
   renderColoredGitDiff,
   renderMarkdownResponse,
@@ -188,6 +189,7 @@ export async function runUltronTui(
   let autonomyMode: AutonomyMode = initialCfg.autonomyMode;
   let interactionStyle: InteractionStyle = initialCfg.interactionStyle;
   let planMode = false;
+  let soundEnabled = true;
   let pinnedProvider: ProviderId | undefined = undefined;
   let pinnedModel: string | undefined = undefined;
   let activeProvider: ProviderId = initialCfg.defaultProvider ?? "claude";
@@ -540,6 +542,7 @@ export async function runUltronTui(
         const elapsed = ((Date.now() - start) / 1000).toFixed(1);
         lastAssistantOutput = res.output;
         setIdleTitle();
+        playCompletionSound("done", soundEnabled);
         console.log("");
         console.log(renderMarkdownResponse(res.output));
         console.log("");
@@ -590,6 +593,7 @@ export async function runUltronTui(
         );
       } else {
         setIdleTitle();
+        playCompletionSound("error", soundEnabled);
         console.log(`${C.red}  ✕ Nenhum provedor respondeu: ${res.stderr || res.output}${C.reset}\n`);
       }
     }
@@ -817,6 +821,30 @@ export async function runUltronTui(
           `defaultProvider:  ${C.sky}${cfg.defaultProvider ?? "auto (router)"}${C.reset}`,
         ], C.cyan);
         console.log("");
+        continue;
+      }
+
+      if (trimmed === "/sound" || trimmed.startsWith("/sound ")) {
+        const arg = trimmed.slice(6).trim().toLowerCase();
+        if (arg === "on") {
+          soundEnabled = true;
+          playCompletionSound("done", true);
+          console.log(`${C.green}✓ Alerta sonoro ativado.${C.reset}\n`);
+        } else if (arg === "off") {
+          soundEnabled = false;
+          console.log(`${C.gray}✓ Alerta sonoro desativado.${C.reset}\n`);
+        } else if (arg === "test") {
+          playCompletionSound("done", true);
+          console.log(`${C.cyan}♪ Som de teste emitido.${C.reset}\n`);
+        } else {
+          soundEnabled = !soundEnabled;
+          if (soundEnabled) playCompletionSound("done", true);
+          console.log(
+            soundEnabled
+              ? `${C.green}✓ Alerta sonoro ativado (use /sound off para silenciar).${C.reset}\n`
+              : `${C.gray}✓ Alerta sonoro desativado (use /sound on para reativar).${C.reset}\n`
+          );
+        }
         continue;
       }
 
@@ -1287,6 +1315,7 @@ export async function runUltronTui(
                 : `Erro após ${(rec.durationMs / 1000).toFixed(1)}s`
             );
             const icon = res.ok ? `${C.green}✓` : `${C.red}✕`;
+            playCompletionSound(res.ok ? "done" : "error", soundEnabled);
             console.log(
               `\n  ${icon} [Subagente ${subId} · ${subPlan.provider.toUpperCase()}] ${res.ok ? "concluído" : "falhou"} em ${(rec.durationMs / 1000).toFixed(1)}s — use /agents para inspecionar.${C.reset}`
             );

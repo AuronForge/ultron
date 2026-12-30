@@ -12,6 +12,7 @@ import {
   formatTurnFooter,
   highlightCodeLine,
   loadCliHistory,
+  playCompletionSound,
   renderCard,
   renderColoredGitDiff,
   renderMarkdownResponse,
@@ -230,4 +231,6 @@ test("extractLastCodeBlock, renderColoredGitDiff, formatGitNumstatSummary, and S
   assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/diff"));
   assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/copy code"));
   assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/status"));
+  assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/sound"));
+  assert.equal(playCompletionSound("done", false), false);
 });
