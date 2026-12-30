@@ -52,11 +52,44 @@ export function isQuotaError(text: string): boolean {
 export function summarizeToolInput(toolName: string, input: unknown): string | undefined {
   if (!input || typeof input !== "object" || Array.isArray(input)) return undefined;
   const obj = input as Record<string, unknown>;
-  const preferredKeys = ["url", "file_path", "path", "command", "query", "pattern", "title", "name", "prompt"];
+
+  // Special case: MCP call_mcp_tool (ServerName + ToolName)
+  if (typeof obj.ServerName === "string" && typeof obj.ToolName === "string") {
+    return `${obj.ServerName} · ${obj.ToolName}`;
+  }
+
+  const preferredKeys = [
+    "CommandLine",
+    "command",
+    "Path",
+    "file_path",
+    "TargetFile",
+    "AbsolutePath",
+    "DirectoryPath",
+    "SearchPath",
+    "path",
+    "Url",
+    "url",
+    "Query",
+    "query",
+    "Pattern",
+    "pattern",
+    "focus",
+    "title",
+    "name",
+    "prompt",
+  ];
   for (const key of preferredKeys) {
     if (typeof obj[key] === "string" && obj[key].trim().length > 0) {
-      const val = obj[key].trim().replace(/\s+/g, " ");
-      return val.length > 68 ? `${val.slice(0, 65)}...` : val;
+      let val = obj[key].trim().replace(/\s+/g, " ");
+      // Shorten long absolute Windows/POSIX paths to the last 3 segments for crisp readability
+      if (/^(?:[A-Za-z]:\\|\/)/.test(val) && val.length > 52) {
+        const parts = val.replace(/\\/g, "/").split("/").filter(Boolean);
+        if (parts.length > 3) {
+          val = `…/${parts.slice(-3).join("/")}`;
+        }
+      }
+      return val.length > 72 ? `${val.slice(0, 69)}...` : val;
     }
   }
   const firstStr = Object.values(obj).find((v) => typeof v === "string" && v.trim().length > 0) as
@@ -64,7 +97,7 @@ export function summarizeToolInput(toolName: string, input: unknown): string | u
     | undefined;
   if (firstStr) {
     const clean = firstStr.trim().replace(/\s+/g, " ");
-    return clean.length > 68 ? `${clean.slice(0, 65)}...` : clean;
+    return clean.length > 72 ? `${clean.slice(0, 69)}...` : clean;
   }
   void toolName;
   return undefined;
@@ -130,10 +163,19 @@ export function parseAgyStreamJsonLine(line: string): {
       const su = msg.step_update as Record<string, unknown>;
       const stepType = typeof su.step_type === "string" ? su.step_type : "";
       if (su.state === "ACTIVE" && stepType && !["user_input", "agent_response", "thinking"].includes(stepType)) {
+        const toolInfo =
+          su.tool_info && typeof su.tool_info === "object"
+            ? (su.tool_info as Record<string, unknown>)
+            : undefined;
         const toolName =
-          typeof su.tool_name === "string" && su.tool_name ? su.tool_name : stepType;
-        const detail = summarizeToolInput(toolName, su.tool_input ?? su.args ?? su.input);
-        toolUses.push({ toolName, detail });
+          (typeof su.tool_name === "string" && su.tool_name) ||
+          (typeof toolInfo?.name === "string" && toolInfo.name) ||
+          stepType;
+        if (toolName !== "update_steps" && toolName !== "update_focus") {
+          const params = toolInfo?.parameters ?? su.tool_input ?? su.args ?? su.input;
+          const detail = summarizeToolInput(toolName, params);
+          toolUses.push({ toolName, detail });
+        }
       }
       if (typeof su.text_delta === "string" && su.text_delta) {
         assistantText = su.text_delta;

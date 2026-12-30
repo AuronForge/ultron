@@ -576,12 +576,38 @@ test("parseClaudeStreamJsonLine extracts live tool_use events and final result t
 
   const agyStep = JSON.stringify({
     event: "step_update",
-    step_update: { step_index: 2, state: "ACTIVE", step_type: "write_file", tool_input: { path: "vite.config.ts" } },
+    step_update: {
+      step_index: 2,
+      state: "ACTIVE",
+      step_type: "tool",
+      tool_name: "read_file",
+      tool_info: {
+        name: "read_file",
+        parameters: { Path: "D:\\workspace\\git\\projetos\\Ultron\\package.json" },
+      },
+    },
   });
   const parsedAgyStep = parseAgyStreamJsonLine(agyStep);
   assert.equal(parsedAgyStep.toolUses.length, 1);
-  assert.equal(parsedAgyStep.toolUses[0].toolName, "write_file");
-  assert.equal(parsedAgyStep.toolUses[0].detail, "vite.config.ts");
+  assert.equal(parsedAgyStep.toolUses[0].toolName, "read_file");
+  assert.equal(parsedAgyStep.toolUses[0].detail, "D:\\workspace\\git\\projetos\\Ultron\\package.json");
+
+  const agyCmdStep = JSON.stringify({
+    event: "step_update",
+    step_update: {
+      step_index: 3,
+      state: "ACTIVE",
+      step_type: "tool",
+      tool_name: "run_command",
+      tool_info: {
+        name: "run_command",
+        parameters: { CommandLine: "npm run build" },
+      },
+    },
+  });
+  const parsedAgyCmd = parseAgyStreamJsonLine(agyCmdStep);
+  assert.equal(parsedAgyCmd.toolUses[0].toolName, "run_command");
+  assert.equal(parsedAgyCmd.toolUses[0].detail, "npm run build");
 
   const agyRes = JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "Migração Vite concluída!" } });
   assert.equal(parseAgyStreamJsonLine(agyRes).finalResult, "Migração Vite concluída!");
