@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { stdin, stdout } from "node:process";
 import { emitKeypressEvents, Key } from "node:readline";
+import { PassThrough } from "node:stream";
 import { redactSecrets } from "@ultron/shared";
 
 export const ANSI = {
@@ -24,7 +25,7 @@ export const ANSI = {
   codeBg: "\x1b[48;2;18;24;36m",
 };
 
-const ANSI_REGEX = /\x1b\[[0-9;]*m/g;
+const ANSI_REGEX = /\x1b\[[0-9;]*m|\x1b\]8;;[^\x07]*\x07/g;
 
 export function stripAnsi(str: string): string {
   return str.replace(ANSI_REGEX, "");
@@ -127,7 +128,7 @@ export function renderWelcomeBanner(info: BannerInfo): string {
     `${emblem[2]}  ${meta[2]}`,
     "",
     `  ${ANSI.slate}MCP Hub:${ANSI.reset} ${mcpPreview}`,
-    `  ${ANSI.dim}Dicas: @arquivo anexar · !<cmd> shell · /mcp Hub · /shortcuts comandos · Ctrl+C (2x) sair${ANSI.reset}`,
+    `  ${ANSI.dim}Dicas: Shift+Enter quebra linha · @arquivo · !<cmd> · /menu · Ctrl+C (2x) sair${ANSI.reset}`,
     renderRule(ANSI.slate),
   ];
 
@@ -468,6 +469,144 @@ export const SLASH_MENU_ITEMS: SlashMenuEntry[] = [
   { command: "/shortcuts", description: "Mostrar guia completo de atalhos", category: "Ajuda" },
 ];
 
+export interface MultilineInputController {
+  stream: PassThrough & { isTTY?: boolean; setRawMode?: (mode: boolean) => unknown };
+  expandPastedBlocks: (text: string) => string;
+  clearPastedBlocks: () => void;
+  setSuspended: (suspended: boolean) => void;
+  dispose: () => void;
+}
+
+const PASTE_START = "\x1b[200~";
+const PASTE_END = "\x1b[201~";
+
+/**
+ * Wraps `process.stdin` to enable Git Bash / Windows Terminal native multi-line editing:
+ * - Bracketed Paste Mode (`\x1b[?2004h`): multi-line pastes collapse into `[Pasted #1 · N linhas]`
+ *   (Claude Code style) and expand back to full multi-line text on Enter without premature submit.
+ * - `Shift+Enter` (`\x1b[13;2u` / `\x1b[27;2;13~`), `Alt+Enter` (`\x1b\r`), and `Ctrl+J` (`\n`)
+ *   translate cleanly into `\` + Enter for instant `... ` multi-line continuation.
+ */
+export function createMultilineInputController(
+  source: NodeJS.ReadableStream & { isTTY?: boolean; setRawMode?: (mode: boolean) => unknown } = stdin
+): MultilineInputController {
+  const pt = new PassThrough() as PassThrough & {
+    isTTY?: boolean;
+    setRawMode?: (mode: boolean) => unknown;
+  };
+  pt.isTTY = source.isTTY;
+  if (typeof source.setRawMode === "function") {
+    pt.setRawMode = (mode: boolean) => source.setRawMode!(mode);
+  }
+
+  const pastedBlocks = new Map<string, string>();
+  let pasteSeq = 0;
+  let inPaste = false;
+  let pasteBuf = "";
+  let suspended = false;
+
+  const flushPaste = (raw: string): void => {
+    const normalized = raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    const lines = normalized.split("\n");
+    if (lines.length > 1 || normalized.length > 180) {
+      pasteSeq++;
+      const label =
+        lines.length > 1
+          ? `[Pasted #${pasteSeq} · ${lines.length} linhas]`
+          : `[Pasted #${pasteSeq} · ${normalized.length} chars]`;
+      pastedBlocks.set(label, normalized);
+      pt.write(label, "utf8");
+    } else {
+      pt.write(normalized, "utf8");
+    }
+  };
+
+  const transformNormalChunk = (chunkStr: string): string => {
+    // Shift+Enter sequences: CSI u (`\x1b[13;2u`), xterm modifyOtherKeys (`\x1b[27;2;13~`),
+    // and mintty/application keypad variants -> `\` + `\r` (continuation)
+    let out = chunkStr
+      .replace(/\x1b\[13;2u/g, "\\\r")
+      .replace(/\x1b\[27;2;13~/g, "\\\r")
+      .replace(/\x1b\[13;2~/g, "\\\r");
+
+    // Standalone Ctrl+J (`\n` not part of `\r\n`) in TTY mode -> `\` + `\r`
+    if (source.isTTY && out === "\n") {
+      out = "\\\r";
+    }
+    return out;
+  };
+
+  const onData = (buf: Buffer | string): void => {
+    if (suspended) return;
+    let text = typeof buf === "string" ? buf : buf.toString("utf8");
+
+    while (text.length > 0) {
+      if (inPaste) {
+        const endIdx = text.indexOf(PASTE_END);
+        if (endIdx === -1) {
+          pasteBuf += text;
+          return;
+        }
+        pasteBuf += text.slice(0, endIdx);
+        inPaste = false;
+        flushPaste(pasteBuf);
+        pasteBuf = "";
+        text = text.slice(endIdx + PASTE_END.length);
+      } else {
+        const startIdx = text.indexOf(PASTE_START);
+        if (startIdx === -1) {
+          pt.write(transformNormalChunk(text), "utf8");
+          return;
+        }
+        if (startIdx > 0) {
+          pt.write(transformNormalChunk(text.slice(0, startIdx)), "utf8");
+        }
+        inPaste = true;
+        pasteBuf = "";
+        text = text.slice(startIdx + PASTE_START.length);
+      }
+    }
+  };
+
+  const onEnd = (): void => {
+    pt.end();
+  };
+
+  if (stdout.isTTY) {
+    // Enable Bracketed Paste (`?2004h`), xterm modifyOtherKeys level 1 (`>4;1m` for Git Bash mintty),
+    // and Kitty keyboard disambiguate (`>1u` for Windows Terminal / modern terminals) so Shift+Enter is distinct from Enter.
+    stdout.write("\x1b[?2004h\x1b[>4;1m\x1b[>1u");
+  }
+  source.on("data", onData);
+  source.on("end", onEnd);
+
+  return {
+    stream: pt,
+    expandPastedBlocks(inputText: string): string {
+      let result = inputText;
+      for (const [token, content] of pastedBlocks.entries()) {
+        if (result.includes(token)) {
+          result = result.split(token).join(content);
+        }
+      }
+      return result;
+    },
+    clearPastedBlocks(): void {
+      pastedBlocks.clear();
+    },
+    setSuspended(next: boolean): void {
+      suspended = next;
+    },
+    dispose(): void {
+      source.off("data", onData);
+      source.off("end", onEnd);
+      if (stdout.isTTY) {
+        stdout.write("\x1b[<u\x1b[>4;0m\x1b[?2004l");
+      }
+    },
+  };
+}
+
 const CODE_KEYWORDS = new Set([
   "const", "let", "var", "function", "return", "export", "import", "from", "default",
   "async", "await", "if", "else", "for", "while", "switch", "case", "break", "continue",
@@ -602,16 +741,22 @@ export function createTuiCompleter(workspaceDirs: string[]) {
   };
 }
 
+export function formatOsc8Link(label: string, url: string, style = `${ANSI.underline}${ANSI.sky}`): string {
+  const safeUrl = url.trim();
+  return `\x1b]8;;${safeUrl}\x07${style}${label}${ANSI.reset}\x1b]8;;\x07`;
+}
+
 function formatInlineMarkdown(text: string): string {
   let out = text;
   // Inline code `...`
   out = out.replace(/`([^`]+)`/g, (_m, code: string) => `${ANSI.sky}${code}${ANSI.reset}`);
   // Bold **...**
   out = out.replace(/\*\*([^*]+)\*\*/g, (_m, bold: string) => `${ANSI.bold}${ANSI.white}${bold}${ANSI.reset}`);
-  // Links [label](url)
+  // Links [label](url) -> real OSC 8 clickable hyperlinks (works for https:// and file:///)
   out = out.replace(
     /\[([^\]]+)\]\(([^)]+)\)/g,
-    (_m, label: string, url: string) => `${ANSI.underline}${ANSI.sky}${label}${ANSI.reset} ${ANSI.dim}(${url})${ANSI.reset}`
+    (_m, label: string, url: string) =>
+      `${formatOsc8Link(label, url)} ${ANSI.dim}(${formatOsc8Link(url, url, ANSI.dim)})${ANSI.reset}`
   );
   return out;
 }

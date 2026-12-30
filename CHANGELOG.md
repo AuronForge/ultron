@@ -9,6 +9,10 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 ## [Unreleased]
 
 ### Added
+- **Quebra de linha nativa (`Shift+Enter`), Bracketed Paste e Hyperlinks OSC 8 (`packages/cli`):**
+  - `Shift+Enter` (via xterm `modifyOtherKeys` + Kitty CSI u) e `Ctrl+J` inserem quebra de linha real (`... `) no Git Bash e Windows Terminal.
+  - **Bracketed Paste Mode (`\x1b[?2004h`):** colar textos multi-linha colapsa para `[Pasted #1 · N linhas]` e expande automaticamente ao apertar `Enter`.
+  - **Hyperlinks OSC 8 reais** em links Markdown (`https://` e `file:///`) para Ctrl+Clique abrir URLs e pastas corretamente.
 - **Esteira CI/CD GitHub Actions (GitFlow 4 ambientes + Quality Gates):**
   - `.github/workflows/ci-dev.yml` (**Desenvolvimento** · `feature/*`, `fix/*`, `docs/*`): Semantic Commits + padrão de branch, DLP Secret Scanner, sincronização de versões, build TS, `lint:js`, Python `compileall` + Ruff e testes unitários TS + Python.
   - `.github/workflows/ci-quality.yml` (**Quality** · `develop`): matriz `ubuntu-latest` + `windows-latest` + **Smoke Test E2E** da CLI e dos 2 servidores MCP via JSON-RPC 2.0.
