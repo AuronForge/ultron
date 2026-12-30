@@ -19,7 +19,7 @@ import {
   writeUnifiedMcpConfig,
 } from "./mcp-hub.js";
 import { listAvailableModels, resolveModelForProvider } from "./models.js";
-import { buildCliInvocation, parseClaudeStreamJsonLine } from "./runner.js";
+import { buildCliInvocation, parseAgyStreamJsonLine, parseClaudeStreamJsonLine } from "./runner.js";
 import { resolveDagWaves } from "./orchestrator.js";
 import { getProviderSetupGuides } from "./provider-setup.js";
 import { TaskRouter } from "./router.js";
@@ -565,4 +565,16 @@ test("parseClaudeStreamJsonLine extracts live tool_use events and final result t
   const resultLine = JSON.stringify({ type: "result", result: "Artefato publicado com sucesso!" });
   const parsedResult = parseClaudeStreamJsonLine(resultLine);
   assert.equal(parsedResult.finalResult, "Artefato publicado com sucesso!");
+
+  const agyStep = JSON.stringify({
+    event: "step_update",
+    step_update: { step_index: 2, state: "ACTIVE", step_type: "write_file", tool_input: { path: "vite.config.ts" } },
+  });
+  const parsedAgyStep = parseAgyStreamJsonLine(agyStep);
+  assert.equal(parsedAgyStep.toolUses.length, 1);
+  assert.equal(parsedAgyStep.toolUses[0].toolName, "write_file");
+  assert.equal(parsedAgyStep.toolUses[0].detail, "vite.config.ts");
+
+  const agyRes = JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "Migração Vite concluída!" } });
+  assert.equal(parseAgyStreamJsonLine(agyRes).finalResult, "Migração Vite concluída!");
 });

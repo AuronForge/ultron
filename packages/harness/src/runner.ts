@@ -111,6 +111,47 @@ export function parseClaudeStreamJsonLine(line: string): {
   }
 }
 
+export function parseAgyStreamJsonLine(line: string): {
+  toolUses: ToolActivityEvent[];
+  assistantText?: string;
+  finalResult?: string;
+  errorText?: string;
+} {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("{")) return { toolUses: [] };
+  try {
+    const msg = JSON.parse(trimmed) as Record<string, unknown>;
+    const toolUses: ToolActivityEvent[] = [];
+    let assistantText: string | undefined;
+    let finalResult: string | undefined;
+    let errorText: string | undefined;
+
+    if (msg.event === "step_update" && msg.step_update && typeof msg.step_update === "object") {
+      const su = msg.step_update as Record<string, unknown>;
+      const stepType = typeof su.step_type === "string" ? su.step_type : "";
+      if (su.state === "ACTIVE" && stepType && !["user_input", "agent_response", "thinking"].includes(stepType)) {
+        const toolName =
+          typeof su.tool_name === "string" && su.tool_name ? su.tool_name : stepType;
+        const detail = summarizeToolInput(toolName, su.tool_input ?? su.args ?? su.input);
+        toolUses.push({ toolName, detail });
+      }
+      if (typeof su.text_delta === "string" && su.text_delta) {
+        assistantText = su.text_delta;
+      }
+    } else if (msg.event === "result" && msg.result && typeof msg.result === "object") {
+      const r = msg.result as Record<string, unknown>;
+      if (typeof r.response === "string") finalResult = r.response;
+      if (r.status && r.status !== "SUCCESS" && typeof r.error === "string") {
+        errorText = r.error;
+      }
+    }
+
+    return { toolUses, assistantText, finalResult, errorText };
+  } catch {
+    return { toolUses: [] };
+  }
+}
+
 export function buildCliInvocation(
   status: ProviderStatus,
   prompt: string,
@@ -184,14 +225,23 @@ export function buildCliInvocation(
       "read_file(*)",
       "write_file(*)",
       "edit_file(*)",
+      "multi_replace_file_content(*)",
+      "list_dir(*)",
+      "find_by_name(*)",
+      "grep_search(*)",
+      "read_url_content(*)",
       "web_fetch(*)",
       "web_search(*)",
+      "search_web(*)",
       "run_command(*)",
       ...mcpAllows,
     ];
     args.push("--settings", JSON.stringify({ permissions: { allow: agyAllows } }));
   } else {
     args.push("--mode", "plan");
+  }
+  if (streamJson) {
+    args.push("--output-format", "stream-json");
   }
   args.push("-p", prompt);
   return { args };
@@ -292,6 +342,11 @@ export class ProviderRunner {
     const guard = options.guardrails ?? new GuardrailsEngine();
     const autonomyMode = options.autonomyMode ?? guard.getConfig().autonomyMode;
     const useClaudeStream = provider === "claude" && Boolean(options.onToolActivity);
+    const useAgyStream =
+      provider === "gemini" &&
+      Boolean(options.onToolActivity) &&
+      !status.resolvedPath.toLowerCase().endsWith(".cmd");
+    const useAnyStream = useClaudeStream || useAgyStream;
     const { text: safePrompt, redactionsCount } = guard.sanitizeForExternalProvider(prompt);
     const { args: cliArgs, stdin } = buildCliInvocation(
       status,
@@ -301,7 +356,7 @@ export class ProviderRunner {
       options.mcpConfigPath,
       autonomyMode,
       options.mcpServerNames ?? [],
-      useClaudeStream
+      useAnyStream
     );
     const baseTimeout = options.timeoutMs ?? guard.getConfig().subagentTimeoutMs;
     const idleTimeoutMs = options.idleTimeoutMs ?? baseTimeout;
@@ -346,7 +401,7 @@ export class ProviderRunner {
           cliName: status.cliName,
           ok: false,
           quotaExceeded: false,
-          output: (useClaudeStream ? streamFinalResult || streamLastAssistantText : stdout).trim(),
+          output: (useAnyStream ? streamFinalResult || streamLastAssistantText : stdout).trim(),
           stderr: reason,
           durationMs: Date.now() - start,
           dlpRedactionsCount: redactionsCount,
@@ -366,21 +421,34 @@ export class ProviderRunner {
         failTimeout(`Timeout máximo atingido (${Math.round(maxTimeoutMs / 60000)} min)`);
       }, maxTimeoutMs);
 
+      const processStreamLine = (line: string): void => {
+        if (useClaudeStream) {
+          const parsed = parseClaudeStreamJsonLine(line);
+          for (const ev of parsed.toolUses) {
+            options.onToolActivity?.(ev);
+          }
+          if (parsed.assistantText) streamLastAssistantText = parsed.assistantText;
+          if (parsed.finalResult) streamFinalResult = parsed.finalResult;
+        } else if (useAgyStream) {
+          const parsed = parseAgyStreamJsonLine(line);
+          for (const ev of parsed.toolUses) {
+            options.onToolActivity?.(ev);
+          }
+          if (parsed.assistantText) streamLastAssistantText += parsed.assistantText;
+          if (parsed.finalResult) streamFinalResult = parsed.finalResult;
+        }
+      };
+
       child.stdout.on("data", (chunk: Buffer) => {
         resetIdleTimer();
         const text = chunk.toString("utf8");
         stdout += text;
-        if (useClaudeStream) {
+        if (useAnyStream) {
           streamLineBuf += text;
           const lines = streamLineBuf.split(/\r?\n/);
           streamLineBuf = lines.pop() ?? "";
           for (const line of lines) {
-            const parsed = parseClaudeStreamJsonLine(line);
-            for (const ev of parsed.toolUses) {
-              options.onToolActivity?.(ev);
-            }
-            if (parsed.assistantText) streamLastAssistantText = parsed.assistantText;
-            if (parsed.finalResult) streamFinalResult = parsed.finalResult;
+            processStreamLine(line);
           }
         }
       });
@@ -410,16 +478,11 @@ export class ProviderRunner {
         if (!settled) {
           settled = true;
           clearAllTimers();
-          if (useClaudeStream && streamLineBuf.trim()) {
-            const parsed = parseClaudeStreamJsonLine(streamLineBuf);
-            for (const ev of parsed.toolUses) {
-              options.onToolActivity?.(ev);
-            }
-            if (parsed.assistantText) streamLastAssistantText = parsed.assistantText;
-            if (parsed.finalResult) streamFinalResult = parsed.finalResult;
+          if (useAnyStream && streamLineBuf.trim()) {
+            processStreamLine(streamLineBuf);
           }
           const outTrim = (
-            useClaudeStream
+            useAnyStream
               ? streamFinalResult || streamLastAssistantText || stdout
               : stdout
           ).trim();
