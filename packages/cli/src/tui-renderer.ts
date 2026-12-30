@@ -821,16 +821,17 @@ export function extractMarkdownLinks(markdown: string): ExtractedLink[] {
 
 function formatInlineMarkdown(text: string): string {
   let out = text;
-  // Inline code `...`
-  out = out.replace(/`([^`]+)`/g, (_m, code: string) => `${ANSI.sky}${code}${ANSI.reset}`);
-  // Bold **...**
-  out = out.replace(/\*\*([^*]+)\*\*/g, (_m, bold: string) => `${ANSI.bold}${ANSI.white}${bold}${ANSI.reset}`);
-  // Links [label](url) -> OSC 8 hyperlink + space-separated bare URL (no glued parentheses!)
+  // 1. Links [label](url) MUST run BEFORE injecting ANSI `\x1b[...m` codes,
+  // otherwise `[` inside `\x1b[1m` or `\x1b[38;2;...m` gets matched as part of `[label]`!
   out = out.replace(
-    /\[([^\]]+)\]\(([^)]+)\)/g,
+    /\[([^\]\x1b]+)\]\(([^)\s]+)\)/g,
     (_m, label: string, url: string) =>
       `${formatOsc8Link(label, url)} ${ANSI.slate}→${ANSI.reset} ${formatOsc8Link(url, url, ANSI.dim)}`
   );
+  // 2. Inline code `...`
+  out = out.replace(/`([^`]+)`/g, (_m, code: string) => `${ANSI.sky}${code}${ANSI.reset}`);
+  // 3. Bold **...**
+  out = out.replace(/\*\*([^*]+)\*\*/g, (_m, bold: string) => `${ANSI.bold}${ANSI.white}${bold}${ANSI.reset}`);
   return out;
 }
 

@@ -276,4 +276,13 @@ test("renderMarkdownResponse emits real OSC 8 hyperlinks and stripAnsi preserves
   assert.equal(links.length, 2);
   assert.equal(links[0].url, "file:///D:/workspace/demo");
   assert.equal(links[1].url, "https://auronforge.dev");
+
+  // Regression: bold + inline code + link on same line must never leak raw `1m` or `38;2;...m`
+  const combo =
+    "1. **Configuração única no Vite** ([vite.config.ts](file:///D:/demo/vite.config.ts)) via `marked`";
+  const comboPlain = stripAnsi(renderMarkdownResponse(combo));
+  assert.ok(!comboPlain.includes("1m"));
+  assert.ok(!comboPlain.includes("38;2;"));
+  assert.ok(comboPlain.includes("Configuração única no Vite"));
+  assert.ok(comboPlain.includes("vite.config.ts → file:///D:/demo/vite.config.ts"));
 });
