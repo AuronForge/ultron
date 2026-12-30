@@ -1,4 +1,7 @@
-import { spawn, spawnSync } from "node:child_process";
+import { ChildProcessWithoutNullStreams, spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { AutonomyMode, ProviderId, ProviderStatus } from "@ultron/shared";
 import { GuardrailsEngine } from "./guardrails.js";
 import { detectProviders } from "./providers.js";
@@ -194,6 +197,23 @@ export function parseAgyStreamJsonLine(line: string): {
   }
 }
 
+const AGY_MAX_INLINE_PROMPT_CHARS = 20_000;
+
+function prepareAgyPromptArg(prompt: string): { promptArg: string; tempPromptFile?: string } {
+  if (prompt.length <= AGY_MAX_INLINE_PROMPT_CHARS) {
+    return { promptArg: prompt };
+  }
+  const tmpFile = path.join(
+    os.tmpdir(),
+    `ultron-agy-prompt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.md`
+  );
+  fs.writeFileSync(tmpFile, prompt, "utf8");
+  return {
+    promptArg: `Leia integralmente o arquivo "${tmpFile}" usando read_file e responda diretamente ao último pedido do usuário contido nele.`,
+    tempPromptFile: tmpFile,
+  };
+}
+
 export function buildCliInvocation(
   status: ProviderStatus,
   prompt: string,
@@ -314,9 +334,12 @@ export class ProviderRunner {
     const guard = options.guardrails ?? new GuardrailsEngine();
     const autonomyMode = options.autonomyMode ?? guard.getConfig().autonomyMode;
     const { text: safePrompt, redactionsCount } = guard.sanitizeForExternalProvider(prompt);
+    const isNativeAgy =
+      provider === "gemini" && !status.resolvedPath.toLowerCase().endsWith(".cmd");
+    const agyPrepared = isNativeAgy ? prepareAgyPromptArg(safePrompt) : { promptArg: safePrompt };
     const { args: cliArgs, stdin } = buildCliInvocation(
       status,
-      safePrompt,
+      agyPrepared.promptArg,
       options.model,
       options.effort,
       options.mcpConfigPath,
@@ -337,29 +360,39 @@ export class ProviderRunner {
       env: { ...process.env, NODE_OPTIONS: process.env.NODE_OPTIONS ?? "--use-system-ca" },
     };
 
-    const proc = isWinCmd
-      ? spawnSync("cmd.exe", ["/c", status.resolvedPath, ...cliArgs], spawnOpts)
-      : spawnSync(status.resolvedPath, cliArgs, spawnOpts);
+    try {
+      const proc = isWinCmd
+        ? spawnSync("cmd.exe", ["/c", status.resolvedPath, ...cliArgs], spawnOpts)
+        : spawnSync(status.resolvedPath, cliArgs, spawnOpts);
 
-    const durationMs = Date.now() - start;
-    const stdout = (proc.stdout ?? "").trim();
-    const stderr = (proc.stderr ?? "").trim();
-    const failedExit = proc.status !== 0;
-    const quotaExceeded =
-      (failedExit && isQuotaError(`${stdout}\n${stderr}`)) ||
-      (!stdout && isQuotaError(stderr));
-    const ok = !failedExit && !quotaExceeded && stdout.length > 0;
+      const durationMs = Date.now() - start;
+      const stdout = (proc.stdout ?? "").trim();
+      const stderr = (proc.stderr ?? (proc.error ? proc.error.message : "")).trim();
+      const failedExit = proc.status !== 0 || Boolean(proc.error);
+      const quotaExceeded =
+        (failedExit && isQuotaError(`${stdout}\n${stderr}`)) ||
+        (!stdout && isQuotaError(stderr));
+      const ok = !failedExit && !quotaExceeded && stdout.length > 0;
 
-    return {
-      provider,
-      cliName: status.cliName,
-      ok,
-      quotaExceeded,
-      output: stdout,
-      stderr,
-      durationMs,
-      dlpRedactionsCount: redactionsCount,
-    };
+      return {
+        provider,
+        cliName: status.cliName,
+        ok,
+        quotaExceeded,
+        output: stdout,
+        stderr,
+        durationMs,
+        dlpRedactionsCount: redactionsCount,
+      };
+    } finally {
+      if (agyPrepared.tempPromptFile) {
+        try {
+          fs.rmSync(agyPrepared.tempPromptFile, { force: true });
+        } catch {
+          // ignore cleanup errors
+        }
+      }
+    }
   }
 
   runAsync(
@@ -384,15 +417,15 @@ export class ProviderRunner {
     const guard = options.guardrails ?? new GuardrailsEngine();
     const autonomyMode = options.autonomyMode ?? guard.getConfig().autonomyMode;
     const useClaudeStream = provider === "claude" && Boolean(options.onToolActivity);
-    const useAgyStream =
-      provider === "gemini" &&
-      Boolean(options.onToolActivity) &&
-      !status.resolvedPath.toLowerCase().endsWith(".cmd");
+    const isNativeAgy =
+      provider === "gemini" && !status.resolvedPath.toLowerCase().endsWith(".cmd");
+    const useAgyStream = isNativeAgy && Boolean(options.onToolActivity);
     const useAnyStream = useClaudeStream || useAgyStream;
     const { text: safePrompt, redactionsCount } = guard.sanitizeForExternalProvider(prompt);
+    const agyPrepared = isNativeAgy ? prepareAgyPromptArg(safePrompt) : { promptArg: safePrompt };
     const { args: cliArgs, stdin } = buildCliInvocation(
       status,
-      safePrompt,
+      agyPrepared.promptArg,
       options.model,
       options.effort,
       options.mcpConfigPath,
@@ -407,15 +440,41 @@ export class ProviderRunner {
     const isWinCmd =
       process.platform === "win32" && status.resolvedPath.toLowerCase().endsWith(".cmd");
 
+    const cleanupTempPrompt = (): void => {
+      if (agyPrepared.tempPromptFile) {
+        try {
+          fs.rmSync(agyPrepared.tempPromptFile, { force: true });
+        } catch {
+          // ignore cleanup errors
+        }
+      }
+    };
+
     return new Promise((resolve) => {
       const cmd = isWinCmd ? "cmd.exe" : status.resolvedPath!;
       const args = isWinCmd ? ["/c", status.resolvedPath!, ...cliArgs] : cliArgs;
 
-      const child = spawn(cmd, args, {
-        cwd: options.cwd,
-        env: { ...process.env, NODE_OPTIONS: process.env.NODE_OPTIONS ?? "--use-system-ca" },
-        stdio: ["pipe", "pipe", "pipe"],
-      });
+      let child: ChildProcessWithoutNullStreams;
+      try {
+        child = spawn(cmd, args, {
+          cwd: options.cwd,
+          env: { ...process.env, NODE_OPTIONS: process.env.NODE_OPTIONS ?? "--use-system-ca" },
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+      } catch (err) {
+        cleanupTempPrompt();
+        resolve({
+          provider,
+          cliName: status.cliName,
+          ok: false,
+          quotaExceeded: false,
+          output: "",
+          stderr: err instanceof Error ? err.message : String(err),
+          durationMs: Date.now() - start,
+          dlpRedactionsCount: redactionsCount,
+        });
+        return;
+      }
 
       let stdout = "";
       let streamLineBuf = "";
@@ -431,6 +490,7 @@ export class ProviderRunner {
         if (maxTimer) clearTimeout(maxTimer);
         idleTimer = null;
         maxTimer = null;
+        cleanupTempPrompt();
       };
 
       const failTimeout = (reason: string): void => {

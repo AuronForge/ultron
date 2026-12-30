@@ -470,8 +470,16 @@ export async function runUltronTui(
       .filter(Boolean)
       .join("\n");
 
-    const transcript = tempHistory
-      .map((t) => (t.role === "user" ? `Usuário: ${t.content}` : `Ultron: ${t.content}`))
+    const recentTurns = tempHistory.slice(-6);
+    const transcript = recentTurns
+      .map((t, idx) => {
+        const isLatest = idx === recentTurns.length - 1;
+        const body =
+          !isLatest && t.content.length > 3500
+            ? `${t.content.slice(0, 3500)}\n… [trecho condensado p/ economia de tokens]`
+            : t.content;
+        return t.role === "user" ? `Usuário: ${body}` : `Ultron: ${body}`;
+      })
       .join("\n\n");
     const summarySection = currentSessionSummary
       ? `## Resumo Compactado de Turnos Anteriores\n${currentSessionSummary}\n\n`
