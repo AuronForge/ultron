@@ -38,6 +38,7 @@ import {
   ANSI,
   appendCliHistory,
   ArrowSelectItem,
+  createMultilineInputController,
   createTuiCompleter,
   extractLastCodeBlock,
   formatGitNumstatSummary,
@@ -246,8 +247,9 @@ export async function runUltronTui(
 
   const getGuardrails = () => new GuardrailsEngine({ autonomyMode });
 
+  const multilineInput = createMultilineInputController(input);
   const rl = readline.createInterface({
-    input,
+    input: multilineInput.stream,
     output,
     terminal: Boolean(input.isTTY),
     crlfDelay: Infinity,
@@ -261,6 +263,7 @@ export async function runUltronTui(
     const now = Date.now();
     if (now - lastSigintAt <= 3000) {
       console.log(`\n${C.cyan}Encerrando Ultron CLI. Até logo!${C.reset}`);
+      multilineInput.dispose();
       rl.close();
       process.exit(0);
     }
@@ -622,7 +625,7 @@ export async function runUltronTui(
         }
       }
 
-      // Support trailing backslash (`\`) for clean multi-line continuation
+      // Support trailing backslash (`\`), Shift+Enter, Alt+Enter, or Ctrl+J for clean multi-line continuation
       while (line.endsWith("\\")) {
         let nextLine = "";
         try {
@@ -633,7 +636,9 @@ export async function runUltronTui(
         line = `${line.slice(0, -1)}\n${nextLine}`;
       }
 
-      const trimmed = line.trim();
+      const expandedInput = multilineInput.expandPastedBlocks(line);
+      multilineInput.clearPastedBlocks();
+      const trimmed = expandedInput.trim();
       if (trimmed) {
         console.log(renderPromptBottomRule());
         appendCliHistory(trimmed);
@@ -680,6 +685,7 @@ export async function runUltronTui(
       if (trimmed === "/" || trimmed === "/menu" || trimmed === "/?") {
         if (input.isTTY && output.isTTY) {
           rl.pause();
+          multilineInput.setSuspended(true);
           const pickedCmd = await runArrowSelect(
             "MENU DE COMANDOS ULTRON (↑/↓ navegar · Enter executar · Esc voltar)",
             SLASH_MENU_ITEMS.map((item) => ({
@@ -689,6 +695,7 @@ export async function runUltronTui(
               value: item.command,
             }))
           );
+          multilineInput.setSuspended(false);
           rl.resume();
           if (pickedCmd) {
             queuedCommand = pickedCmd;
@@ -1006,6 +1013,7 @@ export async function runUltronTui(
           }
           if (input.isTTY && output.isTTY) {
             rl.pause();
+            multilineInput.setSuspended(true);
             const picked = await runArrowSelect(
               "SESSÕES SALVAS (↑/↓ navegar · Enter retomar · Esc voltar)",
               list.map((s) => ({
@@ -1015,6 +1023,7 @@ export async function runUltronTui(
                 value: s.id,
               }))
             );
+            multilineInput.setSuspended(false);
             rl.resume();
             if (picked && loadSessionIntoTui(picked)) {
               drawCard(`SESSÃO RETOMADA · ${currentSessionId}`, [
@@ -1303,6 +1312,7 @@ export async function runUltronTui(
         }
         if (input.isTTY && output.isTTY) {
           rl.pause();
+          multilineInput.setSuspended(true);
           while (true) {
             const items: ArrowSelectItem<string>[] = subagentOrder.map((id) => {
               const r = subagents.get(id)!;
@@ -1336,6 +1346,7 @@ export async function runUltronTui(
               console.log("");
             }
           }
+          multilineInput.setSuspended(false);
           rl.resume();
           continue;
         }
@@ -1424,6 +1435,7 @@ export async function runUltronTui(
     }
   } finally {
     process.off("SIGINT", handleSigint);
+    multilineInput.dispose();
     rl.close();
   }
 }

@@ -8,6 +8,11 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [Unreleased]
 
+### Added
+- **Quebra de linha nativa e Bracketed Paste no Git Bash / Windows Terminal (`packages/cli`):**
+  - Atalhos **`Shift+Enter`**, **`Alt+Enter`** e **`Ctrl+J`** agora inserem quebra de linha real (`... `) diretamente no prompt do Ultron sem precisar digitar `\` ou `/paste`.
+  - **Bracketed Paste Mode (`\x1b[?2004h`):** colar textos com múltiplas linhas (`Ctrl+V` / `Shift+Insert`) colapsa automaticamente para um badge compacto estilo Claude Code (`[Pasted #1 · N linhas]`) e expande para o texto completo ao apertar `Enter` — eliminando envios prematuros e duplicação de linha.
+
 ---
 
 ## [1.2.1] — 2026-12-29

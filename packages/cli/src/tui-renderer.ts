@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { stdin, stdout } from "node:process";
 import { emitKeypressEvents, Key } from "node:readline";
+import { PassThrough } from "node:stream";
 import { redactSecrets } from "@ultron/shared";
 
 export const ANSI = {
@@ -127,7 +128,7 @@ export function renderWelcomeBanner(info: BannerInfo): string {
     `${emblem[2]}  ${meta[2]}`,
     "",
     `  ${ANSI.slate}MCP Hub:${ANSI.reset} ${mcpPreview}`,
-    `  ${ANSI.dim}Dicas: @arquivo anexar · !<cmd> shell · /mcp Hub · /shortcuts comandos · Ctrl+C (2x) sair${ANSI.reset}`,
+    `  ${ANSI.dim}Dicas: Shift/Alt+Enter ou Ctrl+J quebra linha · @arquivo · !<cmd> · /menu · Ctrl+C (2x) sair${ANSI.reset}`,
     renderRule(ANSI.slate),
   ];
 
@@ -467,6 +468,141 @@ export const SLASH_MENU_ITEMS: SlashMenuEntry[] = [
   { command: "/resume", description: "Retomar sessão anterior com seletor ↑/↓", category: "Sessão" },
   { command: "/shortcuts", description: "Mostrar guia completo de atalhos", category: "Ajuda" },
 ];
+
+export interface MultilineInputController {
+  stream: PassThrough & { isTTY?: boolean; setRawMode?: (mode: boolean) => unknown };
+  expandPastedBlocks: (text: string) => string;
+  clearPastedBlocks: () => void;
+  setSuspended: (suspended: boolean) => void;
+  dispose: () => void;
+}
+
+const PASTE_START = "\x1b[200~";
+const PASTE_END = "\x1b[201~";
+
+/**
+ * Wraps `process.stdin` to enable Git Bash / Windows Terminal native multi-line editing:
+ * - Bracketed Paste Mode (`\x1b[?2004h`): multi-line pastes collapse into `[Pasted #1 · N linhas]`
+ *   (Claude Code style) and expand back to full multi-line text on Enter without premature submit.
+ * - `Shift+Enter` (`\x1b[13;2u` / `\x1b[27;2;13~`), `Alt+Enter` (`\x1b\r`), and `Ctrl+J` (`\n`)
+ *   translate cleanly into `\` + Enter for instant `... ` multi-line continuation.
+ */
+export function createMultilineInputController(
+  source: NodeJS.ReadableStream & { isTTY?: boolean; setRawMode?: (mode: boolean) => unknown } = stdin
+): MultilineInputController {
+  const pt = new PassThrough() as PassThrough & {
+    isTTY?: boolean;
+    setRawMode?: (mode: boolean) => unknown;
+  };
+  pt.isTTY = source.isTTY;
+  if (typeof source.setRawMode === "function") {
+    pt.setRawMode = (mode: boolean) => source.setRawMode!(mode);
+  }
+
+  const pastedBlocks = new Map<string, string>();
+  let pasteSeq = 0;
+  let inPaste = false;
+  let pasteBuf = "";
+  let suspended = false;
+
+  const flushPaste = (raw: string): void => {
+    const normalized = raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    const lines = normalized.split("\n");
+    if (lines.length > 1 || normalized.length > 180) {
+      pasteSeq++;
+      const label =
+        lines.length > 1
+          ? `[Pasted #${pasteSeq} · ${lines.length} linhas]`
+          : `[Pasted #${pasteSeq} · ${normalized.length} chars]`;
+      pastedBlocks.set(label, normalized);
+      pt.write(label, "utf8");
+    } else {
+      pt.write(normalized, "utf8");
+    }
+  };
+
+  const transformNormalChunk = (chunkStr: string): string => {
+    // Shift+Enter (CSI u & modifyOtherKeys) and Alt+Enter -> `\` + `\r` (continuation)
+    let out = chunkStr
+      .replace(/\x1b\[13;2u/g, "\\\r")
+      .replace(/\x1b\[27;2;13~/g, "\\\r")
+      .replace(/\x1b\r/g, "\\\r");
+
+    // Standalone Ctrl+J (`\n` not part of `\r\n`) in TTY mode -> `\` + `\r`
+    if (source.isTTY && out === "\n") {
+      out = "\\\r";
+    }
+    return out;
+  };
+
+  const onData = (buf: Buffer | string): void => {
+    if (suspended) return;
+    let text = typeof buf === "string" ? buf : buf.toString("utf8");
+
+    while (text.length > 0) {
+      if (inPaste) {
+        const endIdx = text.indexOf(PASTE_END);
+        if (endIdx === -1) {
+          pasteBuf += text;
+          return;
+        }
+        pasteBuf += text.slice(0, endIdx);
+        inPaste = false;
+        flushPaste(pasteBuf);
+        pasteBuf = "";
+        text = text.slice(endIdx + PASTE_END.length);
+      } else {
+        const startIdx = text.indexOf(PASTE_START);
+        if (startIdx === -1) {
+          pt.write(transformNormalChunk(text), "utf8");
+          return;
+        }
+        if (startIdx > 0) {
+          pt.write(transformNormalChunk(text.slice(0, startIdx)), "utf8");
+        }
+        inPaste = true;
+        pasteBuf = "";
+        text = text.slice(startIdx + PASTE_START.length);
+      }
+    }
+  };
+
+  const onEnd = (): void => {
+    pt.end();
+  };
+
+  if (stdout.isTTY) {
+    stdout.write("\x1b[?2004h");
+  }
+  source.on("data", onData);
+  source.on("end", onEnd);
+
+  return {
+    stream: pt,
+    expandPastedBlocks(inputText: string): string {
+      let result = inputText;
+      for (const [token, content] of pastedBlocks.entries()) {
+        if (result.includes(token)) {
+          result = result.split(token).join(content);
+        }
+      }
+      return result;
+    },
+    clearPastedBlocks(): void {
+      pastedBlocks.clear();
+    },
+    setSuspended(next: boolean): void {
+      suspended = next;
+    },
+    dispose(): void {
+      source.off("data", onData);
+      source.off("end", onEnd);
+      if (stdout.isTTY) {
+        stdout.write("\x1b[?2004l");
+      }
+    },
+  };
+}
 
 const CODE_KEYWORDS = new Set([
   "const", "let", "var", "function", "return", "export", "import", "from", "default",

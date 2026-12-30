@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import test from "node:test";
 import {
   appendCliHistory,
+  createMultilineInputController,
   createTuiCompleter,
   extractLastCodeBlock,
   formatGitNumstatSummary,
@@ -230,4 +232,29 @@ test("extractLastCodeBlock, renderColoredGitDiff, formatGitNumstatSummary, and S
   assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/diff"));
   assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/copy code"));
   assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/status"));
+});
+
+test("createMultilineInputController handles Bracketed Paste and Shift+Enter / Alt+Enter / Ctrl+J", () => {
+  const fakeIn = new PassThrough() as PassThrough & { isTTY?: boolean };
+  fakeIn.isTTY = true;
+  const ctrl = createMultilineInputController(fakeIn);
+  const chunks: string[] = [];
+  ctrl.stream.on("data", (d: Buffer) => chunks.push(d.toString("utf8")));
+
+  try {
+    // 1. Multi-line bracketed paste collapses to Claude-style badge and expands back
+    fakeIn.write("Analise: \x1b[200~linha 1\nlinha 2\nlinha 3\x1b[201~");
+    const out1 = chunks.join("");
+    assert.ok(out1.includes("[Pasted #1 · 3 linhas]"));
+    const expanded = ctrl.expandPastedBlocks(out1);
+    assert.equal(expanded, "Analise: linha 1\nlinha 2\nlinha 3");
+
+    // 2. Shift+Enter (CSI u), Alt+Enter, and Ctrl+J translate to `\` + `\r` continuation
+    chunks.length = 0;
+    fakeIn.write("a\x1b[13;2ub\x1b\rc");
+    fakeIn.write("\n");
+    assert.equal(chunks.join(""), "a\\\rb\\\rc\\\r");
+  } finally {
+    ctrl.dispose();
+  }
 });
