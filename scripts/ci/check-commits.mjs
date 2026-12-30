@@ -7,7 +7,7 @@
 import { execFileSync } from "node:child_process";
 
 const SEMANTIC_RE =
-  /^(?:feat|fix|docs|refactor|test|chore|ci|style|perf|build)(?:\([a-zA-Z0-9_./-]+\))?!?:\s+.+|^(?:merge|release):\s+.+|^Merge (?:branch|pull request|remote-tracking branch)\b/;
+  /^(?:feat|fix|docs|refactor|test|chore|ci|style|perf|build)(?:\([a-zA-Z0-9_./-]+\))?!?:\s+.+|^(?:merge|release):\s+.+|^Merge (?:branch|pull request|remote-tracking branch)\b|^Merge [0-9a-f]{7,40} into [0-9a-f]{7,40}$/;
 
 const ALLOWED_BRANCH_RE = /^(?:main|develop|(?:feature|fix|docs|release)\/[a-z0-9][a-z0-9._/-]*)$/;
 
