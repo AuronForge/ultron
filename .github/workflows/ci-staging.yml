@@ -9,6 +9,10 @@ on:
       - "release/**"
       - main
 
+permissions:
+  contents: read
+  pull-requests: write
+
 concurrency:
   group: ci-staging-${{ github.ref }}
   cancel-in-progress: true
@@ -35,8 +39,10 @@ jobs:
       - name: Gate 1 · DLP Secret Scanner
         run: npm run ci:secrets
 
-      - name: Gate 1 · Strict SemVer & CHANGELOG Guard
-        run: npm run ci:versions:strict
+      - name: Gate 1 · Strict SemVer, Anti-Overlap Tag & CHANGELOG Guard
+        run: |
+          git fetch --tags --force
+          npm run ci:versions:release
 
       - name: Gate 2 · Python Lint (Ruff)
         uses: astral-sh/ruff-action@v3
@@ -120,3 +126,35 @@ jobs:
           name: ultron-staging-packages
           path: dist-artifacts/*.tgz
           retention-days: 14
+
+  auto-pr-to-main:
+    name: Auto Pull Request -> main (Produção)
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')
+    needs: staging-matrix
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Abrir ou atualizar PR de Release para main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_BRANCH: ${{ github.ref_name }}
+        run: |
+          PKG_VER=$(node -p "require('./package.json').version")
+          EXISTING=$(gh pr list --head "$HEAD_BRANCH" --base main --state open --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            echo "[CI][PR] PR #$EXISTING já está aberto para $HEAD_BRANCH -> main."
+            exit 0
+          fi
+
+          NOTES=$(node scripts/ci/extract-release-notes.mjs "v$PKG_VER")
+          BODY=$(printf "## Release Automática · Ultron v%s\n\nTodos os **Staging / Homologação Quality Gates** (Ubuntu + Windows + E2E + Anti-Overlap SemVer) passaram.\n\n### Notas da Release (CHANGELOG.md)\n%s\n\n---\n*Após aprovar e mergear na \`main\`, crie a tag \`v%s\` para publicar o GitHub Release automaticamente.*" "$PKG_VER" "$NOTES" "$PKG_VER")
+
+          gh pr create \
+            --base main \
+            --head "$HEAD_BRANCH" \
+            --title "release: Ultron v$PKG_VER" \
+            --body "$BODY"

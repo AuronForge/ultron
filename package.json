@@ -15,6 +15,7 @@
     "ci:secrets": "node scripts/ci/check-secrets.mjs",
     "ci:versions": "node scripts/ci/check-versions.mjs",
     "ci:versions:strict": "node scripts/ci/check-versions.mjs --strict-changelog",
+    "ci:versions:release": "node scripts/ci/check-versions.mjs --strict-changelog --check-bump",
     "ci:e2e": "node scripts/ci/smoke-e2e.mjs",
     "ci:check": "npm run ci:secrets && npm run ci:versions && npm run lint:js && npm run build && npm test && npm run ci:e2e",
     "ultron": "node packages/cli/dist/bin.js",
