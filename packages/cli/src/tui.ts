@@ -430,12 +430,14 @@ export async function runUltronTui(
     }
 
     // Pre-execution Meta-Harness decision round (provider + model tier + effort + mode + Quota Guard)
+    const lastAssistantMsg = [...chatHistory].reverse().find((t) => t.role === "assistant")?.content;
     const plan = decideExecutionPlan({
       prompt: userInput,
       projectRoot,
       configuredStyle: interactionStyle,
       pinnedProvider,
       pinnedModel,
+      previousAssistantMessage: lastAssistantMsg,
       router,
       evaluator,
     });

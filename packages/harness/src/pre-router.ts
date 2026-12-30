@@ -28,8 +28,16 @@ export interface DecideExecutionOptions {
   pinnedProvider?: ProviderId;
   pinnedModel?: string;
   largeContext?: boolean;
+  previousAssistantMessage?: string;
   router?: TaskRouter;
   evaluator?: EvaluatorClient;
+}
+
+const CONTINUATION_APPROVAL_RE =
+  /^(?:sim|de acordo|concordo|aprovado|aprovo|pode(?:\s+(?:fazer|seguir|aplicar|ir|continuar|executar|implementar))?|ok|beleza|fechado|bora|manda\s+bala|segue|continua|prossiga|vamos(?:\s+l[aá])?|yes|go\s+ahead|approved|do\s+it)[!.,\s]*$/i;
+
+export function isContinuationApproval(prompt: string): boolean {
+  return CONTINUATION_APPROVAL_RE.test(prompt.trim());
 }
 
 export function computeDynamicTimeouts(
@@ -149,8 +157,27 @@ export function decideExecutionPlan(options: DecideExecutionOptions): ExecutionD
   }
 
   // 2. Category & complexity -> desired model tier + effort
-  const category = router.classify(options.prompt, Boolean(options.largeContext));
-  const { tier, effort, reason: effortReason } = classifyComplexityAndEffort(options.prompt, category);
+  // If user sends a short approval like "De acordo!" / "Sim, pode fazer" after an assistant plan,
+  // inherit complexity & category from the previous assistant message so we don't downgrade to fast/low/3m!
+  const isApprovalContinuation =
+    isContinuationApproval(options.prompt) && Boolean(options.previousAssistantMessage?.trim());
+  const effectivePromptForRouting = isApprovalContinuation
+    ? `${options.prompt}\n${options.previousAssistantMessage!.slice(0, 1200)}`
+    : options.prompt;
+
+  const category = router.classify(effectivePromptForRouting, Boolean(options.largeContext));
+  let { tier, effort, reason: effortReason } = classifyComplexityAndEffort(
+    effectivePromptForRouting,
+    category
+  );
+  if (isApprovalContinuation && effort === "low") {
+    tier = "balanced";
+    effort = "medium";
+    effortReason =
+      "Aprovação/continuação de plano anterior → promovido para tier balanced + esforço medium + timeout ampliado.";
+  } else if (isApprovalContinuation) {
+    effortReason = `Aprovação/continuação de plano anterior → ${effortReason}`;
+  }
   reasons.push(effortReason);
 
   // 3. Read active Quota Guard alerts so we skip exhausted providers upfront!
@@ -213,7 +240,13 @@ export function decideExecutionPlan(options: DecideExecutionOptions): ExecutionD
     ])
   );
 
-  const { idleTimeoutMs, maxTimeoutMs } = computeDynamicTimeouts(options.prompt, category, effort);
+  const { idleTimeoutMs, maxTimeoutMs } = computeDynamicTimeouts(
+    effectivePromptForRouting,
+    category,
+    effort
+  );
+  const finalIdleTimeoutMs = isApprovalContinuation ? Math.max(idleTimeoutMs, 480_000) : idleTimeoutMs;
+  const finalMaxTimeoutMs = isApprovalContinuation ? Math.max(maxTimeoutMs, 1_500_000) : maxTimeoutMs;
 
   return {
     provider: chosenProvider,
@@ -222,8 +255,8 @@ export function decideExecutionPlan(options: DecideExecutionOptions): ExecutionD
     effort,
     interactionStyle: resolvedStyle.style,
     category,
-    idleTimeoutMs,
-    maxTimeoutMs,
+    idleTimeoutMs: finalIdleTimeoutMs,
+    maxTimeoutMs: finalMaxTimeoutMs,
     fallbackChain,
     skippedQuotaProviders,
     reasons,

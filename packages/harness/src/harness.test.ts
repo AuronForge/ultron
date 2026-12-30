@@ -273,6 +273,17 @@ test("decideExecutionPlan selects provider, model tier, effort, and mode before 
     });
     assert.equal(phaseQ.idleTimeoutMs, 480_000);
     assert.equal(phaseQ.maxTimeoutMs, 1_800_000);
+
+    const approvalQ = decideExecutionPlan({
+      prompt: "De acordo!",
+      projectRoot: tmpDir,
+      configuredStyle: "auto",
+      previousAssistantMessage:
+        "Se estiver de acordo com esse desenho, já aplico a estrutura src/ -> dist/ + site/, o plugin local e o vite.config.ts no projeto.",
+    });
+    assert.notEqual(approvalQ.effort, "low");
+    assert.ok(approvalQ.idleTimeoutMs >= 480_000);
+    assert.ok(approvalQ.maxTimeoutMs >= 1_500_000);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
