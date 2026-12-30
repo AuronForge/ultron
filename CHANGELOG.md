@@ -8,6 +8,14 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [Unreleased]
 
+### Added
+- **Esteira CI/CD GitHub Actions (GitFlow 4 ambientes + Quality Gates):**
+  - `.github/workflows/ci-dev.yml` (**Desenvolvimento** · `feature/*`, `fix/*`, `docs/*`): Semantic Commits + padrão de branch, DLP Secret Scanner, sincronização de versões, build TS, `lint:js`, Python `compileall` + Ruff e testes unitários TS + Python.
+  - `.github/workflows/ci-quality.yml` (**Quality** · `develop`): matriz `ubuntu-latest` + `windows-latest` + **Smoke Test E2E** da CLI e dos 2 servidores MCP via JSON-RPC 2.0.
+  - `.github/workflows/ci-staging.yml` (**Homologação** · `release/*`): tudo de Quality + **Strict SemVer & CHANGELOG Guard**, `npm audit --audit-level=high` e empacotamento verificável (`npm pack` + artifact).
+  - `.github/workflows/cd-production.yml` (**Produção** · `main` e tags `v*.*.*`): Quality Gate completo multi-SO + **GitHub Release automatizado** com extração de notas do `CHANGELOG.md` e tarballs anexados (sem publish em registry externo).
+  - Scripts reutilizáveis em `scripts/ci/` (`check-commits.mjs`, `check-secrets.mjs`, `check-versions.mjs`, `smoke-e2e.mjs`, `extract-release-notes.mjs`), comando local `npm run ci:check` e template de PR em `.github/pull_request_template.md`.
+
 ---
 
 ## [1.2.1] — 2026-12-29

@@ -1,0 +1,123 @@
+name: CD · Production & Automated Release (main / v*)
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: cd-production-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  production-gate:
+    name: Production Quality Gate (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Gate 1 · DLP Secret Scanner & Strict SemVer/CHANGELOG
+        run: |
+          npm run ci:secrets
+          npm run ci:versions:strict
+
+      - name: Instalar Dependências Node
+        run: npm ci
+
+      - name: Gate 2 · Build, Lint JS & Python Compile
+        run: |
+          npm run build
+          npm run lint:js
+          python -m compileall -q services/memory-rag services/evaluator-meta
+
+      - name: Gate 3 · Testes Unitários TypeScript
+        run: npm test
+
+      - name: Gate 3 · Testes Unitários Python (Linux)
+        if: runner.os != 'Windows'
+        run: |
+          PYTHONPATH="$PWD/services/memory-rag" python -m unittest discover -s services/memory-rag/tests -v
+          PYTHONPATH="$PWD/services/evaluator-meta" python -m unittest discover -s services/evaluator-meta/tests -v
+
+      - name: Gate 3 · Testes Unitários Python (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "$PWD\services\memory-rag"
+          python -m unittest discover -s services/memory-rag/tests -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PYTHONPATH = "$PWD\services\evaluator-meta"
+          python -m unittest discover -s services/evaluator-meta/tests -v
+
+      - name: Gate 4 · Smoke Test E2E (CLI + MCP JSON-RPC 2.0)
+        run: npm run ci:e2e
+
+  github-release:
+    name: Automated GitHub Release (Tag v*.*.*)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: production-gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Validar Tag == package.json Version
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          PKG_VER="$(node -p "require('./package.json').version")"
+          if [ "$TAG_VER" != "$PKG_VER" ]; then
+            echo "[CD][ERROR] Tag ($TAG_VER) diverge de package.json ($PKG_VER)!"
+            exit 1
+          fi
+          echo "[CD][OK] Tag v$TAG_VER alinhada com package.json."
+
+      - name: Build & Pack Verifiable Release Tarballs
+        run: |
+          npm ci
+          npm run build
+          mkdir -p release-assets
+          npm pack --workspace=@ultron/shared --pack-destination=release-assets
+          npm pack --workspace=@ultron/harness --pack-destination=release-assets
+          npm pack --workspace=@ultron/dashboard --pack-destination=release-assets
+          npm pack --workspace=@ultron/cli --pack-destination=release-assets
+
+      - name: Extrair Notas de Release do CHANGELOG.md
+        run: node scripts/ci/extract-release-notes.mjs "${GITHUB_REF_NAME}" > release-notes.md
+
+      - name: Publicar GitHub Release Automatizado (Sem Publish em Registry Externo)
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Ultron ${{ github.ref_name }}"
+          body_path: release-notes.md
+          files: release-assets/*.tgz
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
