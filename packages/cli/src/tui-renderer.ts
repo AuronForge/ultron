@@ -26,7 +26,7 @@ export const ANSI = {
   codeBg: "\x1b[48;2;18;24;36m",
 };
 
-const ANSI_REGEX = /\x1b\[[0-9;]*m|\x1b\]8;;[^\x07]*\x07/g;
+const ANSI_REGEX = /\x1b\[[0-9;]*m|\x1b\]8;;[^\x07\x1b]*(?:\x07|\x1b\\)/g;
 
 export function stripAnsi(str: string): string {
   return str.replace(ANSI_REGEX, "");
@@ -495,6 +495,7 @@ export const SLASH_MENU_ITEMS: SlashMenuEntry[] = [
   { command: "/diff", description: "Visualizar alterações Git coloridas no repo", category: "Git" },
   { command: "/copy", description: "Copiar última resposta do Ultron para clipboard", category: "Utilitário" },
   { command: "/copy code", description: "Copiar apenas o último bloco de código", category: "Utilitário" },
+  { command: "/open", description: "Abrir link ou pasta da última resposta no navegador/Explorer", category: "Utilitário" },
   { command: "/sound", description: "Ativar/desativar alerta sonoro ao concluir respostas", category: "Utilitário" },
   { command: "/paste", description: "Entrar no modo multi-linha para colar textos longos", category: "Utilitário" },
   { command: "/resume", description: "Retomar sessão anterior com seletor ↑/↓", category: "Sessão" },
@@ -713,6 +714,7 @@ export const SLASH_COMMANDS_CATALOG: string[] = [
   "/diff",
   "/copy",
   "/copy code",
+  "/open",
   "/sound",
   "/sound on",
   "/sound off",
@@ -779,7 +781,42 @@ export function createTuiCompleter(workspaceDirs: string[]) {
 
 export function formatOsc8Link(label: string, url: string, style = `${ANSI.underline}${ANSI.sky}`): string {
   const safeUrl = url.trim();
-  return `\x1b]8;;${safeUrl}\x07${style}${label}${ANSI.reset}\x1b]8;;\x07`;
+  return `\x1b]8;;${safeUrl}\x1b\\${style}${label}${ANSI.reset}\x1b]8;;\x1b\\`;
+}
+
+export interface ExtractedLink {
+  label: string;
+  url: string;
+}
+
+/**
+ * Extracts Markdown links `[label](url)` and bare `https://` / `file:///` URLs from a response.
+ */
+export function extractMarkdownLinks(markdown: string): ExtractedLink[] {
+  const seen = new Set<string>();
+  const out: ExtractedLink[] = [];
+
+  const mdRe = /\[([^\]]+)\]\(([^)\s]+)\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = mdRe.exec(markdown)) !== null) {
+    const label = m[1].trim();
+    const url = m[2].trim();
+    if (!seen.has(url)) {
+      seen.add(url);
+      out.push({ label, url });
+    }
+  }
+
+  const bareRe = /\b((?:https?|file):\/\/[^\s<>)"'`]+)/gi;
+  while ((m = bareRe.exec(markdown)) !== null) {
+    const url = m[1].replace(/[.,;:]+$/, "");
+    if (!seen.has(url)) {
+      seen.add(url);
+      out.push({ label: url, url });
+    }
+  }
+
+  return out;
 }
 
 function formatInlineMarkdown(text: string): string {
@@ -788,11 +825,11 @@ function formatInlineMarkdown(text: string): string {
   out = out.replace(/`([^`]+)`/g, (_m, code: string) => `${ANSI.sky}${code}${ANSI.reset}`);
   // Bold **...**
   out = out.replace(/\*\*([^*]+)\*\*/g, (_m, bold: string) => `${ANSI.bold}${ANSI.white}${bold}${ANSI.reset}`);
-  // Links [label](url) -> real OSC 8 clickable hyperlinks (works for https:// and file:///)
+  // Links [label](url) -> OSC 8 hyperlink + space-separated bare URL (no glued parentheses!)
   out = out.replace(
     /\[([^\]]+)\]\(([^)]+)\)/g,
     (_m, label: string, url: string) =>
-      `${formatOsc8Link(label, url)} ${ANSI.dim}(${formatOsc8Link(url, url, ANSI.dim)})${ANSI.reset}`
+      `${formatOsc8Link(label, url)} ${ANSI.slate}→${ANSI.reset} ${formatOsc8Link(url, url, ANSI.dim)}`
   );
   return out;
 }

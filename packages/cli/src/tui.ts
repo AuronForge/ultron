@@ -41,6 +41,7 @@ import {
   createMultilineInputController,
   createTuiCompleter,
   extractLastCodeBlock,
+  extractMarkdownLinks,
   formatGitNumstatSummary,
   formatToolActivityLine,
   formatTurnFooter,
@@ -132,6 +133,23 @@ function copyClipboard(text: string): boolean {
     return res.status === 0;
   }
   return false;
+}
+
+function openExternalTarget(rawUrl: string): boolean {
+  let target = rawUrl.trim();
+  if (/^file:\/\/\/[A-Za-z]:/i.test(target)) {
+    target = decodeURIComponent(target.replace(/^file:\/\/\//i, "")).replace(/\//g, "\\");
+  }
+  if (process.platform === "win32") {
+    const res = spawnSync("cmd.exe", ["/c", "start", "", target], {
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    return res.status === 0;
+  }
+  const opener = process.platform === "darwin" ? "open" : "xdg-open";
+  const res = spawnSync(opener, [target], { stdio: "ignore" });
+  return res.status === 0;
 }
 
 function drawCard(title: string, lines: string[], borderColor = C.cyan): void {
@@ -756,6 +774,52 @@ export async function runUltronTui(
         console.log("");
         console.log(renderColoredGitDiff(diff));
         console.log("");
+        continue;
+      }
+
+      if (trimmed === "/open" || trimmed.startsWith("/open ")) {
+        const sourceText =
+          lastAssistantOutput ||
+          [...chatHistory].reverse().find((t) => t.role === "assistant")?.content ||
+          "";
+        const links = extractMarkdownLinks(sourceText);
+        if (links.length === 0) {
+          console.log(`${C.gold}Nenhum link ou pasta encontrado na última resposta.${C.reset}\n`);
+          continue;
+        }
+        const arg = trimmed.slice(5).trim();
+        let chosen = links[0];
+        if (arg) {
+          const idx = Number(arg) - 1;
+          if (!Number.isNaN(idx) && links[idx]) {
+            chosen = links[idx];
+          } else {
+            const byMatch = links.find((l) => l.url.includes(arg) || l.label.toLowerCase().includes(arg.toLowerCase()));
+            if (byMatch) chosen = byMatch;
+          }
+        } else if (links.length > 1 && input.isTTY && output.isTTY) {
+          rl.pause();
+          multilineInput.setSuspended(true);
+          const picked = await runArrowSelect(
+            "ABRIR LINK / PASTA (↑/↓ navegar · Enter abrir · Esc voltar)",
+            links.map((l) => ({
+              label: l.label,
+              sublabel: l.url,
+              badge: l.url.startsWith("file:") ? `${C.gold}📁${C.reset}` : `${C.sky}🌐${C.reset}`,
+              value: l,
+            }))
+          );
+          multilineInput.setSuspended(false);
+          rl.resume();
+          if (!picked) continue;
+          chosen = picked;
+        }
+        const ok = openExternalTarget(chosen.url);
+        console.log(
+          ok
+            ? `${C.green}✓ Abrindo: ${chosen.label} (${chosen.url})${C.reset}\n`
+            : `${C.red}✕ Não foi possível abrir: ${chosen.url}${C.reset}\n`
+        );
         continue;
       }
 

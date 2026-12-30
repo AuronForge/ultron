@@ -9,6 +9,7 @@ import {
   createMultilineInputController,
   createTuiCompleter,
   extractLastCodeBlock,
+  extractMarkdownLinks,
   formatGitNumstatSummary,
   formatToolActivityLine,
   formatTurnFooter,
@@ -265,9 +266,14 @@ test("createMultilineInputController handles Bracketed Paste and Shift+Enter / A
 test("renderMarkdownResponse emits real OSC 8 hyperlinks and stripAnsi preserves visible width", () => {
   const md = "Veja [Abrir pasta](file:///D:/workspace/demo) e [Site](https://auronforge.dev)";
   const rendered = renderMarkdownResponse(md);
-  assert.ok(rendered.includes("\x1b]8;;file:///D:/workspace/demo\x07"));
-  assert.ok(rendered.includes("\x1b]8;;https://auronforge.dev\x07"));
+  assert.ok(rendered.includes("\x1b]8;;file:///D:/workspace/demo\x1b\\"));
+  assert.ok(rendered.includes("\x1b]8;;https://auronforge.dev\x1b\\"));
   const plain = stripAnsi(rendered);
-  assert.ok(plain.includes("Abrir pasta (file:///D:/workspace/demo)"));
+  assert.ok(plain.includes("Abrir pasta → file:///D:/workspace/demo"));
   assert.ok(!plain.includes("\x1b]8;;"));
+
+  const links = extractMarkdownLinks(md);
+  assert.equal(links.length, 2);
+  assert.equal(links[0].url, "file:///D:/workspace/demo");
+  assert.equal(links[1].url, "https://auronforge.dev");
 });
