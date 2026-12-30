@@ -28,6 +28,8 @@ export interface RunProviderOptions {
   mcpServerNames?: string[];
   autonomyMode?: AutonomyMode;
   timeoutMs?: number;
+  idleTimeoutMs?: number;
+  maxTimeoutMs?: number;
   guardrails?: GuardrailsEngine;
   onToolActivity?: (event: ToolActivityEvent) => void;
 }
@@ -301,7 +303,9 @@ export class ProviderRunner {
       options.mcpServerNames ?? [],
       useClaudeStream
     );
-    const timeout = options.timeoutMs ?? guard.getConfig().subagentTimeoutMs;
+    const baseTimeout = options.timeoutMs ?? guard.getConfig().subagentTimeoutMs;
+    const idleTimeoutMs = options.idleTimeoutMs ?? baseTimeout;
+    const maxTimeoutMs = options.maxTimeoutMs ?? Math.max(baseTimeout, idleTimeoutMs * 2);
     const start = Date.now();
     const isWinCmd =
       process.platform === "win32" && status.resolvedPath.toLowerCase().endsWith(".cmd");
@@ -322,25 +326,48 @@ export class ProviderRunner {
       let streamLastAssistantText = "";
       let stderr = "";
       let settled = false;
+      let idleTimer: NodeJS.Timeout | null = null;
+      let maxTimer: NodeJS.Timeout | null = null;
 
-      const timer = setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          child.kill();
-          resolve({
-            provider,
-            cliName: status.cliName,
-            ok: false,
-            quotaExceeded: false,
-            output: (useClaudeStream ? streamFinalResult || streamLastAssistantText : stdout).trim(),
-            stderr: `Timeout após ${timeout}ms`,
-            durationMs: Date.now() - start,
-            dlpRedactionsCount: redactionsCount,
-          });
-        }
-      }, timeout);
+      const clearAllTimers = (): void => {
+        if (idleTimer) clearTimeout(idleTimer);
+        if (maxTimer) clearTimeout(maxTimer);
+        idleTimer = null;
+        maxTimer = null;
+      };
+
+      const failTimeout = (reason: string): void => {
+        if (settled) return;
+        settled = true;
+        clearAllTimers();
+        child.kill();
+        resolve({
+          provider,
+          cliName: status.cliName,
+          ok: false,
+          quotaExceeded: false,
+          output: (useClaudeStream ? streamFinalResult || streamLastAssistantText : stdout).trim(),
+          stderr: reason,
+          durationMs: Date.now() - start,
+          dlpRedactionsCount: redactionsCount,
+        });
+      };
+
+      const resetIdleTimer = (): void => {
+        if (settled) return;
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => {
+          failTimeout(`Timeout por inatividade (${Math.round(idleTimeoutMs / 1000)}s sem saída)`);
+        }, idleTimeoutMs);
+      };
+
+      resetIdleTimer();
+      maxTimer = setTimeout(() => {
+        failTimeout(`Timeout máximo atingido (${Math.round(maxTimeoutMs / 60000)} min)`);
+      }, maxTimeoutMs);
 
       child.stdout.on("data", (chunk: Buffer) => {
+        resetIdleTimer();
         const text = chunk.toString("utf8");
         stdout += text;
         if (useClaudeStream) {
@@ -358,13 +385,14 @@ export class ProviderRunner {
         }
       });
       child.stderr.on("data", (chunk: Buffer) => {
+        resetIdleTimer();
         stderr += chunk.toString("utf8");
       });
 
       child.on("error", (err) => {
         if (!settled) {
           settled = true;
-          clearTimeout(timer);
+          clearAllTimers();
           resolve({
             provider,
             cliName: status.cliName,
@@ -381,7 +409,7 @@ export class ProviderRunner {
       child.on("close", (code) => {
         if (!settled) {
           settled = true;
-          clearTimeout(timer);
+          clearAllTimers();
           if (useClaudeStream && streamLineBuf.trim()) {
             const parsed = parseClaudeStreamJsonLine(streamLineBuf);
             for (const ev of parsed.toolUses) {

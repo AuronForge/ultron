@@ -9,6 +9,10 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 ## [Unreleased]
 
 ### Added
+- **Timeout dinâmico e sensível à atividade (`packages/harness/src/pre-router.ts`, `runner.ts`, `packages/cli/src/tui.ts`):**
+  - Calcula automaticamente `idleTimeoutMs` e `maxTimeoutMs` conforme a complexidade da tarefa: simples (`2m idle / 5m max`), intermediárias (`5m idle / 15m max`) e complexas/fases (`7m idle / 25m max`, ex: *"implementar a fase 2"*).
+  - Timer deslizante no `ProviderRunner.runAsync`: qualquer saída em `stdout`/`stderr` reinicia o timer de inatividade, evitando matar agentes que estão trabalhando ativamente em tarefas longas.
+  - Novo comando `/timeout <minutos|auto>` na TUI para ajuste manual quando desejado.
 - **Quebra de linha nativa (`Shift+Enter`), Bracketed Paste e Hyperlinks OSC 8 (`packages/cli`):**
   - `Shift+Enter` (via xterm `modifyOtherKeys` + Kitty CSI u) e `Ctrl+J` inserem quebra de linha real (`... `) no Git Bash e Windows Terminal.
   - **Bracketed Paste Mode (`\x1b[?2004h`):** colar textos multi-linha colapsa para `[Pasted #1 · N linhas]` e expande automaticamente ao apertar `Enter`.

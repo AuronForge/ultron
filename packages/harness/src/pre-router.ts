@@ -13,6 +13,8 @@ export interface ExecutionDecision {
   effort: EffortLevel;
   interactionStyle: "direct" | "conversational";
   category: TaskCategory;
+  idleTimeoutMs: number;
+  maxTimeoutMs: number;
   fallbackChain: ProviderId[];
   skippedQuotaProviders: ProviderId[];
   reasons: string[];
@@ -28,6 +30,35 @@ export interface DecideExecutionOptions {
   largeContext?: boolean;
   router?: TaskRouter;
   evaluator?: EvaluatorClient;
+}
+
+export function computeDynamicTimeouts(
+  prompt: string,
+  category: TaskCategory,
+  effort: EffortLevel
+): { idleTimeoutMs: number; maxTimeoutMs: number } {
+  const lower = prompt.toLowerCase();
+  const isHeavyMultiStep =
+    /\b(fase\s*\d+|etapa\s*\d+|milestone|sprint|design system|implementar tudo|criar sistema|migra[cç]|refator|arquitetura|reconstruir)\b/i.test(
+      lower
+    );
+
+  if (effort === "high" || isHeavyMultiStep || category === "large-context") {
+    return {
+      idleTimeoutMs: 420_000, // 7 min sem atividade
+      maxTimeoutMs: 1_500_000, // 25 min teto total
+    };
+  }
+  if (effort === "low") {
+    return {
+      idleTimeoutMs: 120_000, // 2 min sem atividade
+      maxTimeoutMs: 300_000, // 5 min teto total
+    };
+  }
+  return {
+    idleTimeoutMs: 300_000, // 5 min sem atividade
+    maxTimeoutMs: 900_000, // 15 min teto total
+  };
 }
 
 function classifyComplexityAndEffort(
@@ -182,6 +213,8 @@ export function decideExecutionPlan(options: DecideExecutionOptions): ExecutionD
     ])
   );
 
+  const { idleTimeoutMs, maxTimeoutMs } = computeDynamicTimeouts(options.prompt, category, effort);
+
   return {
     provider: chosenProvider,
     model: chosenModel,
@@ -189,6 +222,8 @@ export function decideExecutionPlan(options: DecideExecutionOptions): ExecutionD
     effort,
     interactionStyle: resolvedStyle.style,
     category,
+    idleTimeoutMs,
+    maxTimeoutMs,
     fallbackChain,
     skippedQuotaProviders,
     reasons,
