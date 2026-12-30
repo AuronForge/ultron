@@ -53,7 +53,7 @@ export function computeDynamicTimeouts(
 
   if (effort === "high" || isHeavyMultiStep || category === "large-context") {
     return {
-      idleTimeoutMs: 480_000, // 8 min sem atividade
+      idleTimeoutMs: 600_000, // 10 min sem atividade (ex: npm install pesado / builds grandes)
       maxTimeoutMs: 1_800_000, // 30 min teto total
     };
   }
@@ -64,7 +64,7 @@ export function computeDynamicTimeouts(
     };
   }
   return {
-    idleTimeoutMs: 300_000, // 5 min sem atividade
+    idleTimeoutMs: 420_000, // 7 min sem atividade (cobre npm install / storybook / builds)
     maxTimeoutMs: 1_200_000, // 20 min teto total
   };
 }
@@ -89,10 +89,15 @@ function classifyComplexityAndEffort(
     };
   }
 
+  const isActionPrompt =
+    /\b(implement|criar|construir|bug|erro|corrigir|teste|endpoint|api|vamos|usar|instalar|configurar|adicionar|aplicar|integrar|migrar|ajustar|atualizar|trocar|remover|storybook|typedoc|vite|webpack|docker)\b/i.test(
+      lower
+    );
+
   if (
     words <= 14 &&
     (category === "general" || category === "documentation") &&
-    !/\b(implement|criar|construir|bug|erro|corrigir|teste|endpoint|api)\b/i.test(lower)
+    !isActionPrompt
   ) {
     return {
       tier: "fast",

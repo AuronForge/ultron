@@ -263,7 +263,7 @@ test("decideExecutionPlan selects provider, model tier, effort, and mode before 
     });
     assert.equal(testQ.provider, "codex");
     assert.equal(testQ.effort, "medium");
-    assert.equal(testQ.idleTimeoutMs, 300_000);
+    assert.equal(testQ.idleTimeoutMs, 420_000);
     assert.equal(testQ.maxTimeoutMs, 1_200_000);
 
     const phaseQ = decideExecutionPlan({
@@ -271,8 +271,16 @@ test("decideExecutionPlan selects provider, model tier, effort, and mode before 
       projectRoot: tmpDir,
       configuredStyle: "auto",
     });
-    assert.equal(phaseQ.idleTimeoutMs, 480_000);
+    assert.equal(phaseQ.idleTimeoutMs, 600_000);
     assert.equal(phaseQ.maxTimeoutMs, 1_800_000);
+
+    const storybookQ = decideExecutionPlan({
+      prompt: "Vamos usar typedoc e storybook, por favor!",
+      projectRoot: tmpDir,
+      configuredStyle: "auto",
+    });
+    assert.equal(storybookQ.effort, "medium");
+    assert.equal(storybookQ.idleTimeoutMs, 420_000);
 
     const approvalQ = decideExecutionPlan({
       prompt: "De acordo!",
