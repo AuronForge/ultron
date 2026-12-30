@@ -25,7 +25,7 @@ export const ANSI = {
   codeBg: "\x1b[48;2;18;24;36m",
 };
 
-const ANSI_REGEX = /\x1b\[[0-9;]*m/g;
+const ANSI_REGEX = /\x1b\[[0-9;]*m|\x1b\]8;;[^\x07]*\x07/g;
 
 export function stripAnsi(str: string): string {
   return str.replace(ANSI_REGEX, "");
@@ -741,16 +741,22 @@ export function createTuiCompleter(workspaceDirs: string[]) {
   };
 }
 
+export function formatOsc8Link(label: string, url: string, style = `${ANSI.underline}${ANSI.sky}`): string {
+  const safeUrl = url.trim();
+  return `\x1b]8;;${safeUrl}\x07${style}${label}${ANSI.reset}\x1b]8;;\x07`;
+}
+
 function formatInlineMarkdown(text: string): string {
   let out = text;
   // Inline code `...`
   out = out.replace(/`([^`]+)`/g, (_m, code: string) => `${ANSI.sky}${code}${ANSI.reset}`);
   // Bold **...**
   out = out.replace(/\*\*([^*]+)\*\*/g, (_m, bold: string) => `${ANSI.bold}${ANSI.white}${bold}${ANSI.reset}`);
-  // Links [label](url)
+  // Links [label](url) -> real OSC 8 clickable hyperlinks (works for https:// and file:///)
   out = out.replace(
     /\[([^\]]+)\]\(([^)]+)\)/g,
-    (_m, label: string, url: string) => `${ANSI.underline}${ANSI.sky}${label}${ANSI.reset} ${ANSI.dim}(${url})${ANSI.reset}`
+    (_m, label: string, url: string) =>
+      `${formatOsc8Link(label, url)} ${ANSI.dim}(${formatOsc8Link(url, url, ANSI.dim)})${ANSI.reset}`
   );
   return out;
 }
