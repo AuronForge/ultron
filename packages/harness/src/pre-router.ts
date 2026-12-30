@@ -45,19 +45,19 @@ export function computeDynamicTimeouts(
 
   if (effort === "high" || isHeavyMultiStep || category === "large-context") {
     return {
-      idleTimeoutMs: 420_000, // 7 min sem atividade
-      maxTimeoutMs: 1_500_000, // 25 min teto total
+      idleTimeoutMs: 480_000, // 8 min sem atividade
+      maxTimeoutMs: 1_800_000, // 30 min teto total
     };
   }
   if (effort === "low") {
     return {
-      idleTimeoutMs: 120_000, // 2 min sem atividade
-      maxTimeoutMs: 300_000, // 5 min teto total
+      idleTimeoutMs: 180_000, // 3 min sem atividade
+      maxTimeoutMs: 600_000, // 10 min teto total
     };
   }
   return {
     idleTimeoutMs: 300_000, // 5 min sem atividade
-    maxTimeoutMs: 900_000, // 15 min teto total
+    maxTimeoutMs: 1_200_000, // 20 min teto total
   };
 }
 

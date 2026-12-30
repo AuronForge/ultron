@@ -181,12 +181,12 @@ export function buildCliInvocation(
       .filter(Boolean)
       .map((n) => `mcp(${n}/*)`);
     const agyAllows = [
-      "read_file",
-      "write_file",
-      "edit_file",
-      "web_fetch",
-      "web_search",
-      "run_command",
+      "read_file(*)",
+      "write_file(*)",
+      "edit_file(*)",
+      "web_fetch(*)",
+      "web_search(*)",
+      "run_command(*)",
       ...mcpAllows,
     ];
     args.push("--settings", JSON.stringify({ permissions: { allow: agyAllows } }));

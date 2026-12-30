@@ -264,15 +264,15 @@ test("decideExecutionPlan selects provider, model tier, effort, and mode before 
     assert.equal(testQ.provider, "codex");
     assert.equal(testQ.effort, "medium");
     assert.equal(testQ.idleTimeoutMs, 300_000);
-    assert.equal(testQ.maxTimeoutMs, 900_000);
+    assert.equal(testQ.maxTimeoutMs, 1_200_000);
 
     const phaseQ = decideExecutionPlan({
       prompt: "Vamos implementar a fase 2",
       projectRoot: tmpDir,
       configuredStyle: "auto",
     });
-    assert.equal(phaseQ.idleTimeoutMs, 420_000);
-    assert.equal(phaseQ.maxTimeoutMs, 1_500_000);
+    assert.equal(phaseQ.idleTimeoutMs, 480_000);
+    assert.equal(phaseQ.maxTimeoutMs, 1_800_000);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -504,8 +504,8 @@ test("buildCliInvocation maps autonomyMode to provider permission flags for Clau
   assert.ok(
     agyAssisted.args.some(
       (a) =>
-        a.includes("write_file") &&
-        a.includes("edit_file") &&
+        a.includes("write_file(*)") &&
+        a.includes("edit_file(*)") &&
         a.includes("mcp(minerva/*)") &&
         a.includes("mcp(ultron-memory-rag/*)")
     )
