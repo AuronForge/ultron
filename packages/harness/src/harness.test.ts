@@ -492,7 +492,13 @@ test("buildCliInvocation maps autonomyMode to provider permission flags for Clau
   assert.ok(agyAssisted.args.includes("auto"));
   assert.ok(agyAssisted.args.includes("--settings"));
   assert.ok(
-    agyAssisted.args.some((a) => a.includes("mcp(minerva/*)") && a.includes("mcp(ultron-memory-rag/*)"))
+    agyAssisted.args.some(
+      (a) =>
+        a.includes("write_file") &&
+        a.includes("edit_file") &&
+        a.includes("mcp(minerva/*)") &&
+        a.includes("mcp(ultron-memory-rag/*)")
+    )
   );
 
   // Safe: read-only

@@ -178,9 +178,16 @@ export function buildCliInvocation(
       .map((n) => n.trim())
       .filter(Boolean)
       .map((n) => `mcp(${n}/*)`);
-    if (mcpAllows.length > 0) {
-      args.push("--settings", JSON.stringify({ permissions: { allow: mcpAllows } }));
-    }
+    const agyAllows = [
+      "read_file",
+      "write_file",
+      "edit_file",
+      "web_fetch",
+      "web_search",
+      "run_command",
+      ...mcpAllows,
+    ];
+    args.push("--settings", JSON.stringify({ permissions: { allow: agyAllows } }));
   } else {
     args.push("--mode", "plan");
   }
