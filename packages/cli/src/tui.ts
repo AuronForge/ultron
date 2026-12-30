@@ -190,6 +190,7 @@ export async function runUltronTui(
   let planMode = false;
   let pinnedProvider: ProviderId | undefined = undefined;
   let pinnedModel: string | undefined = undefined;
+  let customMaxTimeoutMs: number | undefined = undefined;
   let activeProvider: ProviderId = initialCfg.defaultProvider ?? "claude";
   let activeModel = resolveModelForProvider(activeProvider, undefined, projectRoot);
   const workspaceDirs: string[] = [path.resolve(projectRoot)];
@@ -460,9 +461,15 @@ export async function runUltronTui(
       interactionStyle === "auto"
         ? `modo=${effectiveStyle} (auto:${plan.ambiguity?.score ?? 0})`
         : `modo=${effectiveStyle}`;
+    const effectiveIdleMs = customMaxTimeoutMs
+      ? Math.min(customMaxTimeoutMs, Math.max(plan.idleTimeoutMs, Math.round(customMaxTimeoutMs / 2)))
+      : plan.idleTimeoutMs;
+    const effectiveMaxMs = customMaxTimeoutMs ?? plan.maxTimeoutMs;
+    const timeoutTag = `timeout=${Math.round(effectiveIdleMs / 60000)}m idle/${Math.round(effectiveMaxMs / 60000)}m max`;
+
     console.log("");
     console.log(
-      `${C.dim}  ◆ Meta-Harness:${C.reset} ${C.sky}${plan.provider.toUpperCase()}${C.reset}${plan.model ? ` ${C.gray}(${plan.model} · ${plan.modelTier})${C.reset}` : ""} ${C.dim}· esforço=${plan.effort} · ${styleNote} · ${cat}${opts.sidechain ? " · /btw" : ""}${C.reset}`
+      `${C.dim}  ◆ Meta-Harness:${C.reset} ${C.sky}${plan.provider.toUpperCase()}${C.reset}${plan.model ? ` ${C.gray}(${plan.model} · ${plan.modelTier})${C.reset}` : ""} ${C.dim}· esforço=${plan.effort} · ${styleNote} · ${cat} · ${timeoutTag}${opts.sidechain ? " · /btw" : ""}${C.reset}`
     );
     if (plan.reasons.length > 0) {
       console.log(`${C.gray}    ↳ ${plan.reasons.join(" | ")}${C.reset}`);
@@ -483,7 +490,8 @@ export async function runUltronTui(
         effort: plan.effort,
         mcpConfigPath: mcpHub.extraServers.length > 0 ? mcpHub.configPath : undefined,
         mcpServerNames: mcpHub.servers.map((s) => s.name),
-        timeoutMs: plan.effort === "high" ? 600_000 : 300_000,
+        idleTimeoutMs: effectiveIdleMs,
+        maxTimeoutMs: effectiveMaxMs,
         guardrails: getGuardrails(),
         onToolActivity: (ev) => {
           toolsUsed.push(ev.toolName);
@@ -817,6 +825,30 @@ export async function runUltronTui(
           `defaultProvider:  ${C.sky}${cfg.defaultProvider ?? "auto (router)"}${C.reset}`,
         ], C.cyan);
         console.log("");
+        continue;
+      }
+
+      if (trimmed === "/timeout" || trimmed.startsWith("/timeout ")) {
+        const arg = trimmed.slice(8).trim().toLowerCase();
+        if (!arg) {
+          const modeTxt = customMaxTimeoutMs
+            ? `${Math.round(customMaxTimeoutMs / 60000)} min (fixo)`
+            : "auto dinâmico por complexidade + atividade (2m–25m)";
+          console.log(`${C.cyan}◆ Timeout atual: ${modeTxt}. Use: /timeout <minutos|auto>${C.reset}\n`);
+          continue;
+        }
+        if (arg === "auto") {
+          customMaxTimeoutMs = undefined;
+          console.log(`${C.green}✓ Timeout dinâmico (por complexidade + atividade) reativado.${C.reset}\n`);
+          continue;
+        }
+        const mins = Number(arg);
+        if (!Number.isNaN(mins) && mins >= 1 && mins <= 60) {
+          customMaxTimeoutMs = Math.round(mins * 60_000);
+          console.log(`${C.green}✓ Timeout máximo fixado em ${mins} minuto(s) (com timer deslizante por atividade).${C.reset}\n`);
+        } else {
+          console.log(`${C.gold}Uso: /timeout <1..60 minutos | auto>${C.reset}\n`);
+        }
         continue;
       }
 

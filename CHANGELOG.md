@@ -8,6 +8,12 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [Unreleased]
 
+### Added
+- **Timeout dinâmico e sensível à atividade (`packages/harness/src/pre-router.ts`, `runner.ts`, `packages/cli/src/tui.ts`):**
+  - Calcula automaticamente `idleTimeoutMs` e `maxTimeoutMs` conforme a complexidade da tarefa: simples (`2m idle / 5m max`), intermediárias (`5m idle / 15m max`) e complexas/fases (`7m idle / 25m max`, ex: *"implementar a fase 2"*).
+  - Timer deslizante no `ProviderRunner.runAsync`: qualquer saída em `stdout`/`stderr` reinicia o timer de inatividade, evitando matar agentes que estão trabalhando ativamente em tarefas longas.
+  - Novo comando `/timeout <minutos|auto>` na TUI para ajuste manual quando desejado.
+
 ---
 
 ## [1.2.1] — 2026-12-29

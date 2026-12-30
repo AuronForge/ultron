@@ -263,6 +263,16 @@ test("decideExecutionPlan selects provider, model tier, effort, and mode before 
     });
     assert.equal(testQ.provider, "codex");
     assert.equal(testQ.effort, "medium");
+    assert.equal(testQ.idleTimeoutMs, 300_000);
+    assert.equal(testQ.maxTimeoutMs, 900_000);
+
+    const phaseQ = decideExecutionPlan({
+      prompt: "Vamos implementar a fase 2",
+      projectRoot: tmpDir,
+      configuredStyle: "auto",
+    });
+    assert.equal(phaseQ.idleTimeoutMs, 420_000);
+    assert.equal(phaseQ.maxTimeoutMs, 1_500_000);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
