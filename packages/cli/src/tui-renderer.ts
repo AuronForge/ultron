@@ -128,7 +128,7 @@ export function renderWelcomeBanner(info: BannerInfo): string {
     `${emblem[2]}  ${meta[2]}`,
     "",
     `  ${ANSI.slate}MCP Hub:${ANSI.reset} ${mcpPreview}`,
-    `  ${ANSI.dim}Dicas: Shift/Alt+Enter ou Ctrl+J quebra linha · @arquivo · !<cmd> · /menu · Ctrl+C (2x) sair${ANSI.reset}`,
+    `  ${ANSI.dim}Dicas: Shift+Enter quebra linha · @arquivo · !<cmd> · /menu · Ctrl+C (2x) sair${ANSI.reset}`,
     renderRule(ANSI.slate),
   ];
 
@@ -522,11 +522,12 @@ export function createMultilineInputController(
   };
 
   const transformNormalChunk = (chunkStr: string): string => {
-    // Shift+Enter (CSI u & modifyOtherKeys) and Alt+Enter -> `\` + `\r` (continuation)
+    // Shift+Enter sequences: CSI u (`\x1b[13;2u`), xterm modifyOtherKeys (`\x1b[27;2;13~`),
+    // and mintty/application keypad variants -> `\` + `\r` (continuation)
     let out = chunkStr
       .replace(/\x1b\[13;2u/g, "\\\r")
       .replace(/\x1b\[27;2;13~/g, "\\\r")
-      .replace(/\x1b\r/g, "\\\r");
+      .replace(/\x1b\[13;2~/g, "\\\r");
 
     // Standalone Ctrl+J (`\n` not part of `\r\n`) in TTY mode -> `\` + `\r`
     if (source.isTTY && out === "\n") {
@@ -572,7 +573,9 @@ export function createMultilineInputController(
   };
 
   if (stdout.isTTY) {
-    stdout.write("\x1b[?2004h");
+    // Enable Bracketed Paste (`?2004h`), xterm modifyOtherKeys level 1 (`>4;1m` for Git Bash mintty),
+    // and Kitty keyboard disambiguate (`>1u` for Windows Terminal / modern terminals) so Shift+Enter is distinct from Enter.
+    stdout.write("\x1b[?2004h\x1b[>4;1m\x1b[>1u");
   }
   source.on("data", onData);
   source.on("end", onEnd);
@@ -598,7 +601,7 @@ export function createMultilineInputController(
       source.off("data", onData);
       source.off("end", onEnd);
       if (stdout.isTTY) {
-        stdout.write("\x1b[?2004l");
+        stdout.write("\x1b[<u\x1b[>4;0m\x1b[?2004l");
       }
     },
   };

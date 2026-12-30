@@ -249,9 +249,9 @@ test("createMultilineInputController handles Bracketed Paste and Shift+Enter / A
     const expanded = ctrl.expandPastedBlocks(out1);
     assert.equal(expanded, "Analise: linha 1\nlinha 2\nlinha 3");
 
-    // 2. Shift+Enter (CSI u), Alt+Enter, and Ctrl+J translate to `\` + `\r` continuation
+    // 2. Shift+Enter (CSI u and xterm modifyOtherKeys) + Ctrl+J translate to `\` + `\r` continuation
     chunks.length = 0;
-    fakeIn.write("a\x1b[13;2ub\x1b\rc");
+    fakeIn.write("a\x1b[13;2ub\x1b[27;2;13~c");
     fakeIn.write("\n");
     assert.equal(chunks.join(""), "a\\\rb\\\rc\\\r");
   } finally {
