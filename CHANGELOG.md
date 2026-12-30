@@ -8,6 +8,9 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [Unreleased]
 
+### Fixed
+- **Permissões MCP no Gemini / Antigravity (`agy.exe`) em modo headless (`packages/harness/src/runner.ts`):** no modo `assisted`, passa `--settings '{"permissions":{"allow":["mcp(<servidor>/*)", ...]}}'` para todos os servidores descobertos pelo MCP Hub (como `minerva`, `ultron-memory-rag` e `ultron-meta-harness`), eliminando o bloqueio `"a tool required the mcp permission that headless mode cannot prompt for"`.
+
 ---
 
 ## [1.2.1] — 2026-12-29

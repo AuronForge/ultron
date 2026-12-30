@@ -174,6 +174,13 @@ export function buildCliInvocation(
     args.push("--dangerously-skip-permissions");
   } else if (autonomyMode === "assisted") {
     args.push("--mode", "auto");
+    const mcpAllows = mcpServerNames
+      .map((n) => n.trim())
+      .filter(Boolean)
+      .map((n) => `mcp(${n}/*)`);
+    if (mcpAllows.length > 0) {
+      args.push("--settings", JSON.stringify({ permissions: { allow: mcpAllows } }));
+    }
   } else {
     args.push("--mode", "plan");
   }
