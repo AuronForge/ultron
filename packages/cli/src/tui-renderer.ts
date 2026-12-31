@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { stdin, stdout } from "node:process";
-import { emitKeypressEvents, Key } from "node:readline";
+import { createInterface, emitKeypressEvents, Key } from "node:readline";
 import { PassThrough } from "node:stream";
 import { MeterMode, ModelInfo, ProviderModelsGroup, redactSecrets } from "@ultron/shared";
 
@@ -789,7 +789,15 @@ export function createMultilineInputController(
       } else {
         const startIdx = text.indexOf(PASTE_START);
         if (startIdx === -1) {
-          pt.write(transformNormalChunk(text), "utf8");
+          // Detect unbracketed burst pastes (e.g. Windows ConHost / Git Bash Ctrl+V without ?2004h)
+          const isBurstPaste =
+            !text.includes("\x1b") &&
+            (text.length >= 180 || (text.length > 1 && /[\r\n]/.test(text) && !/^[\r\n]+$/.test(text)));
+          if (isBurstPaste) {
+            flushPaste(text);
+          } else {
+            pt.write(transformNormalChunk(text), "utf8");
+          }
           return;
         }
         if (startIdx > 0) {
@@ -837,6 +845,400 @@ export function createMultilineInputController(
       if (stdout.isTTY) {
         stdout.write("\x1b[<u\x1b[>4;0m\x1b[?2004l");
       }
+    },
+  };
+}
+
+export interface WrappedBufferLayout {
+  rows: string[];
+  cursorRow: number;
+  cursorCol: number;
+}
+
+/**
+ * Explicitly wraps `text` into visual rows that NEVER touch the rightmost terminal column
+ * (`maxCols = columns - 1`), completely eliminating Windows ConPTY / Mintty deferred-wrap
+ * (`xenl`) off-by-1 row duplication bugs present in Node.js `readline`.
+ */
+export function wrapPromptBufferWithCursor(
+  promptVisibleLen: number,
+  text: string,
+  cursorIndex: number,
+  termColumns: number
+): WrappedBufferLayout {
+  const safeCols = Math.max(16, termColumns - 1);
+  const firstRowCap = Math.max(4, safeCols - promptVisibleLen);
+  const contRowCap = safeCols;
+  const clampedCursor = Math.max(0, Math.min(cursorIndex, text.length));
+
+  const rows: string[] = [];
+  let idx = 0;
+  let cursorRow = 0;
+  let cursorCol = promptVisibleLen;
+  let cursorPlaced = false;
+
+  if (text.length === 0) {
+    return { rows: [""], cursorRow: 0, cursorCol: promptVisibleLen };
+  }
+
+  let rowIdx = 0;
+  while (idx < text.length) {
+    const cap = rowIdx === 0 ? firstRowCap : contRowCap;
+    const chunk = text.slice(idx, idx + cap);
+    const start = idx;
+    const end = idx + chunk.length;
+    rows.push(chunk);
+
+    if (!cursorPlaced && clampedCursor >= start && clampedCursor <= end) {
+      if (clampedCursor === end && end < text.length && chunk.length === cap) {
+        // Cursor sits at start of next row
+        cursorRow = rowIdx + 1;
+        cursorCol = 0;
+        cursorPlaced = true;
+      } else {
+        cursorRow = rowIdx;
+        cursorCol = (rowIdx === 0 ? promptVisibleLen : 0) + (clampedCursor - start);
+        cursorPlaced = true;
+      }
+    }
+
+    idx = end;
+    rowIdx++;
+  }
+
+  // If cursor wrapped onto a fresh trailing row right at an exact cap boundary
+  if (cursorRow >= rows.length) {
+    rows.push("");
+  }
+
+  return { rows, cursorRow, cursorCol };
+}
+
+export interface TtyLineEditorOptions {
+  input: NodeJS.ReadableStream & { isTTY?: boolean; setRawMode?: (mode: boolean) => unknown };
+  output: NodeJS.WritableStream & { isTTY?: boolean; columns?: number };
+  history?: string[];
+  completer?: (line: string) => [string[], string];
+  onSigint?: () => void;
+}
+
+export interface TtyLineEditor {
+  question: (prompt: string) => Promise<string>;
+  pushHistory: (entry: string) => void;
+  pause: () => void;
+  resume: () => void;
+  close: () => void;
+}
+
+/**
+ * Custom raw-mode TTY line editor that replaces Node.js `readline` on interactive terminals.
+ * Prevents Windows ConHost / Git Bash Mintty wrapped-line duplication when pasting, editing,
+ * or moving the cursor across long prompts.
+ */
+export function createTtyLineEditor(opts: TtyLineEditorOptions): TtyLineEditor {
+  const { input: inStream, output: outStream, completer, onSigint } = opts;
+  const historyList: string[] = [...(opts.history ?? [])];
+
+  // Fallback to standard readline when stdin/stdout is not an interactive TTY (e.g. pipes/CI)
+  if (!inStream.isTTY || !outStream.isTTY) {
+    const rl = createInterface({
+      input: inStream,
+      output: outStream,
+      terminal: false,
+      crlfDelay: Infinity,
+    });
+    return {
+      question: (prompt: string) =>
+        new Promise<string>((resolve, reject) => {
+          rl.question(prompt, (ans) => resolve(ans));
+          rl.once("close", () => reject(new Error("EOF")));
+        }),
+      pushHistory: () => {},
+      pause: () => rl.pause(),
+      resume: () => rl.resume(),
+      close: () => rl.close(),
+    };
+  }
+
+  emitKeypressEvents(inStream);
+  let closed = false;
+  let paused = false;
+
+  return {
+    pushHistory(entry: string): void {
+      const clean = entry.trim();
+      if (!clean) return;
+      const idx = historyList.indexOf(clean);
+      if (idx !== -1) historyList.splice(idx, 1);
+      historyList.unshift(clean);
+      if (historyList.length > 200) historyList.length = 200;
+    },
+    pause(): void {
+      paused = true;
+    },
+    resume(): void {
+      paused = false;
+    },
+    close(): void {
+      closed = true;
+      if (typeof inStream.setRawMode === "function") {
+        try {
+          inStream.setRawMode(false);
+        } catch {
+          // ignore
+        }
+      }
+    },
+    question(prompt: string): Promise<string> {
+      if (closed) return Promise.reject(new Error("Closed"));
+      const promptVisLen = visibleLength(prompt);
+
+      return new Promise<string>((resolve, reject) => {
+        let buf = "";
+        let cursor = 0;
+        let histIdx = -1;
+        let draftBeforeHist = "";
+        let prevCursorRow = 0;
+        let hasRendered = false;
+
+        const render = () => {
+          const cols = outStream.columns || 80;
+          const layout = wrapPromptBufferWithCursor(promptVisLen, buf, cursor, cols);
+
+          let out = "";
+          if (hasRendered) {
+            if (prevCursorRow > 0) {
+              out += `\x1b[${prevCursorRow}A`;
+            }
+            out += "\r\x1b[0J";
+          }
+
+          for (let r = 0; r < layout.rows.length; r++) {
+            if (r > 0) out += "\r\n";
+            out += (r === 0 ? prompt : "") + layout.rows[r];
+          }
+
+          const rowsFromBottom = layout.rows.length - 1 - layout.cursorRow;
+          if (rowsFromBottom > 0) {
+            out += `\x1b[${rowsFromBottom}A`;
+          }
+          out += `\x1b[${layout.cursorCol + 1}G`;
+
+          outStream.write(out);
+          prevCursorRow = layout.cursorRow;
+          hasRendered = true;
+        };
+
+        const cleanup = () => {
+          inStream.off("keypress", onKeypress);
+          inStream.off("end", onEnd);
+          outStream.off("resize", onResize);
+          if (typeof inStream.setRawMode === "function") {
+            try {
+              inStream.setRawMode(false);
+            } catch {
+              // ignore
+            }
+          }
+        };
+
+        const submit = () => {
+          const cols = outStream.columns || 80;
+          const layout = wrapPromptBufferWithCursor(promptVisLen, buf, buf.length, cols);
+          const rowsBelow = layout.rows.length - 1 - prevCursorRow;
+          if (rowsBelow > 0) {
+            outStream.write(`\x1b[${rowsBelow}B`);
+          }
+          outStream.write("\r\n");
+          cleanup();
+          resolve(buf);
+        };
+
+        const onResize = () => {
+          if (!paused && !closed) render();
+        };
+
+        const onEnd = () => {
+          cleanup();
+          reject(new Error("EOF"));
+        };
+
+        const onKeypress = (str: string | undefined, key: Key | undefined) => {
+          if (paused || closed) return;
+
+          if (key?.ctrl && key.name === "c") {
+            if (onSigint) {
+              onSigint();
+            } else {
+              cleanup();
+              reject(new Error("SIGINT"));
+            }
+            return;
+          }
+
+          if (key?.ctrl && key.name === "d" && buf.length === 0) {
+            cleanup();
+            reject(new Error("EOF"));
+            return;
+          }
+
+          if (key?.name === "return" || key?.name === "enter") {
+            submit();
+            return;
+          }
+
+          if (key?.name === "left") {
+            if (key.ctrl) {
+              let i = cursor;
+              while (i > 0 && /\s/.test(buf[i - 1])) i--;
+              while (i > 0 && !/\s/.test(buf[i - 1])) i--;
+              cursor = i;
+            } else if (cursor > 0) {
+              cursor--;
+            }
+            render();
+            return;
+          }
+
+          if (key?.name === "right") {
+            if (key.ctrl) {
+              let i = cursor;
+              while (i < buf.length && !/\s/.test(buf[i])) i++;
+              while (i < buf.length && /\s/.test(buf[i])) i++;
+              cursor = i;
+            } else if (cursor < buf.length) {
+              cursor++;
+            }
+            render();
+            return;
+          }
+
+          if (key?.name === "home" || (key?.ctrl && key.name === "a")) {
+            cursor = 0;
+            render();
+            return;
+          }
+
+          if (key?.name === "end" || (key?.ctrl && key.name === "e")) {
+            cursor = buf.length;
+            render();
+            return;
+          }
+
+          if (key?.name === "backspace") {
+            if (cursor > 0) {
+              buf = buf.slice(0, cursor - 1) + buf.slice(cursor);
+              cursor--;
+              render();
+            }
+            return;
+          }
+
+          if (key?.name === "delete") {
+            if (cursor < buf.length) {
+              buf = buf.slice(0, cursor) + buf.slice(cursor + 1);
+              render();
+            }
+            return;
+          }
+
+          if (key?.ctrl && key.name === "w") {
+            if (cursor > 0) {
+              let i = cursor;
+              while (i > 0 && /\s/.test(buf[i - 1])) i--;
+              while (i > 0 && !/\s/.test(buf[i - 1])) i--;
+              buf = buf.slice(0, i) + buf.slice(cursor);
+              cursor = i;
+              render();
+            }
+            return;
+          }
+
+          if (key?.ctrl && key.name === "u") {
+            buf = buf.slice(cursor);
+            cursor = 0;
+            render();
+            return;
+          }
+
+          if (key?.ctrl && key.name === "k") {
+            buf = buf.slice(0, cursor);
+            render();
+            return;
+          }
+
+          if (key?.name === "up") {
+            if (historyList.length > 0 && histIdx + 1 < historyList.length) {
+              if (histIdx === -1) draftBeforeHist = buf;
+              histIdx++;
+              buf = historyList[histIdx];
+              cursor = buf.length;
+              render();
+            }
+            return;
+          }
+
+          if (key?.name === "down") {
+            if (histIdx >= 0) {
+              histIdx--;
+              buf = histIdx === -1 ? draftBeforeHist : historyList[histIdx];
+              cursor = buf.length;
+              render();
+            }
+            return;
+          }
+
+          if (key?.name === "tab" && completer) {
+            const before = buf.slice(0, cursor);
+            const [hits, sub] = completer(before);
+            if (hits.length === 1) {
+              const completed = before.slice(0, before.length - sub.length) + hits[0];
+              buf = completed + buf.slice(cursor);
+              cursor = completed.length;
+              render();
+            } else if (hits.length > 1) {
+              // Longest common prefix
+              let prefix = hits[0];
+              for (const h of hits.slice(1)) {
+                while (prefix && !h.startsWith(prefix)) {
+                  prefix = prefix.slice(0, -1);
+                }
+              }
+              if (prefix.length > sub.length) {
+                const completed = before.slice(0, before.length - sub.length) + prefix;
+                buf = completed + buf.slice(cursor);
+                cursor = completed.length;
+                render();
+              }
+            }
+            return;
+          }
+
+          // Ignore other control/escape keys
+          if (key?.ctrl || key?.meta) return;
+          if (!str) return;
+          // Filter non-printable control characters
+          const printable = str.replace(/[\x00-\x1f\x7f]/g, "");
+          if (!printable) return;
+
+          buf = buf.slice(0, cursor) + printable + buf.slice(cursor);
+          cursor += printable.length;
+          render();
+        };
+
+        if (typeof inStream.setRawMode === "function") {
+          try {
+            inStream.setRawMode(true);
+          } catch {
+            // ignore
+          }
+        }
+        inStream.resume();
+        render();
+        inStream.on("keypress", onKeypress);
+        inStream.on("end", onEnd);
+        outStream.on("resize", onResize);
+      });
     },
   };
 }

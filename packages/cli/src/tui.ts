@@ -2,7 +2,6 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { stdin as input, stdout as output } from "node:process";
-import readline from "node:readline/promises";
 import {
   AutonomyMode,
   DEFAULT_GUARDRAIL_CONFIG,
@@ -41,6 +40,7 @@ import {
   appendCliHistory,
   ArrowSelectItem,
   createMultilineInputController,
+  createTtyLineEditor,
   createTuiCompleter,
   extractLastCodeBlock,
   extractMarkdownLinks,
@@ -299,16 +299,8 @@ export async function runUltronTui(
   const getGuardrails = () => new GuardrailsEngine({ autonomyMode });
 
   const multilineInput = createMultilineInputController(input);
-  const rl = readline.createInterface({
-    input: multilineInput.stream,
-    output,
-    terminal: Boolean(input.isTTY),
-    crlfDelay: Infinity,
-    history: loadCliHistory(),
-    historySize: 200,
-    completer: createTuiCompleter(workspaceDirs),
-  });
   let lastSigintAt = 0;
+  let rl!: ReturnType<typeof createTtyLineEditor>;
 
   const handleSigint = (): void => {
     const now = Date.now();
@@ -321,7 +313,14 @@ export async function runUltronTui(
     lastSigintAt = now;
     console.log(`\n${C.gold}Se quiser sair, clique novamente em Ctrl + C (ou digite /exit).${C.reset}`);
   };
-  rl.on("SIGINT", handleSigint);
+
+  rl = createTtyLineEditor({
+    input: multilineInput.stream,
+    output,
+    history: loadCliHistory(),
+    completer: createTuiCompleter(workspaceDirs),
+    onSigint: handleSigint,
+  });
   process.on("SIGINT", handleSigint);
 
   function renderHeader(): void {
@@ -742,6 +741,7 @@ export async function runUltronTui(
       if (trimmed) {
         console.log(renderPromptBottomRule());
         appendCliHistory(trimmed);
+        rl.pushHistory(trimmed);
       }
       lastSigintAt = 0;
       if (!trimmed) continue;

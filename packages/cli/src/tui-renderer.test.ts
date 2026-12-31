@@ -29,6 +29,7 @@ import {
   SLASH_MENU_ITEMS,
   stripAnsi,
   visibleLength,
+  wrapPromptBufferWithCursor,
   wrapText,
 } from "./tui-renderer.js";
 
@@ -263,9 +264,44 @@ test("createMultilineInputController handles Bracketed Paste and Shift+Enter / A
     fakeIn.write("a\x1b[13;2ub\x1b[27;2;13~c");
     fakeIn.write("\n");
     assert.equal(chunks.join(""), "a\\\rb\\\rc\\\r");
+
+    // 3. Unbracketed long burst paste (Windows ConHost/Git Bash without ?2004h) also collapses cleanly
+    chunks.length = 0;
+    const longPaste = "A".repeat(240);
+    fakeIn.write(longPaste);
+    const out3 = chunks.join("");
+    assert.ok(out3.includes("[Pasted #2 · 240 chars]"));
+    assert.equal(ctrl.expandPastedBlocks(out3), longPaste);
   } finally {
     ctrl.dispose();
   }
+});
+
+test("wrapPromptBufferWithCursor never touches rightmost column and tracks exact cursorRow across wrapped lines", () => {
+  const longText = "Agora precisamos fazer o site institucional utilizar o AuronForge Design System. ".repeat(3).trim();
+  const cols = 60;
+  const promptLen = 2; // "> "
+
+  // Cursor at end
+  const endLayout = wrapPromptBufferWithCursor(promptLen, longText, longText.length, cols);
+  assert.ok(endLayout.rows.length >= 4);
+  // First row: promptLen + row[0].length <= cols - 1 (59), never hitting col 60 (avoids xenl)
+  assert.ok(promptLen + endLayout.rows[0].length <= cols - 1);
+  for (let r = 1; r < endLayout.rows.length; r++) {
+    assert.ok(endLayout.rows[r].length <= cols - 1);
+  }
+  assert.equal(endLayout.cursorRow, endLayout.rows.length - 1);
+
+  // Cursor at start (Home / Ctrl+A)
+  const startLayout = wrapPromptBufferWithCursor(promptLen, longText, 0, cols);
+  assert.equal(startLayout.cursorRow, 0);
+  assert.equal(startLayout.cursorCol, promptLen);
+
+  // Cursor in the middle of row 1
+  const midIdx = (cols - 1 - promptLen) + 5;
+  const midLayout = wrapPromptBufferWithCursor(promptLen, longText, midIdx, cols);
+  assert.equal(midLayout.cursorRow, 1);
+  assert.equal(midLayout.cursorCol, 5);
 });
 
 test("renderMarkdownResponse emits real OSC 8 hyperlinks and stripAnsi preserves visible width", () => {
