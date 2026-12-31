@@ -9,6 +9,12 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 ## [Unreleased]
 
 ### Added
+- **Medidor de janela de contexto & orçamento por provedor (`/budget`) no canto inferior direito (`packages/shared`, `packages/harness`, `packages/cli`):**
+  - Modo padrão **`context`** exibindo o uso da sessão frente à janela de contexto do modelo ativo (`ctx 18.4k/200k 9% █░░░░░░░` — Claude `200k`, Codex `256k`/`400k`, Gemini `1M`) com cores semânticas (ciano/verde `<60%`, dourado `60%–84%`, vermelho `≥85%`).
+  - Orçamento configurável por provedor (`claude`, `codex`, `gemini`) com alternância de modo via **`/budget mode <context|budget|both>`**, **`/budget [prov] <valor>`** e **`/budget reset [prov|all]`**, capturando `usageTokens` reais do `stream-json` (Claude e Gemini).
+- **Painel `/models` estilo Devin com preços e comparativo de custo (`packages/shared`, `packages/harness`, `packages/cli`):** exibe preços de entrada/saída por 1M tokens (`$in / $out`), barra colorida com ponto posicionado de custo relativo e comparativo percentual (`mais barato` / `mais caro`) frente ao modelo selecionado.
+- **Streaming ao vivo de tool calls do Gemini / Antigravity (`packages/harness/src/runner.ts`):** `agy.exe --output-format stream-json` agora exibe em tempo real caminhos de arquivos, comandos e tools MCP executadas (filtrando ruído de `update_steps`/`update_focus`), reiniciando o timer deslizante a cada passo.
+- **Comando `/open [n]` (`packages/cli`):** abre no navegador ou Explorer do sistema qualquer URL ou pasta citada na última resposta (além de hyperlinks OSC 8 nativos).
 - **Alerta sonoro ao concluir respostas e subagentes (`packages/cli`):** emite sinal sonoro discreto (BEL `\x07` + som nativo de notificação do Windows sem bloquear o terminal) ao finalizar um turno ou subagente em background, com controle via **`/sound [on|off|test]`**.
 - **Timeout dinâmico e sensível à atividade (`packages/harness/src/pre-router.ts`, `runner.ts`, `packages/cli/src/tui.ts`):**
   - Calcula automaticamente `idleTimeoutMs` e `maxTimeoutMs` conforme a complexidade da tarefa: simples (`2m idle / 5m max`), intermediárias (`5m idle / 15m max`) e complexas/fases (`7m idle / 25m max`, ex: *"implementar a fase 2"*).
@@ -26,7 +32,12 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
   - Scripts reutilizáveis em `scripts/ci/` (`check-commits.mjs`, `check-secrets.mjs`, `check-versions.mjs`, `smoke-e2e.mjs`, `extract-release-notes.mjs`), comando local `npm run ci:check` e template de PR em `.github/pull_request_template.md`.
 
 ### Fixed
-- **Permissões MCP e escrita no Gemini / Antigravity (`agy.exe`) em modo headless (`packages/harness/src/runner.ts`):** no modo `assisted`, passa `--settings '{"permissions":{"allow":["read_file","write_file","edit_file","web_fetch","web_search","run_command","mcp(<servidor>/*)", ...]}}'` para todos os servidores descobertos pelo MCP Hub (`minerva`, `ultron-memory-rag`, `ultron-meta-harness`), eliminando bloqueios headless.
+- **`spawn ENAMETOOLONG` em sessões longas no Windows (`packages/harness/src/runner.ts`, `packages/cli/src/tui.ts`):** prompts acima de 20k caracteres para o `agy.exe` agora usam arquivo temporário UTF-8 (removido automaticamente ao encerrar), `spawn()` protegido com `try/catch` e janela compacta de 6 turnos na TUI.
+- **Vazamento de códigos ANSI (`1m` / `38;2;...m`) em Markdown (`packages/cli/src/tui-renderer.ts`):** links `[label](url)` agora são resolvidos antes da injeção de ANSI de negrito e código inline.
+- **Permissões MCP e escrita no Gemini / Antigravity (`agy.exe`) em modo headless (`packages/harness/src/runner.ts`):** no modo `assisted`, passa `--settings '{"permissions":{"allow":["read_file(*)","write_file(*)","edit_file(*)","run_command(*)","mcp(<servidor>/*)", ...]}}'` para todos os servidores descobertos pelo MCP Hub (`minerva`, `ultron-memory-rag`, `ultron-meta-harness`), eliminando bloqueios headless.
+
+### Documentation
+- **Padronização do `README.md`, `LICENSE` (Apache 2.0) e `CONTRIBUTING.md`**, incluindo seção **Equipe de Desenvolvimento**, badges atualizadas, cobertura completa de `/models`, `/budget`, `/timeout`, `/sound`, `/open` e atualização da documentação Web (`/docs`).
 
 ---
 

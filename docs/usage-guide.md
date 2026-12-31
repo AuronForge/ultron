@@ -39,7 +39,7 @@ Acesse **http://127.0.0.1:4310**:
 
 ---
 
-## 1.5. Usando o CLI Interativo (`ultron` · v1.2.0) & MCP Hub
+## 1.5. Usando o CLI Interativo (`ultron`) & MCP Hub
 
 Abra o CLI interativo estilo **Claude Code / Devin CLI** em qualquer repositório (Git Bash recomendado no Windows):
 
@@ -47,9 +47,11 @@ Abra o CLI interativo estilo **Claude Code / Devin CLI** em qualquer repositóri
 ultron
 ```
 
-- **Pré-decisão Meta-Harness automática:** antes de executar, escolhe o melhor provedor (pulando alertas do Quota Guard), tier de modelo (`fast`/`balanced`/`flagship`), esforço (`low`/`medium`/`high`) e modo (`direct`/`conversational`), mapeando `safe`/`assisted`/`autonomous` para as permissões reais de cada CLI.
-- **Streaming ao vivo & Markdown rico:** spinner animado com cronômetro, tool calls do Claude ao vivo (`● WebFetch(...)`, `● minerva · ...`), título dinâmico da aba (OSC 0), syntax highlighting em blocos de código, tabelas Unicode alinhadas e resumo automático de arquivos alterados (`git diff --numstat`).
-- **Produtividade no teclado:** `Tab` completa `/slash` e `@arquivos`; setas `↑`/`↓` navegam no histórico persistente sanitizado por DLP (`~/.ultron/cli-history.json`); `/` ou `/menu` abre o seletor visual de comandos; `/paste` ou `\` permite colar prompts multi-linha; `/copy` e `/copy code` copiam respostas/código.
+- **Pré-decisão Meta-Harness & Timeout Dinâmico:** antes de executar, escolhe o melhor provedor (pulando alertas do Quota Guard), tier de modelo (`fast`/`balanced`/`flagship`), esforço (`low`/`medium`/`high`), modo (`direct`/`conversational`) e timeout deslizante proporcional à complexidade da tarefa (ajustável via `/timeout <min|auto>`).
+- **Painel `/models` estilo Devin:** exibe preços de entrada/saída por 1M tokens, barra colorida de custo relativo e comparativo percentual frente ao modelo ativo.
+- **Medidor de Contexto & Orçamento (`/budget`):** no canto inferior direito da barra de status, mostra por padrão a **janela de contexto do modelo ativo** (`ctx 18.4k/200k 9% █░░░░░░░`), podendo ser alternado via `/budget mode <context|budget|both>` para acompanhar também o orçamento configurado por provedor (`/budget claude 1m`, `/budget codex 500k`, `/budget gemini 2m`).
+- **Streaming ao vivo & Markdown rico:** spinner animado com cronômetro, tool calls ao vivo do **Claude e do Gemini** (`● read_file(...)`, `● minerva · ...`), título dinâmico da aba (OSC 0), alerta sonoro configurável (`/sound [on|off|test]`), hyperlinks OSC 8 + `/open [n]`, syntax highlighting em blocos de código, tabelas Unicode alinhadas e resumo automático de arquivos alterados (`git diff --numstat`).
+- **Produtividade no teclado:** `Shift+Enter` (e `Ctrl+J`) quebram linha no Git Bash; colagens longas colapsam para `[Pasted #1 · N linhas]`; `Tab` completa `/slash` e `@arquivos`; setas `↑`/`↓` navegam no histórico persistente sanitizado por DLP (`~/.ultron/cli-history.json`); `/` ou `/menu` abre o seletor visual; `/copy` e `/copy code` copiam respostas/código.
 - **Subagentes em background & Navegação por setas:** dispare tarefas paralelas com `/subagent <tarefa>` (ou `/subagent --provider gemini <tarefa>`) e navegue pelos resultados com `/agents` usando `↑`/`↓` + `Enter`!
 - **MCP Hub multi-provedor (stdio + HTTP/SSE rodando):**
   ```bash
@@ -120,7 +122,7 @@ ultron config set interaction direct
 ultron "Crie um regex para validar placas Mercosul"
 
 # Roteamento + execução real + fallback de quota + Quality Gate
-ultron run "Refatorar parser de configurações" --fallback --validate --cmd "npm.cmd test"
+ultron run "Refatorar parser de configurações" --fallback --validate --cmd "npm test"
 
 # Orquestração paralela multi-IA com Git Worktrees isoladas e Cross-Model Judge (N3)
 ultron orchestrate --demo --judge
