@@ -299,6 +299,7 @@ export function listAvailableModels(options: ListModelsOptions = {}): ProviderMo
         ? liveCodex.map((item) => ({
             ...item,
             pricing: item.pricing ?? estimateModelPricing(provider, item.id, item.tier),
+            contextWindow: item.contextWindow ?? getModelContextWindow(provider, item.id),
             isDefault: activeModel ? item.id === activeModel : false,
           }))
         : (MODEL_CATALOG[provider] ?? []).map((item) => ({
@@ -306,6 +307,7 @@ export function listAvailableModels(options: ListModelsOptions = {}): ProviderMo
             provider,
             source: "catalog",
             pricing: item.pricing ?? estimateModelPricing(provider, item.id, item.tier),
+            contextWindow: item.contextWindow ?? getModelContextWindow(provider, item.id),
             isDefault: activeModel ? item.id === activeModel : false,
           }));
 
@@ -323,6 +325,7 @@ export function listAvailableModels(options: ListModelsOptions = {}): ProviderMo
         recommendedFor: ["custom / configured default"],
         source: "configured",
         pricing: estimateModelPricing(provider, activeModel, inferredTier),
+        contextWindow: getModelContextWindow(provider, activeModel),
         isDefault: true,
       });
     }
@@ -337,4 +340,20 @@ export function listAvailableModels(options: ListModelsOptions = {}): ProviderMo
   }
 
   return groups;
+}
+
+/**
+ * Returns the nominal context window (in tokens) for a provider/model pair.
+ */
+export function getModelContextWindow(provider: ProviderId, modelId?: string): number {
+  const id = (modelId ?? "").toLowerCase();
+  if (provider === "gemini") {
+    return 1_000_000;
+  }
+  if (provider === "codex") {
+    if (id.includes("astra") || id.includes("6.3") || id.includes("6.2")) return 400_000;
+    return 256_000;
+  }
+  // Claude (Opus / Sonnet / Haiku)
+  return 200_000;
 }

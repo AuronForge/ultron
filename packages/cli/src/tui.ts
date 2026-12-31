@@ -8,6 +8,7 @@ import {
   DEFAULT_GUARDRAIL_CONFIG,
   InteractionStyle,
   isSensitiveFilePath,
+  MeterMode,
   ProviderId,
   redactSecrets,
 } from "@ultron/shared";
@@ -18,6 +19,7 @@ import {
   discoverMcpServers,
   EvaluatorClient,
   formatMcpAwarenessDirective,
+  getModelContextWindow,
   GuardrailsEngine,
   LeadOrchestrator,
   listAvailableModels,
@@ -42,6 +44,7 @@ import {
   createTuiCompleter,
   extractLastCodeBlock,
   extractMarkdownLinks,
+  formatContextWindowMeter,
   formatGitNumstatSummary,
   formatTokenBudgetMeter,
   formatToolActivityLine,
@@ -211,15 +214,30 @@ export async function runUltronTui(
   let interactionStyle: InteractionStyle = initialCfg.interactionStyle;
   let planMode = false;
   let soundEnabled = true;
-  let tokenBudget = initialCfg.tokenBudget ?? 500_000;
-  let usedTokens = 0;
+  let meterMode: MeterMode = initialCfg.meterMode ?? "both";
+  const fallbackBudget = initialCfg.tokenBudget ?? 500_000;
+  const tokenBudgets: Record<ProviderId, number> = {
+    claude: initialCfg.tokenBudgets?.claude ?? fallbackBudget,
+    codex: initialCfg.tokenBudgets?.codex ?? fallbackBudget,
+    gemini: initialCfg.tokenBudgets?.gemini ?? Math.max(fallbackBudget, 1_000_000),
+  };
+  const usedTokensByProvider: Record<ProviderId, number> = {
+    claude: 0,
+    codex: 0,
+    gemini: 0,
+  };
   try {
-    const initUsage = evaluator.getUsageSummary(projectRoot, 1) as {
-      totals?: { total_tokens_est?: number };
+    const initUsage = evaluator.getUsageSummary(projectRoot, 10) as {
+      by_provider?: Array<{ provider: string; tokens_est?: number }>;
     };
-    usedTokens = Math.max(0, Number(initUsage?.totals?.total_tokens_est ?? 0) || 0);
+    for (const bp of initUsage?.by_provider ?? []) {
+      const p = bp.provider?.toLowerCase();
+      if (p === "claude" || p === "codex" || p === "gemini") {
+        usedTokensByProvider[p] = Math.max(0, Number(bp.tokens_est ?? 0) || 0);
+      }
+    }
   } catch {
-    usedTokens = 0;
+    // Non-fatal if usage ledger is not initialized yet
   }
   let pinnedProvider: ProviderId | undefined = undefined;
   let pinnedModel: string | undefined = undefined;
@@ -330,6 +348,12 @@ export async function runUltronTui(
     );
   }
 
+  function estimateSessionContextTokens(): number {
+    const summaryChars = currentSessionSummary.length;
+    const historyChars = chatHistory.reduce((acc, t) => acc + t.content.length, 0);
+    return Math.round((summaryChars + historyChars) / 4);
+  }
+
   function renderStatusLine(): void {
     console.log(
       renderPromptHeader({
@@ -341,8 +365,11 @@ export async function runUltronTui(
         autoRoute: !pinnedProvider,
         subagentsCount: subagentOrder.length,
         turnsCount: chatHistory.length,
-        usedTokens,
-        tokenBudget,
+        meterMode,
+        usedTokens: usedTokensByProvider[activeProvider],
+        tokenBudget: tokenBudgets[activeProvider],
+        contextUsedTokens: estimateSessionContextTokens(),
+        contextWindowTokens: getModelContextWindow(activeProvider, activeModel),
       })
     );
   }
@@ -599,7 +626,7 @@ export async function runUltronTui(
           res.usageTokens && res.usageTokens > 0
             ? res.usageTokens
             : Math.max(1, Math.round((fullPrompt.length + res.output.length) / 4));
-        usedTokens += turnTokens;
+        usedTokensByProvider[prov] = (usedTokensByProvider[prov] ?? 0) + turnTokens;
         try {
           evaluator.recordUsageEvent({
             projectRoot,
@@ -1115,25 +1142,78 @@ export async function runUltronTui(
       }
 
       if (trimmed === "/budget" || trimmed.startsWith("/budget ")) {
-        const arg = trimmed.slice(7).trim().toLowerCase();
-        if (!arg) {
-          const pct = Math.min(999, Math.round((usedTokens / Math.max(1, tokenBudget)) * 100));
-          drawCard("ORÇAMENTO DE TOKENS (/BUDGET)", [
-            `${C.white}Uso atual:${C.reset}  ${formatTokenBudgetMeter(usedTokens, tokenBudget, 16)}`,
-            `${C.white}Detalhes:${C.reset}   ${usedTokens.toLocaleString("pt-BR")} usados de ${tokenBudget.toLocaleString("pt-BR")} comprados (${pct}%)`,
-            `${C.gray}Para ajustar: /budget 500k  |  /budget 1m  |  /budget 200000  |  /budget reset${C.reset}`,
-          ], C.cyan);
+        const rawArg = trimmed.slice(7).trim();
+        const parts = rawArg ? rawArg.toLowerCase().split(/\s+/) : [];
+        if (parts.length === 0) {
+          const ctxUsed = estimateSessionContextTokens();
+          const ctxWin = getModelContextWindow(activeProvider, activeModel);
+          const lines: string[] = [
+            `${C.white}Modo na barra:${C.reset}  ${C.cyan}${meterMode}${C.reset} ${C.gray}(both = contexto + pacote | budget = só pacote | context = só janela do modelo)${C.reset}`,
+            `${C.white}Contexto ativo:${C.reset} ${formatContextWindowMeter(ctxUsed, ctxWin, 12)} ${C.gray}(${activeProvider.toUpperCase()} · ${activeModel ?? "auto"})${C.reset}`,
+            "",
+            `${C.bold}${C.white}Orçamento por provedor:${C.reset}`,
+          ];
+          for (const p of ["claude", "codex", "gemini"] as ProviderId[]) {
+            const star = p === activeProvider ? `${C.cyan}★${C.reset}` : " ";
+            const u = usedTokensByProvider[p];
+            const b = tokenBudgets[p];
+            lines.push(
+              `  ${star} ${C.sky}${p.toUpperCase().padEnd(7)}${C.reset} ${formatTokenBudgetMeter(u, b, 12)} ${C.gray}(${u.toLocaleString("pt-BR")} / ${b.toLocaleString("pt-BR")})${C.reset}`
+            );
+          }
+          lines.push("");
+          lines.push(
+            `${C.gray}Comandos: /budget <claude|codex|gemini> 1m  |  /budget 500k  |  /budget mode <both|budget|context>  |  /budget reset [prov|all]${C.reset}`
+          );
+          drawCard("ORÇAMENTO POR PROVEDOR & JANELA DE CONTEXTO (/BUDGET)", lines, C.cyan);
           console.log("");
           continue;
         }
-        if (arg === "reset") {
-          usedTokens = 0;
-          console.log(`${C.green}✓ Contador visual de tokens zerado (0 / ${tokenBudget.toLocaleString("pt-BR")}).${C.reset}\n`);
+
+        if (parts[0] === "mode") {
+          const nextMode = parts[1];
+          if (nextMode !== "both" && nextMode !== "budget" && nextMode !== "context") {
+            console.log(`${C.gold}Uso: /budget mode <both|budget|context>${C.reset}\n`);
+            continue;
+          }
+          meterMode = nextMode;
+          try {
+            saveUltronConfig({ meterMode }, { scope: "global", projectRoot });
+          } catch {
+            // Non-fatal
+          }
+          console.log(`${C.green}✓ Modo do medidor na barra alterado para: ${meterMode}.${C.reset}\n`);
           continue;
         }
-        const m = /^(\d+(?:[.,]\d+)?)\s*([km])?$/i.exec(arg);
+
+        if (parts[0] === "reset") {
+          const target = parts[1] ?? activeProvider;
+          if (target === "all") {
+            usedTokensByProvider.claude = 0;
+            usedTokensByProvider.codex = 0;
+            usedTokensByProvider.gemini = 0;
+            console.log(`${C.green}✓ Contadores visuais zerados para todos os provedores.${C.reset}\n`);
+            continue;
+          }
+          if (target === "claude" || target === "codex" || target === "gemini") {
+            usedTokensByProvider[target] = 0;
+            console.log(
+              `${C.green}✓ Contador visual de ${target.toUpperCase()} zerado (0 / ${tokenBudgets[target].toLocaleString("pt-BR")}).${C.reset}\n`
+            );
+            continue;
+          }
+          console.log(`${C.gold}Uso: /budget reset [claude|codex|gemini|all]${C.reset}\n`);
+          continue;
+        }
+
+        const isExplicitProv = parts[0] === "claude" || parts[0] === "codex" || parts[0] === "gemini";
+        const targetProv: ProviderId = isExplicitProv ? (parts[0] as ProviderId) : activeProvider;
+        const valToken = isExplicitProv ? (parts[1] ?? "") : parts[0];
+        const m = /^(\d+(?:[.,]\d+)?)\s*([km])?$/i.exec(valToken);
         if (!m) {
-          console.log(`${C.gold}Uso: /budget <valor> (ex.: /budget 500k, /budget 1m, /budget 250000, /budget reset)${C.reset}\n`);
+          console.log(
+            `${C.gold}Uso: /budget [claude|codex|gemini] <valor> (ex.: /budget claude 1m, /budget 500k, /budget mode both)${C.reset}\n`
+          );
           continue;
         }
         const num = Number(m[1].replace(",", "."));
@@ -1143,14 +1223,14 @@ export async function runUltronTui(
           console.log(`${C.gold}Informe um orçamento válido (mínimo 1k / 1000 tokens).${C.reset}\n`);
           continue;
         }
-        tokenBudget = parsedBudget;
+        tokenBudgets[targetProv] = parsedBudget;
         try {
-          saveUltronConfig({ tokenBudget }, { scope: "global", projectRoot });
+          saveUltronConfig({ tokenBudgets: { [targetProv]: parsedBudget } }, { scope: "global", projectRoot });
         } catch {
-          // Non-fatal if global config cannot be saved
+          // Non-fatal
         }
         console.log(
-          `${C.green}✓ Orçamento de tokens atualizado para ${tokenBudget.toLocaleString("pt-BR")} (${formatTokenBudgetMeter(usedTokens, tokenBudget)}).${C.reset}\n`
+          `${C.green}✓ Orçamento de ${targetProv.toUpperCase()} atualizado para ${parsedBudget.toLocaleString("pt-BR")} (${formatTokenBudgetMeter(usedTokensByProvider[targetProv], parsedBudget)}).${C.reset}\n`
         );
         continue;
       }

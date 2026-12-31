@@ -11,6 +11,7 @@ import {
   createTuiCompleter,
   extractLastCodeBlock,
   extractMarkdownLinks,
+  formatContextWindowMeter,
   formatGitNumstatSummary,
   formatTokenBudgetMeter,
   formatToolActivityLine,
@@ -358,4 +359,45 @@ test("formatTokenBudgetMeter and renderPromptHeader render Devin-style right-ali
   assert.ok(firstLine.includes("assisted"));
   assert.ok(firstLine.includes("48.2k/500k 10%"));
   assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/budget"));
+
+  // Context window meter & dual mode ("both" and "context")
+  const ctxFull = stripAnsi(formatContextWindowMeter(18_400, 200_000, 8));
+  assert.ok(ctxFull.includes("ctx 18.4k/200k 9%"));
+
+  const bothHeader = stripAnsi(
+    renderPromptHeader({
+      sessionId: "sess_1",
+      autonomyMode: "assisted",
+      planMode: false,
+      interactionStyle: "auto",
+      activeProvider: "claude",
+      autoRoute: true,
+      subagentsCount: 0,
+      turnsCount: 2,
+      meterMode: "both",
+      usedTokens: 48_200,
+      tokenBudget: 500_000,
+      contextUsedTokens: 18_400,
+      contextWindowTokens: 200_000,
+    })
+  ).split("\n")[0];
+  assert.ok(bothHeader.includes("ctx 9%"));
+  assert.ok(bothHeader.includes("48.2k/500k 10%"));
+
+  const ctxOnlyHeader = stripAnsi(
+    renderPromptHeader({
+      sessionId: "sess_1",
+      autonomyMode: "assisted",
+      planMode: false,
+      interactionStyle: "auto",
+      activeProvider: "gemini",
+      autoRoute: true,
+      subagentsCount: 0,
+      turnsCount: 2,
+      meterMode: "context",
+      contextUsedTokens: 100_000,
+      contextWindowTokens: 1_000_000,
+    })
+  ).split("\n")[0];
+  assert.ok(ctxOnlyHeader.includes("ctx 100k/1M 10%"));
 });

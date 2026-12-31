@@ -8,6 +8,12 @@ export const DEFAULT_ULTRON_CONFIG: UltronConfig = {
   interactionStyle: "auto",
   autonomyMode: "assisted",
   tokenBudget: 500_000,
+  tokenBudgets: {
+    claude: 500_000,
+    codex: 500_000,
+    gemini: 1_000_000,
+  },
+  meterMode: "both",
 };
 
 export function getGlobalConfigPath(): string {
@@ -34,6 +40,11 @@ export function loadUltronConfig(projectRoot?: string): UltronConfig {
     ...DEFAULT_ULTRON_CONFIG,
     ...globalCfg,
     ...projectCfg,
+    tokenBudgets: {
+      ...DEFAULT_ULTRON_CONFIG.tokenBudgets,
+      ...(globalCfg.tokenBudgets ?? {}),
+      ...(projectCfg.tokenBudgets ?? {}),
+    },
   };
 }
 
@@ -48,7 +59,18 @@ export function saveUltronConfig(
       : getGlobalConfigPath();
 
   const existing = readJsonSafe(targetPath);
-  const merged = { ...existing, ...patch };
+  const merged: Partial<UltronConfig> = {
+    ...existing,
+    ...patch,
+    ...(existing.tokenBudgets || patch.tokenBudgets
+      ? {
+          tokenBudgets: {
+            ...(existing.tokenBudgets ?? {}),
+            ...(patch.tokenBudgets ?? {}),
+          },
+        }
+      : {}),
+  };
   fs.mkdirSync(path.dirname(targetPath), { recursive: true });
   fs.writeFileSync(targetPath, JSON.stringify(merged, null, 2) + "\n", "utf8");
 

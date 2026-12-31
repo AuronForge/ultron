@@ -5,7 +5,7 @@ import path from "node:path";
 import { stdin, stdout } from "node:process";
 import { emitKeypressEvents, Key } from "node:readline";
 import { PassThrough } from "node:stream";
-import { ModelInfo, ProviderModelsGroup, redactSecrets } from "@ultron/shared";
+import { MeterMode, ModelInfo, ProviderModelsGroup, redactSecrets } from "@ultron/shared";
 
 export const ANSI = {
   reset: "\x1b[0m",
@@ -174,8 +174,11 @@ export interface StatusStripInfo {
   autoRoute: boolean;
   subagentsCount: number;
   turnsCount: number;
+  meterMode?: MeterMode;
   usedTokens?: number;
   tokenBudget?: number;
+  contextUsedTokens?: number;
+  contextWindowTokens?: number;
 }
 
 function formatCompactTokens(n: number): string {
@@ -186,7 +189,7 @@ function formatCompactTokens(n: number): string {
 
 /**
  * Renders the Devin-style right-aligned token usage vs purchased budget meter:
- * e.g. `48.2k/500k (10%) ██░░░░░░` in green (<60%), gold (60–84%), or red (>=85%).
+ * e.g. `48.2k/500k 10% ██░░░░░░` in green (<60%), gold (60–84%), or red (>=85%).
  */
 export function formatTokenBudgetMeter(usedTokens: number, tokenBudget: number, barWidth = 8): string {
   const safeBudget = Math.max(1, tokenBudget);
@@ -200,8 +203,30 @@ export function formatTokenBudgetMeter(usedTokens: number, tokenBudget: number, 
 }
 
 /**
+ * Renders the Claude Code-style session context window meter:
+ * e.g. `ctx 18.4k/200k 9% █░░░░░░░` (full) or `ctx 9%` (compact).
+ */
+export function formatContextWindowMeter(
+  contextUsedTokens: number,
+  contextWindowTokens: number,
+  barWidth = 8
+): string {
+  const safeWin = Math.max(1, contextWindowTokens);
+  const safeUsed = Math.max(0, contextUsedTokens);
+  const pct = Math.min(999, Math.round((safeUsed / safeWin) * 100));
+  const color = pct >= 85 ? ANSI.red : pct >= 60 ? ANSI.gold : ANSI.cyan;
+  if (barWidth <= 0) {
+    return `${ANSI.dim}ctx${ANSI.reset} ${color}${pct}%${ANSI.reset}`;
+  }
+  const filled = Math.min(barWidth, Math.round((Math.min(safeUsed, safeWin) / safeWin) * barWidth));
+  const empty = Math.max(0, barWidth - filled);
+  const bar = `${color}${"█".repeat(filled)}${ANSI.slate}${"░".repeat(empty)}${ANSI.reset}`;
+  return `${ANSI.dim}ctx ${formatCompactTokens(safeUsed)}/${formatCompactTokens(safeWin)}${ANSI.reset} ${color}${pct}%${ANSI.reset} ${bar}`;
+}
+
+/**
  * Renders the Claude Code / Devin style subtle status bar & top input rule right above `>`,
- * with the token budget usage meter right-aligned in the bottom-right corner.
+ * with the context window and/or per-provider token budget meter right-aligned in the bottom-right corner.
  */
 export function renderPromptHeader(info: StatusStripInfo): string {
   const modeIcon = info.planMode ? `${ANSI.gold}⏸ plan` : `${ANSI.cyan}⏵⏵ ${info.autonomyMode}`;
@@ -217,8 +242,24 @@ export function renderPromptHeader(info: StatusStripInfo): string {
     `${ANSI.dim}${info.turnsCount}t${info.subagentsCount > 0 ? ` · ${info.subagentsCount}ag` : ""}${ANSI.reset}`,
   ];
   const left = parts.join(` ${ANSI.slate}·${ANSI.reset} `);
-  if (info.tokenBudget && info.tokenBudget > 0) {
-    const right = formatTokenBudgetMeter(info.usedTokens ?? 0, info.tokenBudget);
+  const mode: MeterMode = info.meterMode ?? "budget";
+  const hasBudget = Boolean(info.tokenBudget && info.tokenBudget > 0);
+  const hasContext = Boolean(info.contextWindowTokens && info.contextWindowTokens > 0);
+
+  let right = "";
+  if (mode === "context" && hasContext) {
+    right = formatContextWindowMeter(info.contextUsedTokens ?? 0, info.contextWindowTokens!, 8);
+  } else if (mode === "both" && hasContext && hasBudget) {
+    const ctxCompact = formatContextWindowMeter(info.contextUsedTokens ?? 0, info.contextWindowTokens!, 0);
+    const budgetMeter = formatTokenBudgetMeter(info.usedTokens ?? 0, info.tokenBudget!, 8);
+    right = `${ctxCompact} ${ANSI.slate}·${ANSI.reset} ${budgetMeter}`;
+  } else if (hasBudget) {
+    right = formatTokenBudgetMeter(info.usedTokens ?? 0, info.tokenBudget!, 8);
+  } else if (hasContext) {
+    right = formatContextWindowMeter(info.contextUsedTokens ?? 0, info.contextWindowTokens!, 8);
+  }
+
+  if (right) {
     const width = getTermWidth();
     const gap = width - visibleLength(left) - visibleLength(right);
     const statusLine = gap >= 2 ? `${left}${" ".repeat(gap)}${right}` : `${left}  ${right}`;
