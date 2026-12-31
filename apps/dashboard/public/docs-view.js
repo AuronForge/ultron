@@ -24,7 +24,7 @@ window.ULTRON_DOCS_SECTIONS = [
     subtitle: "TypeScript no Harness/CLI/Dashboard + Python zero-dependency nos servidores MCP.",
     html: `
       <pre class="docs-diagram">┌─────────────────────────────────────────────────────────────────────────┐
-│                    ULTRON DASHBOARD WEB (:4310)                         │
+│                    ULTRON DASHBOARD WEB (:4301)                         │
 │   Matriz ConPTY (1×1 · 1×2 · 2×2) · xterm.js · Favoritos & Projetos     │
 └───────────────────────────────┬─────────────────────────────────────────┘
                                 │ WebSocket (/ws/pty) + REST (/api/*)
@@ -164,7 +164,7 @@ ultron bridge install all</code></pre><button class="docs-copy-btn" data-copy="g
     subtitle: "Como extrair o máximo do Ultron na Web, na CLI e rodando múltiplas IAs juntas.",
     html: `
       <h4>A. Iniciando o Ultron Dashboard Web</h4>
-      <div class="docs-code-block"><pre><code>ultron ui --port 4310</code></pre><button class="docs-copy-btn" data-copy="ultron ui --port 4310">Copiar</button></div>
+      <div class="docs-code-block"><pre><code>ultron ui --port 4301</code></pre><button class="docs-copy-btn" data-copy="ultron ui --port 4301">Copiar</button></div>
       <ul>
         <li><strong>Multi-Repositório (Workspaces):</strong> use o seletor ao lado da logo <strong>Ultron</strong> na topbar para alternar entre projetos reais do disco (ou clique em <em>+ Adicionar Pasta / Repositório → Explorar</em>). Cada repositório mantém seu próprio <code>.ultron/memory.sqlite</code>, RAG e terminais vivos em segundo plano.</li>
         <li><strong>Matriz de terminais &amp; Reconexão pós-<code>F5</code>:</strong> alterne entre <code>1×1</code>, <code>1×2</code> e <code>2×2</code>. Acima de 4 terminais, novas abas são criadas automaticamente. Ao dar <code>F5</code>, abas, nomes personalizados e processos ConPTY vivos (<code>claude</code>, <code>codex</code>, <code>agy</code>) são reconectados automaticamente!</li>

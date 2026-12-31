@@ -117,7 +117,7 @@ export interface DashboardServerOptions {
 
 export function startDashboardServer(options: DashboardServerOptions): http.Server {
   const initialProjectRoot = path.resolve(options.projectRoot);
-  const port = options.port ?? 4310;
+  const port = options.port ?? 4301;
   const host = options.host ?? "127.0.0.1";
 
   const workspaceRegistry = new WorkspaceRegistry(initialProjectRoot);
