@@ -215,6 +215,84 @@ export function parseAgyStreamJsonLine(line: string): {
   }
 }
 
+export function parseCodexStreamJsonLine(line: string): {
+  toolUses: ToolActivityEvent[];
+  assistantText?: string;
+  finalResult?: string;
+  errorText?: string;
+  usageTokens?: number;
+} {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith("{")) return { toolUses: [] };
+  try {
+    const msg = JSON.parse(trimmed) as Record<string, unknown>;
+    const toolUses: ToolActivityEvent[] = [];
+    let assistantText: string | undefined;
+    let finalResult: string | undefined;
+    let errorText: string | undefined;
+    let usageTokens: number | undefined;
+
+    const eventType = typeof msg.type === "string" ? msg.type : "";
+    const item = msg.item && typeof msg.item === "object" ? (msg.item as Record<string, unknown>) : undefined;
+
+    if (eventType === "item.started" && item) {
+      const itemType = typeof item.type === "string" ? item.type : "";
+      if (itemType === "command_execution") {
+        const rawCmd = item.command;
+        const cmdStr = Array.isArray(rawCmd)
+          ? rawCmd.map(String).join(" ")
+          : typeof rawCmd === "string"
+            ? rawCmd
+            : "";
+        toolUses.push({
+          toolName: "run_command",
+          detail: cmdStr.replace(/\s+/g, " ").trim().slice(0, 72) || undefined,
+        });
+      } else if (itemType === "mcp_tool_call") {
+        const srv = typeof item.server === "string" ? item.server : "mcp";
+        const tool = typeof item.tool === "string" ? item.tool : "call";
+        const toolName = `mcp__${srv}__${tool}`;
+        toolUses.push({
+          toolName,
+          detail: summarizeToolInput(tool, item.arguments),
+        });
+      } else if (itemType === "web_search") {
+        const q = typeof item.query === "string" ? item.query.trim().slice(0, 72) : undefined;
+        toolUses.push({ toolName: "web_search", detail: q });
+      }
+    } else if (eventType === "item.completed" && item) {
+      const itemType = typeof item.type === "string" ? item.type : "";
+      if (itemType === "agent_message" && typeof item.text === "string" && item.text.trim()) {
+        assistantText = item.text;
+        finalResult = item.text;
+      } else if (itemType === "file_change" && Array.isArray(item.changes)) {
+        const paths = (item.changes as Array<Record<string, unknown>>)
+          .map((c) => (typeof c?.path === "string" ? c.path : ""))
+          .filter(Boolean);
+        if (paths.length > 0) {
+          toolUses.push({
+            toolName: "edit_file",
+            detail: paths.slice(0, 2).join(", ").slice(0, 72),
+          });
+        }
+      }
+    } else if (eventType === "turn.completed" && msg.usage && typeof msg.usage === "object") {
+      const u = msg.usage as Record<string, unknown>;
+      const total = Number(u.input_tokens ?? 0) + Number(u.output_tokens ?? 0);
+      if (total > 0) usageTokens = total;
+    } else if (eventType === "turn.failed" && msg.error && typeof msg.error === "object") {
+      const e = msg.error as Record<string, unknown>;
+      if (typeof e.message === "string") errorText = e.message;
+    } else if (eventType === "error" && typeof msg.message === "string") {
+      errorText = msg.message;
+    }
+
+    return { toolUses, assistantText, finalResult, errorText, usageTokens };
+  } catch {
+    return { toolUses: [] };
+  }
+}
+
 const AGY_MAX_INLINE_PROMPT_CHARS = 20_000;
 
 function prepareAgyPromptArg(prompt: string): { promptArg: string; tempPromptFile?: string } {
@@ -281,6 +359,9 @@ export function buildCliInvocation(
       args.push("--approve-for-me");
     } else {
       args.push("--sandbox", "read-only");
+    }
+    if (streamJson) {
+      args.push("--json");
     }
     args.push("-");
     return { args, stdin: prompt };
@@ -435,10 +516,11 @@ export class ProviderRunner {
     const guard = options.guardrails ?? new GuardrailsEngine();
     const autonomyMode = options.autonomyMode ?? guard.getConfig().autonomyMode;
     const useClaudeStream = provider === "claude" && Boolean(options.onToolActivity);
+    const useCodexStream = provider === "codex" && Boolean(options.onToolActivity);
     const isNativeAgy =
       provider === "gemini" && !status.resolvedPath.toLowerCase().endsWith(".cmd");
     const useAgyStream = isNativeAgy && Boolean(options.onToolActivity);
-    const useAnyStream = useClaudeStream || useAgyStream;
+    const useAnyStream = useClaudeStream || useCodexStream || useAgyStream;
     const { text: safePrompt, redactionsCount } = guard.sanitizeForExternalProvider(prompt);
     const agyPrepared = isNativeAgy ? prepareAgyPromptArg(safePrompt) : { promptArg: safePrompt };
     const { args: cliArgs, stdin } = buildCliInvocation(
@@ -498,6 +580,7 @@ export class ProviderRunner {
       let streamLineBuf = "";
       let streamFinalResult = "";
       let streamLastAssistantText = "";
+      let streamErrorText = "";
       let streamUsageTokens: number | undefined;
       let stderr = "";
       let settled = false;
@@ -551,6 +634,15 @@ export class ProviderRunner {
           if (parsed.assistantText) streamLastAssistantText = parsed.assistantText;
           if (parsed.finalResult) streamFinalResult = parsed.finalResult;
           if (parsed.usageTokens) streamUsageTokens = parsed.usageTokens;
+        } else if (useCodexStream) {
+          const parsed = parseCodexStreamJsonLine(line);
+          for (const ev of parsed.toolUses) {
+            options.onToolActivity?.(ev);
+          }
+          if (parsed.assistantText) streamLastAssistantText = parsed.assistantText;
+          if (parsed.finalResult) streamFinalResult = parsed.finalResult;
+          if (parsed.errorText) streamErrorText = parsed.errorText;
+          if (parsed.usageTokens) streamUsageTokens = parsed.usageTokens;
         } else if (useAgyStream) {
           const parsed = parseAgyStreamJsonLine(line);
           for (const ev of parsed.toolUses) {
@@ -558,6 +650,7 @@ export class ProviderRunner {
           }
           if (parsed.assistantText) streamLastAssistantText += parsed.assistantText;
           if (parsed.finalResult) streamFinalResult = parsed.finalResult;
+          if (parsed.errorText) streamErrorText = parsed.errorText;
           if (parsed.usageTokens) streamUsageTokens = parsed.usageTokens;
         }
       };
@@ -606,10 +699,10 @@ export class ProviderRunner {
           }
           const outTrim = (
             useAnyStream
-              ? streamFinalResult || streamLastAssistantText || stdout
+              ? streamFinalResult || streamLastAssistantText || (streamErrorText ? "" : stdout)
               : stdout
           ).trim();
-          const errTrim = stderr.trim();
+          const errTrim = (streamErrorText ? `${streamErrorText}\n${stderr}` : stderr).trim();
           const failedExit = code !== 0;
           const quotaExceeded =
             (failedExit && isQuotaError(`${outTrim}\n${errTrim}`)) ||

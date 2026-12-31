@@ -19,7 +19,12 @@ import {
   writeUnifiedMcpConfig,
 } from "./mcp-hub.js";
 import { listAvailableModels, resolveModelForProvider } from "./models.js";
-import { buildCliInvocation, parseAgyStreamJsonLine, parseClaudeStreamJsonLine } from "./runner.js";
+import {
+  buildCliInvocation,
+  parseAgyStreamJsonLine,
+  parseClaudeStreamJsonLine,
+  parseCodexStreamJsonLine,
+} from "./runner.js";
 import { resolveDagWaves } from "./orchestrator.js";
 import { getProviderSetupGuides } from "./provider-setup.js";
 import { TaskRouter } from "./router.js";
@@ -611,4 +616,45 @@ test("parseClaudeStreamJsonLine extracts live tool_use events and final result t
 
   const agyRes = JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "Migração Vite concluída!" } });
   assert.equal(parseAgyStreamJsonLine(agyRes).finalResult, "Migração Vite concluída!");
+
+  // Codex exec --json live tool calls, agent message, usage, and errors
+  const codexCmd = parseCodexStreamJsonLine(
+    JSON.stringify({
+      type: "item.started",
+      item: { id: "item_1", type: "command_execution", command: "npm test", status: "in_progress" },
+    })
+  );
+  assert.equal(codexCmd.toolUses.length, 1);
+  assert.equal(codexCmd.toolUses[0].toolName, "run_command");
+  assert.equal(codexCmd.toolUses[0].detail, "npm test");
+
+  const codexFile = parseCodexStreamJsonLine(
+    JSON.stringify({
+      type: "item.completed",
+      item: { id: "item_2", type: "file_change", changes: [{ path: "src/App.tsx", kind: "update" }] },
+    })
+  );
+  assert.equal(codexFile.toolUses[0].toolName, "edit_file");
+  assert.equal(codexFile.toolUses[0].detail, "src/App.tsx");
+
+  const codexMsg = parseCodexStreamJsonLine(
+    JSON.stringify({
+      type: "item.completed",
+      item: { id: "item_3", type: "agent_message", text: "Plano de migração concluído!" },
+    })
+  );
+  assert.equal(codexMsg.finalResult, "Plano de migração concluído!");
+
+  const codexUsage = parseCodexStreamJsonLine(
+    JSON.stringify({
+      type: "turn.completed",
+      usage: { input_tokens: 1200, cached_input_tokens: 400, output_tokens: 350 },
+    })
+  );
+  assert.equal(codexUsage.usageTokens, 1550);
+
+  const codexErr = parseCodexStreamJsonLine(
+    JSON.stringify({ type: "turn.failed", error: { message: "You've hit your usage limit" } })
+  );
+  assert.equal(codexErr.errorText, "You've hit your usage limit");
 });
