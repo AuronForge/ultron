@@ -5,7 +5,7 @@ import path from "node:path";
 import { stdin, stdout } from "node:process";
 import { emitKeypressEvents, Key } from "node:readline";
 import { PassThrough } from "node:stream";
-import { redactSecrets } from "@ultron/shared";
+import { ModelInfo, ProviderModelsGroup, redactSecrets } from "@ultron/shared";
 
 export const ANSI = {
   reset: "\x1b[0m",
@@ -371,6 +371,133 @@ export async function runArrowSelect<T>(
  * Sets the terminal window / tab title using OSC 0 (supported in Windows Terminal,
  * Git Bash mintty, ConPTY/xterm.js, macOS Terminal, and Linux terminals).
  */
+export function blendedModelCost(model: ModelInfo): number {
+  const p = model.pricing;
+  if (!p) return 0;
+  // Standard blended cost weight: 25% input + 75% output per 1M tokens
+  return p.inputPer1M * 0.25 + p.outputPer1M * 0.75;
+}
+
+/**
+ * Renders a Devin-style colored positioned-dot cost meter bar (logarithmic scale so
+ * $0.30..$75/1M spreads intuitively across 10 slots from green -> sky -> gold -> red).
+ */
+export function renderCostMeterBar(blendedCost: number, maxBlendedCost: number, slots = 10): string {
+  const safeMax = Math.max(maxBlendedCost, 1);
+  const ratio =
+    blendedCost <= 0
+      ? 0
+      : Math.min(1, Math.log1p(blendedCost) / Math.log1p(safeMax));
+  const pos = Math.min(slots - 1, Math.max(0, Math.round(ratio * (slots - 1))));
+  const color =
+    ratio <= 0.35
+      ? ANSI.green
+      : ratio <= 0.62
+        ? ANSI.sky
+        : ratio <= 0.82
+          ? ANSI.gold
+          : ANSI.red;
+
+  let bar = "";
+  for (let i = 0; i < slots; i++) {
+    if (i === pos) {
+      bar += `${color}●${ANSI.reset}`;
+    } else if (i < pos) {
+      bar += `${color}━${ANSI.reset}`;
+    } else {
+      bar += `${ANSI.slate}─${ANSI.reset}`;
+    }
+  }
+  return bar;
+}
+
+/**
+ * Formats a relative cost comparison badge against the currently selected/active model.
+ */
+export function formatCostComparison(
+  modelCost: number,
+  activeCost: number | null,
+  isCurrent: boolean
+): string {
+  if (isCurrent) return `${ANSI.bold}${ANSI.cyan}★ selecionado${ANSI.reset}`;
+  if (!activeCost || activeCost <= 0 || modelCost <= 0) return `${ANSI.dim}—${ANSI.reset}`;
+  const ratio = modelCost / activeCost;
+  if (ratio >= 0.9 && ratio <= 1.1) {
+    return `${ANSI.gray}≈ equivalente${ANSI.reset}`;
+  }
+  if (ratio < 1) {
+    const pct = Math.max(1, Math.round((1 - ratio) * 100));
+    return `${ANSI.green}▼ -${pct}% mais barato${ANSI.reset}`;
+  }
+  if (ratio >= 2) {
+    return `${ANSI.red}▲ ${ratio.toFixed(1)}× mais caro${ANSI.reset}`;
+  }
+  const pct = Math.round((ratio - 1) * 100);
+  return `${ANSI.gold}▲ +${pct}% mais caro${ANSI.reset}`;
+}
+
+function formatUsd(val: number): string {
+  return val < 1 ? `$${val.toFixed(2)}` : Number.isInteger(val) ? `$${val}` : `$${val.toFixed(2)}`;
+}
+
+/**
+ * Renders the Devin CLI inspired `/models` panel with input/output pricing per 1M tokens,
+ * colored positioned-dot cost meter bars, and direct comparison against the active model.
+ */
+export function renderDevinModelsPanel(
+  groups: ProviderModelsGroup[],
+  activeProvider: string,
+  activeModel?: string
+): string {
+  const allModels = groups.flatMap((g) => g.models);
+  const maxCost = Math.max(1, ...allModels.map((m) => blendedModelCost(m)));
+
+  // Find active model reference cost
+  let refModel: ModelInfo | undefined;
+  for (const g of groups) {
+    if (g.provider === activeProvider) {
+      refModel =
+        (activeModel ? g.models.find((m) => m.id === activeModel) : undefined) ??
+        g.models.find((m) => m.isDefault) ??
+        g.models[0];
+    }
+  }
+  const activeCost = refModel ? blendedModelCost(refModel) : null;
+  const activeLabel = refModel
+    ? `${activeProvider.toUpperCase()} · ${refModel.id}`
+    : `${activeProvider.toUpperCase()} · ${activeModel ?? "auto"}`;
+
+  const lines: string[] = [
+    `${ANSI.white}Referência ativa:${ANSI.reset} ${ANSI.bold}${ANSI.cyan}${activeLabel}${ANSI.reset} ${ANSI.dim}(preços ref. USD por 1M tokens: entrada / saída)${ANSI.reset}`,
+    "",
+  ];
+
+  for (const g of groups) {
+    lines.push(`${ANSI.bold}${ANSI.sky}▸ ${g.displayName}${ANSI.reset}`);
+    for (const m of g.models) {
+      const isCurrent = g.provider === activeProvider && m.id === refModel?.id;
+      const cost = blendedModelCost(m);
+      const bar = renderCostMeterBar(cost, maxCost, 10);
+      const priceTxt = m.pricing
+        ? `${formatUsd(m.pricing.inputPer1M)} / ${formatUsd(m.pricing.outputPer1M)}`
+        : "—";
+      const cmp = formatCostComparison(cost, activeCost, isCurrent);
+      const idStyled = isCurrent
+        ? `${ANSI.bold}${ANSI.cyan}${m.id.padEnd(28)}${ANSI.reset}`
+        : `${ANSI.white}${m.id.padEnd(28)}${ANSI.reset}`;
+      lines.push(
+        `  ${idStyled} ${ANSI.gray}${priceTxt.padEnd(15)}${ANSI.reset} ${bar}  ${cmp}`
+      );
+    }
+    lines.push("");
+  }
+
+  lines.push(
+    `${ANSI.dim}Legenda: ${ANSI.green}● econômico${ANSI.dim}  ${ANSI.sky}● balanceado${ANSI.dim}  ${ANSI.gold}● alto${ANSI.dim}  ${ANSI.red}● flagship${ANSI.dim}  ·  Trocar: /model <id|auto>${ANSI.reset}`
+  );
+  return renderCard("MODELOS DISPONÍVEIS · CUSTO & COMPARAÇÃO (ESTILO DEVIN)", lines, ANSI.cyan);
+}
+
 export function setTerminalTitle(title: string): void {
   if (!stdout.isTTY) return;
   const clean = title.replace(/[\x00-\x1f\x7f]/g, " ").trim();

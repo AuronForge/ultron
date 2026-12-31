@@ -76,6 +76,11 @@ export interface ProviderStatus {
   loginCommand: string;
 }
 
+export interface ModelPricing {
+  inputPer1M: number;
+  outputPer1M: number;
+}
+
 export interface ModelInfo {
   id: string;
   label: string;
@@ -84,6 +89,7 @@ export interface ModelInfo {
   recommendedFor: string[];
   source: "configured" | "catalog" | "live";
   isDefault?: boolean;
+  pricing?: ModelPricing;
 }
 
 export interface ProviderModelsGroup {

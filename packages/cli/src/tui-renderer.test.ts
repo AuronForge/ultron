@@ -18,6 +18,8 @@ import {
   playCompletionSound,
   renderCard,
   renderColoredGitDiff,
+  renderCostMeterBar,
+  renderDevinModelsPanel,
   renderMarkdownResponse,
   renderPromptHeader,
   renderWelcomeBanner,
@@ -285,4 +287,38 @@ test("renderMarkdownResponse emits real OSC 8 hyperlinks and stripAnsi preserves
   assert.ok(!comboPlain.includes("38;2;"));
   assert.ok(comboPlain.includes("Configuração única no Vite"));
   assert.ok(comboPlain.includes("vite.config.ts → file:///D:/demo/vite.config.ts"));
+});
+
+test("renderDevinModelsPanel displays input/output pricing, colored cost bar, and comparison vs active model", () => {
+  const barLow = stripAnsi(renderCostMeterBar(1, 60, 10));
+  const barHigh = stripAnsi(renderCostMeterBar(60, 60, 10));
+  assert.equal(barLow.length, 10);
+  assert.equal(barHigh.length, 10);
+  assert.ok(barLow.indexOf("●") < barHigh.indexOf("●"));
+
+  const panel = stripAnsi(
+    renderDevinModelsPanel(
+      [
+        {
+          provider: "claude",
+          displayName: "Claude (Anthropic)",
+          configuredVia: ["CLI"],
+          activeModel: "sonnet",
+          models: [
+            { id: "opus", label: "Opus", provider: "claude", tier: "flagship", recommendedFor: [], source: "catalog", pricing: { inputPer1M: 15, outputPer1M: 75 } },
+            { id: "sonnet", label: "Sonnet", provider: "claude", tier: "balanced", recommendedFor: [], source: "catalog", isDefault: true, pricing: { inputPer1M: 3, outputPer1M: 15 } },
+            { id: "haiku", label: "Haiku", provider: "claude", tier: "fast", recommendedFor: [], source: "catalog", pricing: { inputPer1M: 0.8, outputPer1M: 4 } },
+          ],
+        },
+      ],
+      "claude",
+      "sonnet"
+    )
+  );
+
+  assert.ok(panel.includes("★ selecionado"));
+  assert.ok(panel.includes("$0.80 / $4"));
+  assert.ok(panel.includes("$15 / $75"));
+  assert.ok(panel.includes("mais barato"));
+  assert.ok(panel.includes("mais caro"));
 });

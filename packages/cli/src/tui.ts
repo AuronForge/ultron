@@ -49,6 +49,7 @@ import {
   playCompletionSound,
   renderCard,
   renderColoredGitDiff,
+  renderDevinModelsPanel,
   renderMarkdownResponse,
   renderPromptBottomRule,
   renderPromptHeader,
@@ -1051,15 +1052,21 @@ export async function runUltronTui(
         if (arg) {
           pinnedModel = arg === "auto" ? undefined : arg;
           activeModel = pinnedModel;
-          console.log(`${C.green}✓ Modelo ativo: ${activeModel ?? "auto (Meta-Harness)"}${C.reset}\n`);
+          // Auto-switch activeProvider if the chosen model uniquely belongs to another provider
+          if (pinnedModel) {
+            const groups = listAvailableModels({ projectRoot });
+            const owner = groups.find((g) => g.models.some((m) => m.id === pinnedModel));
+            if (owner) {
+              activeProvider = owner.provider;
+              pinnedProvider = owner.provider;
+            }
+          }
+          console.log(
+            `${C.green}✓ Modelo ativo: ${activeModel ?? "auto (Meta-Harness)"}${pinnedProvider ? ` (${pinnedProvider.toUpperCase()})` : ""}${C.reset}\n`
+          );
         } else {
           const groups = listAvailableModels({ projectRoot });
-          const lines: string[] = [];
-          for (const g of groups) {
-            lines.push(`${C.sky}${g.displayName}${C.reset}: ${g.models.map((m) => m.id).join(", ")}`);
-          }
-          lines.push(`${C.gray}Para trocar: /model <id|auto>  ou  /trocar <auto|claude|codex|gemini>${C.reset}`);
-          drawCard("MODELOS DISPONÍVEIS", lines, C.cyan);
+          console.log(renderDevinModelsPanel(groups, activeProvider, activeModel));
           console.log("");
         }
         continue;
