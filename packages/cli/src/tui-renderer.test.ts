@@ -187,6 +187,27 @@ test("renderMarkdownResponse wraps wide Markdown table cells without breaking ri
   for (const line of plainLines) {
     assert.equal(line.length, topLen);
   }
+
+  // Very wide 3-column table (300+ chars in cells) must NEVER exceed terminal width
+  const hugeMd = [
+    "| Etapa | Trabalho | Critério de aceite |",
+    "|---|---|---|",
+    "| 1. Distribuição | Gerar o `.tgz` da tag `v0.6.0` com `npm run build:lib` e `npm pack`. Fixar a versão no lockfile e disponibilizar o pacote por um endereço estável acessível ao CI e ao ambiente de deploy. Registrar capturas desktop, tablet e mobile da página atual. | Um checkout limpo roda `npm ci` e `npm run build` com Node 22, sem depender do checkout vizinho. |",
+    "| 2. Tema e piloto | Importar `styles.css` uma vez, ativar `data-af-theme` e migrar os CTAs do hero para `Button` e `ActionGroup`. | Os CTAs mantêm os destinos, o foco visível e o comportamento em telas estreitas. |",
+  ].join("\n");
+  const hugeLines = stripAnsi(renderMarkdownResponse(hugeMd))
+    .split("\n")
+    .map((l) => l.replace(/^● /, "  "))
+    .filter((l) => l.trim().length > 0);
+  const maxAllowed = Math.min(120, Math.max(76, (process.stdout.columns ?? 100) - 2));
+  const hugeTopLen = hugeLines[0].length;
+  assert.ok(hugeTopLen <= maxAllowed, `table width ${hugeTopLen} exceeded terminal width ${maxAllowed}`);
+  for (const line of hugeLines) {
+    assert.equal(line.length, hugeTopLen);
+  }
+  // Multi-line data rows should have a clean divider between row 1 and row 2
+  const dividerCount = hugeLines.filter((l) => l.includes("├") && l.includes("┼")).length;
+  assert.ok(dividerCount >= 2);
 });
 
 test("appendCliHistory persists deduplicated prompts with DLP redaction and formatTurnFooter summarizes tools", () => {

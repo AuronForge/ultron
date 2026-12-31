@@ -1461,23 +1461,50 @@ function renderMarkdownTable(tableLines: string[], maxWidth: number): string[] {
     }
   }
 
-  // Cap total table width to terminal width if needed
-  const overhead = colCount * 3 + 1;
+  // Guarantee total table width NEVER exceeds maxWidth (terminal columns - margin)
+  const overhead = colCount * 3 + 1; // `│ ` + ` │ `*(n-1) + ` │`
+  const avail = Math.max(colCount * 4, maxWidth - overhead);
   const totalContent = widths.reduce((a, b) => a + b, 0);
-  if (totalContent + overhead > maxWidth) {
-    const scale = Math.max(0.35, (maxWidth - overhead) / Math.max(1, totalContent));
-    for (let i = 0; i < colCount; i++) {
-      widths[i] = Math.max(6, Math.floor(widths[i] * scale));
+  if (totalContent > avail) {
+    const minCol = Math.min(8, Math.max(4, Math.floor(avail / colCount)));
+    // Keep naturally narrow columns intact if possible, and scale wide columns proportionally
+    const fairShare = Math.floor(avail / colCount);
+    const fixedFlags = widths.map((w) => w <= fairShare);
+    const fixedSum = widths.reduce((acc, w, idx) => acc + (fixedFlags[idx] ? w : 0), 0);
+    const flexSum = widths.reduce((acc, w, idx) => acc + (!fixedFlags[idx] ? w : 0), 0);
+    const flexAvail = Math.max(0, avail - fixedSum);
+
+    if (flexSum > 0 && flexAvail > 0) {
+      for (let i = 0; i < colCount; i++) {
+        if (!fixedFlags[i]) {
+          widths[i] = Math.max(minCol, Math.floor((widths[i] / flexSum) * flexAvail));
+        }
+      }
+    } else {
+      for (let i = 0; i < colCount; i++) {
+        widths[i] = Math.max(minCol, Math.floor((widths[i] / Math.max(1, totalContent)) * avail));
+      }
+    }
+
+    // Hard guarantee: shave 1 char from the widest column until sum(widths) <= avail
+    let sum = widths.reduce((a, b) => a + b, 0);
+    while (sum > avail) {
+      let maxIdx = 0;
+      for (let i = 1; i < colCount; i++) {
+        if (widths[i] > widths[maxIdx]) maxIdx = i;
+      }
+      if (widths[maxIdx] <= 4) break;
+      widths[maxIdx]--;
+      sum--;
     }
   }
 
   const hLine = (left: string, mid: string, right: string) =>
     `  ${ANSI.slate}${left}${widths.map((w) => "─".repeat(w + 2)).join(mid)}${right}${ANSI.reset}`;
 
-  const out: string[] = [hLine("┌", "┬", "┐")];
-  rows.forEach((row, rIdx) => {
-    // Wrap each formatted cell cleanly to its column width so wide cells never overflow the right border
-    const wrappedCells = widths.map((w, i) => {
+  // Pre-wrap all rows to know whether data rows are multi-line (so we can add clean row dividers)
+  const wrappedRows = rows.map((row, rIdx) =>
+    widths.map((w, i) => {
       const raw = row[i] ?? "";
       const styled =
         rIdx === 0 ? `${ANSI.bold}${ANSI.white}${raw}${ANSI.reset}` : formatInlineMarkdown(raw);
@@ -1488,20 +1515,27 @@ function renderMarkdownTable(tableLines: string[], maxWidth: number): string[] {
         }
         return part;
       });
-    });
+    })
+  );
 
+  const hasMultilineData = wrappedRows.slice(1).some((r) => r.some((cellLines) => cellLines.length > 1));
+
+  const out: string[] = [hLine("┌", "┬", "┐")];
+  wrappedRows.forEach((wrappedCells, rIdx) => {
     const rowHeight = Math.max(1, ...wrappedCells.map((c) => c.length));
     for (let lineIdx = 0; lineIdx < rowHeight; lineIdx++) {
       const cells = widths.map((w, i) => {
         const styled = wrappedCells[i][lineIdx] ?? "";
         const vis = visibleLength(styled);
         const pad = Math.max(0, w - vis);
-        return ` ${styled}${" ".repeat(pad)} `;
+        return ` ${styled}${ANSI.reset}${" ".repeat(pad)} `;
       });
       out.push(`  ${ANSI.slate}│${ANSI.reset}${cells.join(`${ANSI.slate}│${ANSI.reset}`)}${ANSI.slate}│${ANSI.reset}`);
     }
 
-    if (rIdx === 0 && rows.length > 1) {
+    if (rIdx === 0 && wrappedRows.length > 1) {
+      out.push(hLine("├", "┼", "┤"));
+    } else if (hasMultilineData && rIdx > 0 && rIdx < wrappedRows.length - 1) {
       out.push(hLine("├", "┼", "┤"));
     }
   });
