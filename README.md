@@ -5,7 +5,7 @@
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![MCP](https://img.shields.io/badge/Protocol-MCP%20stdio%20%2B%20HTTP%2FSSE-6E40C9)
 [![CI Quality](https://github.com/AuronForge/ultron/actions/workflows/ci-quality.yml/badge.svg?branch=develop)](https://github.com/AuronForge/ultron/actions/workflows/ci-quality.yml)
-[![Release](https://img.shields.io/badge/Release-v1.2.1-00A6E2)](./CHANGELOG.md)
+[![Release](https://img.shields.io/badge/Release-v1.3.0-00A6E2)](./CHANGELOG.md)
 [![Tests](https://img.shields.io/badge/Tests-37%20passing-10B981)](#testes--qualidade)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
 

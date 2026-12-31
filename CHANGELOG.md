@@ -8,6 +8,10 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 ## [Unreleased]
 
+---
+
+## [1.3.0] — 2026-12-31
+
 ### Added
 - **Medidor de janela de contexto & orçamento por provedor (`/budget`) no canto inferior direito (`packages/shared`, `packages/harness`, `packages/cli`):**
   - Modo padrão **`context`** exibindo o uso da sessão frente à janela de contexto do modelo ativo (`ctx 18.4k/200k 9% █░░░░░░░` — Claude `200k`, Codex `256k`/`400k`, Gemini `1M`) com cores semânticas (ciano/verde `<60%`, dourado `60%–84%`, vermelho `≥85%`).
