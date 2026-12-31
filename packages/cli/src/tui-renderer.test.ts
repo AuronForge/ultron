@@ -280,11 +280,11 @@ test("createMultilineInputController handles Bracketed Paste and Shift+Enter / A
     const expanded = ctrl.expandPastedBlocks(out1);
     assert.equal(expanded, "Analise: linha 1\nlinha 2\nlinha 3");
 
-    // 2. Shift+Enter (CSI u and xterm modifyOtherKeys) + Ctrl+J translate to `\` + `\r` continuation
+    // 2. Shift+Enter (CSI u and xterm modifyOtherKeys) + Ctrl+J translate to native `\n`
     chunks.length = 0;
     fakeIn.write("a\x1b[13;2ub\x1b[27;2;13~c");
     fakeIn.write("\n");
-    assert.equal(chunks.join(""), "a\\\rb\\\rc\\\r");
+    assert.equal(chunks.join(""), "a\nb\nc\n");
 
     // 3. Unbracketed long burst paste (Windows ConHost/Git Bash without ?2004h) also collapses cleanly
     chunks.length = 0;
@@ -322,7 +322,14 @@ test("wrapPromptBufferWithCursor never touches rightmost column and tracks exact
   const midIdx = (cols - 1 - promptLen) + 5;
   const midLayout = wrapPromptBufferWithCursor(promptLen, longText, midIdx, cols);
   assert.equal(midLayout.cursorRow, 1);
-  assert.equal(midLayout.cursorCol, 5);
+  assert.equal(midLayout.cursorCol, promptLen + 5);
+
+  // Explicit multi-line input (`\n` from Shift+Enter) renders clean aligned rows with no backslashes
+  const multi = "Linha 1:\n\nLinha 3";
+  const multiLayout = wrapPromptBufferWithCursor(promptLen, multi, multi.length, cols);
+  assert.deepEqual(multiLayout.rows, ["Linha 1:", "", "Linha 3"]);
+  assert.equal(multiLayout.cursorRow, 2);
+  assert.equal(multiLayout.cursorCol, promptLen + "Linha 3".length);
 });
 
 test("renderMarkdownResponse emits real OSC 8 hyperlinks and stripAnsi preserves visible width", () => {

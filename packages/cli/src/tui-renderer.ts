@@ -757,17 +757,11 @@ export function createMultilineInputController(
 
   const transformNormalChunk = (chunkStr: string): string => {
     // Shift+Enter sequences: CSI u (`\x1b[13;2u`), xterm modifyOtherKeys (`\x1b[27;2;13~`),
-    // and mintty/application keypad variants -> `\` + `\r` (continuation)
-    let out = chunkStr
-      .replace(/\x1b\[13;2u/g, "\\\r")
-      .replace(/\x1b\[27;2;13~/g, "\\\r")
-      .replace(/\x1b\[13;2~/g, "\\\r");
-
-    // Standalone Ctrl+J (`\n` not part of `\r\n`) in TTY mode -> `\` + `\r`
-    if (source.isTTY && out === "\n") {
-      out = "\\\r";
-    }
-    return out;
+    // and mintty/application keypad variants -> `\n` (native newline inside createTtyLineEditor)
+    return chunkStr
+      .replace(/\x1b\[13;2u/g, "\n")
+      .replace(/\x1b\[27;2;13~/g, "\n")
+      .replace(/\x1b\[13;2~/g, "\n");
   };
 
   const onData = (buf: Buffer | string): void => {
@@ -867,47 +861,63 @@ export function wrapPromptBufferWithCursor(
   termColumns: number
 ): WrappedBufferLayout {
   const safeCols = Math.max(16, termColumns - 1);
-  const firstRowCap = Math.max(4, safeCols - promptVisibleLen);
-  const contRowCap = safeCols;
+  const contentCap = Math.max(4, safeCols - promptVisibleLen);
   const clampedCursor = Math.max(0, Math.min(cursorIndex, text.length));
 
   const rows: string[] = [];
-  let idx = 0;
   let cursorRow = 0;
   let cursorCol = promptVisibleLen;
   let cursorPlaced = false;
 
-  if (text.length === 0) {
-    return { rows: [""], cursorRow: 0, cursorCol: promptVisibleLen };
-  }
+  const logicalLines = text.split("\n");
+  let globalOffset = 0;
 
-  let rowIdx = 0;
-  while (idx < text.length) {
-    const cap = rowIdx === 0 ? firstRowCap : contRowCap;
-    const chunk = text.slice(idx, idx + cap);
-    const start = idx;
-    const end = idx + chunk.length;
-    rows.push(chunk);
+  for (let li = 0; li < logicalLines.length; li++) {
+    const line = logicalLines[li];
+    const lineStart = globalOffset;
+    const lineEnd = lineStart + line.length;
 
-    if (!cursorPlaced && clampedCursor >= start && clampedCursor <= end) {
-      if (clampedCursor === end && end < text.length && chunk.length === cap) {
-        // Cursor sits at start of next row
-        cursorRow = rowIdx + 1;
-        cursorCol = 0;
-        cursorPlaced = true;
-      } else {
+    if (line.length === 0) {
+      const rowIdx = rows.length;
+      rows.push("");
+      if (!cursorPlaced && clampedCursor >= lineStart && clampedCursor <= lineEnd) {
         cursorRow = rowIdx;
-        cursorCol = (rowIdx === 0 ? promptVisibleLen : 0) + (clampedCursor - start);
+        cursorCol = promptVisibleLen;
         cursorPlaced = true;
+      }
+    } else {
+      let localIdx = 0;
+      while (localIdx < line.length) {
+        const chunk = line.slice(localIdx, localIdx + contentCap);
+        const absStart = lineStart + localIdx;
+        const absEnd = absStart + chunk.length;
+        const rowIdx = rows.length;
+        rows.push(chunk);
+
+        if (!cursorPlaced && clampedCursor >= absStart && clampedCursor <= absEnd) {
+          if (clampedCursor === absEnd && localIdx + chunk.length < line.length && chunk.length === contentCap) {
+            cursorRow = rowIdx + 1;
+            cursorCol = promptVisibleLen;
+            cursorPlaced = true;
+          } else {
+            cursorRow = rowIdx;
+            cursorCol = promptVisibleLen + (clampedCursor - absStart);
+            cursorPlaced = true;
+          }
+        }
+        localIdx += chunk.length;
+      }
+      // If cursor landed on exact end of a full-width wrapped chunk at end of this logical line
+      if (cursorPlaced && cursorRow >= rows.length) {
+        rows.push("");
       }
     }
 
-    idx = end;
-    rowIdx++;
+    // Account for the `\n` separator between logical lines
+    globalOffset = lineEnd + 1;
   }
 
-  // If cursor wrapped onto a fresh trailing row right at an exact cap boundary
-  if (cursorRow >= rows.length) {
+  if (rows.length === 0) {
     rows.push("");
   }
 
@@ -1013,9 +1023,10 @@ export function createTtyLineEditor(opts: TtyLineEditorOptions): TtyLineEditor {
             out += "\r\x1b[0J";
           }
 
+          const contIndent = " ".repeat(promptVisLen);
           for (let r = 0; r < layout.rows.length; r++) {
             if (r > 0) out += "\r\n";
-            out += (r === 0 ? prompt : "") + layout.rows[r];
+            out += (r === 0 ? prompt : contIndent) + layout.rows[r];
           }
 
           const rowsFromBottom = layout.rows.length - 1 - layout.cursorRow;
@@ -1082,7 +1093,25 @@ export function createTtyLineEditor(opts: TtyLineEditorOptions): TtyLineEditor {
             return;
           }
 
-          if (key?.name === "return" || key?.name === "enter") {
+          // Shift+Enter / Ctrl+J (`\n` -> name="enter") or Alt+Enter inserts a clean native newline
+          if (
+            key?.name === "enter" ||
+            (key?.name === "return" && (key.shift || key.meta))
+          ) {
+            buf = buf.slice(0, cursor) + "\n" + buf.slice(cursor);
+            cursor++;
+            render();
+            return;
+          }
+
+          if (key?.name === "return") {
+            // Trailing `\` before Enter also inserts a clean newline without leaving `\` in the buffer
+            if (cursor === buf.length && buf.endsWith("\\")) {
+              buf = buf.slice(0, -1) + "\n";
+              cursor = buf.length;
+              render();
+              return;
+            }
             submit();
             return;
           }
