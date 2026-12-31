@@ -320,6 +320,7 @@ export async function runUltronTui(
     history: loadCliHistory(),
     completer: createTuiCompleter(workspaceDirs),
     onSigint: handleSigint,
+    onPasteText: multilineInput.registerPaste,
   });
   process.on("SIGINT", handleSigint);
 

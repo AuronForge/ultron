@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -705,6 +705,7 @@ export const SLASH_MENU_ITEMS: SlashMenuEntry[] = [
 
 export interface MultilineInputController {
   stream: PassThrough & { isTTY?: boolean; setRawMode?: (mode: boolean) => unknown };
+  registerPaste: (raw: string) => string;
   expandPastedBlocks: (text: string) => string;
   clearPastedBlocks: () => void;
   setSuspended: (suspended: boolean) => void;
@@ -739,7 +740,7 @@ export function createMultilineInputController(
   let pasteBuf = "";
   let suspended = false;
 
-  const flushPaste = (raw: string): void => {
+  const registerPaste = (raw: string): string => {
     const normalized = raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
     const lines = normalized.split("\n");
     if (lines.length > 1 || normalized.length > 180) {
@@ -749,10 +750,13 @@ export function createMultilineInputController(
           ? `[Pasted #${pasteSeq} · ${lines.length} linhas]`
           : `[Pasted #${pasteSeq} · ${normalized.length} chars]`;
       pastedBlocks.set(label, normalized);
-      pt.write(label, "utf8");
-    } else {
-      pt.write(normalized, "utf8");
+      return label;
     }
+    return normalized;
+  };
+
+  const flushPaste = (raw: string): void => {
+    pt.write(registerPaste(raw), "utf8");
   };
 
   const transformNormalChunk = (chunkStr: string): string => {
@@ -818,6 +822,7 @@ export function createMultilineInputController(
 
   return {
     stream: pt,
+    registerPaste,
     expandPastedBlocks(inputText: string): string {
       let result = inputText;
       for (const [token, content] of pastedBlocks.entries()) {
@@ -924,12 +929,37 @@ export function wrapPromptBufferWithCursor(
   return { rows, cursorRow, cursorCol };
 }
 
+export function readSystemClipboard(): string {
+  try {
+    if (process.platform === "win32") {
+      const res = spawnSync(
+        "powershell.exe",
+        ["-NoProfile", "-NonInteractive", "-Command", "Get-Clipboard -Raw"],
+        { encoding: "utf8", windowsHide: true, timeout: 2000 }
+      );
+      if (res.status === 0 && typeof res.stdout === "string") {
+        return res.stdout.replace(/\r\n$/, "");
+      }
+      return "";
+    }
+    if (process.platform === "darwin") {
+      const res = spawnSync("pbpaste", [], { encoding: "utf8", timeout: 2000 });
+      return res.status === 0 ? res.stdout : "";
+    }
+    const res = spawnSync("xclip", ["-o", "-selection", "clipboard"], { encoding: "utf8", timeout: 2000 });
+    return res.status === 0 ? res.stdout : "";
+  } catch {
+    return "";
+  }
+}
+
 export interface TtyLineEditorOptions {
   input: NodeJS.ReadableStream & { isTTY?: boolean; setRawMode?: (mode: boolean) => unknown };
   output: NodeJS.WritableStream & { isTTY?: boolean; columns?: number };
   history?: string[];
   completer?: (line: string) => [string[], string];
   onSigint?: () => void;
+  onPasteText?: (raw: string) => string;
 }
 
 export interface TtyLineEditor {
@@ -946,7 +976,7 @@ export interface TtyLineEditor {
  * or moving the cursor across long prompts.
  */
 export function createTtyLineEditor(opts: TtyLineEditorOptions): TtyLineEditor {
-  const { input: inStream, output: outStream, completer, onSigint } = opts;
+  const { input: inStream, output: outStream, completer, onSigint, onPasteText } = opts;
   const historyList: string[] = [...(opts.history ?? [])];
 
   // Fallback to standard readline when stdin/stdout is not an interactive TTY (e.g. pipes/CI)
@@ -1078,11 +1108,43 @@ export function createTtyLineEditor(opts: TtyLineEditorOptions): TtyLineEditor {
           if (paused || closed) return;
 
           if (key?.ctrl && key.name === "c") {
+            // If user has text in the prompt, Ctrl+C cleanly cancels/clears the current draft first
+            if (buf.length > 0) {
+              buf = "";
+              cursor = 0;
+              histIdx = -1;
+              render();
+              return;
+            }
+            // Empty prompt: move to bottom cleanly, invoke double-Ctrl+C handler, and re-render fresh prompt
             if (onSigint) {
+              const cols = outStream.columns || 80;
+              const layout = wrapPromptBufferWithCursor(promptVisLen, buf, buf.length, cols);
+              const rowsBelow = layout.rows.length - 1 - prevCursorRow;
+              if (rowsBelow > 0) {
+                outStream.write(`\x1b[${rowsBelow}B`);
+              }
+              hasRendered = false;
+              prevCursorRow = 0;
               onSigint();
+              if (!closed) {
+                render();
+              }
             } else {
               cleanup();
               reject(new Error("SIGINT"));
+            }
+            return;
+          }
+
+          // Native Ctrl+V clipboard paste (handles terminals like Git Bash/ConHost that send \x16 directly)
+          if (key?.ctrl && key.name === "v") {
+            const clip = readSystemClipboard();
+            if (clip) {
+              const toInsert = onPasteText ? onPasteText(clip) : clip.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+              buf = buf.slice(0, cursor) + toInsert + buf.slice(cursor);
+              cursor += toInsert.length;
+              render();
             }
             return;
           }
