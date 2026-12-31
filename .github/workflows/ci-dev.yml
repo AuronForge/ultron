@@ -1,0 +1,102 @@
+name: CI · Development (feature / fix / docs)
+
+on:
+  push:
+    branches:
+      - "feature/**"
+      - "fix/**"
+      - "docs/**"
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: ci-dev-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dev-quality-gate:
+    name: Dev Quality Gate (Ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 10
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Gate 1 · Governança (Branch & Semantic Commits)
+        run: npm run ci:commits
+
+      - name: Gate 1 · Segurança DLP (Secrets & Sensitive Files)
+        run: npm run ci:secrets
+
+      - name: Gate 1 · Sincronização de Versões
+        run: npm run ci:versions
+
+      - name: Instalar Dependências Node
+        run: npm ci
+
+      - name: Gate 2 · Build TypeScript & Lint JS Dashboard
+        run: |
+          npm run build
+          npm run lint:js
+
+      - name: Gate 2 · Python Compile Check
+        run: python -m compileall -q services/memory-rag services/evaluator-meta
+
+      - name: Gate 2 · Python Lint (Ruff)
+        uses: astral-sh/ruff-action@v3
+        with:
+          src: "services/memory-rag services/evaluator-meta"
+          args: "check --select E9,F63,F7,F82"
+
+      - name: Gate 3 · Testes Unitários TypeScript
+        run: npm test
+
+      - name: Gate 3 · Testes Unitários Python (MCP Memory & Meta-Harness)
+        run: |
+          PYTHONPATH="$PWD/services/memory-rag" python -m unittest discover -s services/memory-rag/tests -v
+          PYTHONPATH="$PWD/services/evaluator-meta" python -m unittest discover -s services/evaluator-meta/tests -v
+
+  auto-pr-to-develop:
+    name: Auto Pull Request -> develop
+    needs: dev-quality-gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Abrir ou atualizar PR automático para develop
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_BRANCH: ${{ github.ref_name }}
+        run: |
+          EXISTING=$(gh pr list --head "$HEAD_BRANCH" --base develop --state open --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            echo "[CI][PR] PR #$EXISTING já está aberto para $HEAD_BRANCH -> develop."
+            exit 0
+          fi
+
+          LAST_SUBJECT=$(git log -1 --pretty=%s)
+          COMMITS_MD=$(git log origin/develop..HEAD --pretty=format:"- %s (%h)" || git log -n 5 --pretty=format:"- %s (%h)")
+          BODY=$(printf "## PR Automático · %s → develop\n\nTodos os **Dev Quality Gates** passaram na branch \`%s\`.\n\n### Commits incluídos\n%s\n\n---\n*Aberto automaticamente pela esteira CI · basta revisar e aprovar após o gate \`CI · Quality (develop)\` ficar verde.*" "$HEAD_BRANCH" "$HEAD_BRANCH" "$COMMITS_MD")
+
+          gh pr create \
+            --base develop \
+            --head "$HEAD_BRANCH" \
+            --title "$LAST_SUBJECT" \
+            --body "$BODY"

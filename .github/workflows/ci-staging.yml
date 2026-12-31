@@ -1,0 +1,160 @@
+name: CI · Staging / Homologação (release/*)
+
+on:
+  push:
+    branches:
+      - "release/**"
+  pull_request:
+    branches:
+      - "release/**"
+      - main
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: ci-staging-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  staging-governance:
+    name: Staging Governance, Strict SemVer & Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Gate 1 · Branch & Semantic Commits
+        run: npm run ci:commits
+
+      - name: Gate 1 · DLP Secret Scanner
+        run: npm run ci:secrets
+
+      - name: Gate 1 · Strict SemVer, Anti-Overlap Tag & CHANGELOG Guard
+        run: |
+          git fetch --tags --force
+          npm run ci:versions:release
+
+      - name: Gate 2 · Python Lint (Ruff)
+        uses: astral-sh/ruff-action@v3
+        with:
+          src: "services/memory-rag services/evaluator-meta"
+          args: "check --select E9,F63,F7,F82"
+
+      - name: Security Audit (npm audit --audit-level=high)
+        continue-on-error: true
+        run: npm audit --audit-level=high
+
+  staging-matrix:
+    name: Staging Matrix (${{ matrix.os }})
+    needs: staging-governance
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar Dependências Node
+        run: npm ci
+
+      - name: Gate 2 · Build & Lint JS
+        run: |
+          npm run build
+          npm run lint:js
+
+      - name: Gate 2 · Python Compile Check
+        run: python -m compileall -q services/memory-rag services/evaluator-meta
+
+      - name: Gate 3 · Testes Unitários TypeScript
+        run: npm test
+
+      - name: Gate 3 · Testes Unitários Python (Linux)
+        if: runner.os != 'Windows'
+        run: |
+          PYTHONPATH="$PWD/services/memory-rag" python -m unittest discover -s services/memory-rag/tests -v
+          PYTHONPATH="$PWD/services/evaluator-meta" python -m unittest discover -s services/evaluator-meta/tests -v
+
+      - name: Gate 3 · Testes Unitários Python (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:PYTHONPATH = "$PWD\services\memory-rag"
+          python -m unittest discover -s services/memory-rag/tests -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PYTHONPATH = "$PWD\services\evaluator-meta"
+          python -m unittest discover -s services/evaluator-meta/tests -v
+
+      - name: Gate 4 · Smoke Test E2E (CLI + MCP JSON-RPC 2.0)
+        run: npm run ci:e2e
+
+      - name: Gate 5 · Validar Empacotamento (npm pack)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p dist-artifacts
+          npm pack --workspace=@ultron/shared --pack-destination=dist-artifacts
+          npm pack --workspace=@ultron/harness --pack-destination=dist-artifacts
+          npm pack --workspace=@ultron/dashboard --pack-destination=dist-artifacts
+          npm pack --workspace=@ultron/cli --pack-destination=dist-artifacts
+
+      - name: Upload Staging Artifacts
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ultron-staging-packages
+          path: dist-artifacts/*.tgz
+          retention-days: 14
+
+  auto-pr-to-main:
+    name: Auto Pull Request -> main (Produção)
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')
+    needs: staging-matrix
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Abrir ou atualizar PR de Release para main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_BRANCH: ${{ github.ref_name }}
+        run: |
+          PKG_VER=$(node -p "require('./package.json').version")
+          EXISTING=$(gh pr list --head "$HEAD_BRANCH" --base main --state open --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            echo "[CI][PR] PR #$EXISTING já está aberto para $HEAD_BRANCH -> main."
+            exit 0
+          fi
+
+          NOTES=$(node scripts/ci/extract-release-notes.mjs "v$PKG_VER")
+          BODY=$(printf "## Release Automática · Ultron v%s\n\nTodos os **Staging / Homologação Quality Gates** (Ubuntu + Windows + E2E + Anti-Overlap SemVer) passaram.\n\n### Notas da Release (CHANGELOG.md)\n%s\n\n---\n*Após aprovar e mergear na \`main\`, crie a tag \`v%s\` para publicar o GitHub Release automaticamente.*" "$PKG_VER" "$NOTES" "$PKG_VER")
+
+          gh pr create \
+            --base main \
+            --head "$HEAD_BRANCH" \
+            --title "release: Ultron v$PKG_VER" \
+            --body "$BODY"

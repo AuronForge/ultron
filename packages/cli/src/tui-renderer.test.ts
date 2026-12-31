@@ -2,24 +2,34 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import test from "node:test";
 import {
+  ANSI,
   appendCliHistory,
+  createMultilineInputController,
   createTuiCompleter,
   extractLastCodeBlock,
+  extractMarkdownLinks,
+  formatContextWindowMeter,
   formatGitNumstatSummary,
+  formatTokenBudgetMeter,
   formatToolActivityLine,
   formatTurnFooter,
   highlightCodeLine,
   loadCliHistory,
+  playCompletionSound,
   renderCard,
   renderColoredGitDiff,
+  renderCostMeterBar,
+  renderDevinModelsPanel,
   renderMarkdownResponse,
   renderPromptHeader,
   renderWelcomeBanner,
   SLASH_MENU_ITEMS,
   stripAnsi,
   visibleLength,
+  wrapPromptBufferWithCursor,
   wrapText,
 } from "./tui-renderer.js";
 
@@ -177,6 +187,27 @@ test("renderMarkdownResponse wraps wide Markdown table cells without breaking ri
   for (const line of plainLines) {
     assert.equal(line.length, topLen);
   }
+
+  // Very wide 3-column table (300+ chars in cells) must NEVER exceed terminal width
+  const hugeMd = [
+    "| Etapa | Trabalho | Critério de aceite |",
+    "|---|---|---|",
+    "| 1. Distribuição | Gerar o `.tgz` da tag `v0.6.0` com `npm run build:lib` e `npm pack`. Fixar a versão no lockfile e disponibilizar o pacote por um endereço estável acessível ao CI e ao ambiente de deploy. Registrar capturas desktop, tablet e mobile da página atual. | Um checkout limpo roda `npm ci` e `npm run build` com Node 22, sem depender do checkout vizinho. |",
+    "| 2. Tema e piloto | Importar `styles.css` uma vez, ativar `data-af-theme` e migrar os CTAs do hero para `Button` e `ActionGroup`. | Os CTAs mantêm os destinos, o foco visível e o comportamento em telas estreitas. |",
+  ].join("\n");
+  const hugeLines = stripAnsi(renderMarkdownResponse(hugeMd))
+    .split("\n")
+    .map((l) => l.replace(/^● /, "  "))
+    .filter((l) => l.trim().length > 0);
+  const maxAllowed = Math.min(120, Math.max(76, (process.stdout.columns ?? 100) - 2));
+  const hugeTopLen = hugeLines[0].length;
+  assert.ok(hugeTopLen <= maxAllowed, `table width ${hugeTopLen} exceeded terminal width ${maxAllowed}`);
+  for (const line of hugeLines) {
+    assert.equal(line.length, hugeTopLen);
+  }
+  // Multi-line data rows should have a clean divider between row 1 and row 2
+  const dividerCount = hugeLines.filter((l) => l.includes("├") && l.includes("┼")).length;
+  assert.ok(dividerCount >= 2);
 });
 
 test("appendCliHistory persists deduplicated prompts with DLP redaction and formatTurnFooter summarizes tools", () => {
@@ -230,4 +261,228 @@ test("extractLastCodeBlock, renderColoredGitDiff, formatGitNumstatSummary, and S
   assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/diff"));
   assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/copy code"));
   assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/status"));
+  assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/sound"));
+  assert.equal(playCompletionSound("done", false), false);
+});
+
+test("createMultilineInputController handles Bracketed Paste and Shift+Enter / Alt+Enter / Ctrl+J", () => {
+  const fakeIn = new PassThrough() as PassThrough & { isTTY?: boolean };
+  fakeIn.isTTY = true;
+  const ctrl = createMultilineInputController(fakeIn);
+  const chunks: string[] = [];
+  ctrl.stream.on("data", (d: Buffer) => chunks.push(d.toString("utf8")));
+
+  try {
+    // 1. Multi-line bracketed paste collapses to Claude-style badge and expands back
+    fakeIn.write("Analise: \x1b[200~linha 1\nlinha 2\nlinha 3\x1b[201~");
+    const out1 = chunks.join("");
+    assert.ok(out1.includes("[Pasted #1 · 3 linhas]"));
+    const expanded = ctrl.expandPastedBlocks(out1);
+    assert.equal(expanded, "Analise: linha 1\nlinha 2\nlinha 3");
+
+    // 2. Shift+Enter (CSI u and xterm modifyOtherKeys) + Ctrl+J translate to native `\n`
+    chunks.length = 0;
+    fakeIn.write("a\x1b[13;2ub\x1b[27;2;13~c");
+    fakeIn.write("\n");
+    assert.equal(chunks.join(""), "a\nb\nc\n");
+
+    // 3. Unbracketed long burst paste (Windows ConHost/Git Bash without ?2004h) also collapses cleanly
+    chunks.length = 0;
+    const longPaste = "A".repeat(240);
+    fakeIn.write(longPaste);
+    const out3 = chunks.join("");
+    assert.ok(out3.includes("[Pasted #2 · 240 chars]"));
+    assert.equal(ctrl.expandPastedBlocks(out3), longPaste);
+  } finally {
+    ctrl.dispose();
+  }
+});
+
+test("wrapPromptBufferWithCursor never touches rightmost column and tracks exact cursorRow across wrapped lines", () => {
+  const longText = "Agora precisamos fazer o site institucional utilizar o AuronForge Design System. ".repeat(3).trim();
+  const cols = 60;
+  const promptLen = 2; // "> "
+
+  // Cursor at end
+  const endLayout = wrapPromptBufferWithCursor(promptLen, longText, longText.length, cols);
+  assert.ok(endLayout.rows.length >= 4);
+  // First row: promptLen + row[0].length <= cols - 1 (59), never hitting col 60 (avoids xenl)
+  assert.ok(promptLen + endLayout.rows[0].length <= cols - 1);
+  for (let r = 1; r < endLayout.rows.length; r++) {
+    assert.ok(endLayout.rows[r].length <= cols - 1);
+  }
+  assert.equal(endLayout.cursorRow, endLayout.rows.length - 1);
+
+  // Cursor at start (Home / Ctrl+A)
+  const startLayout = wrapPromptBufferWithCursor(promptLen, longText, 0, cols);
+  assert.equal(startLayout.cursorRow, 0);
+  assert.equal(startLayout.cursorCol, promptLen);
+
+  // Cursor in the middle of row 1
+  const midIdx = (cols - 1 - promptLen) + 5;
+  const midLayout = wrapPromptBufferWithCursor(promptLen, longText, midIdx, cols);
+  assert.equal(midLayout.cursorRow, 1);
+  assert.equal(midLayout.cursorCol, promptLen + 5);
+
+  // Explicit multi-line input (`\n` from Shift+Enter) renders clean aligned rows with no backslashes
+  const multi = "Linha 1:\n\nLinha 3";
+  const multiLayout = wrapPromptBufferWithCursor(promptLen, multi, multi.length, cols);
+  assert.deepEqual(multiLayout.rows, ["Linha 1:", "", "Linha 3"]);
+  assert.equal(multiLayout.cursorRow, 2);
+  assert.equal(multiLayout.cursorCol, promptLen + "Linha 3".length);
+});
+
+test("renderMarkdownResponse emits real OSC 8 hyperlinks and stripAnsi preserves visible width", () => {
+  const md = "Veja [Abrir pasta](file:///D:/workspace/demo) e [Site](https://auronforge.dev)";
+  const rendered = renderMarkdownResponse(md);
+  assert.ok(rendered.includes("\x1b]8;;file:///D:/workspace/demo\x1b\\"));
+  assert.ok(rendered.includes("\x1b]8;;https://auronforge.dev\x1b\\"));
+  const plain = stripAnsi(rendered);
+  assert.ok(plain.includes("Abrir pasta → file:///D:/workspace/demo"));
+  assert.ok(!plain.includes("\x1b]8;;"));
+
+  const links = extractMarkdownLinks(md);
+  assert.equal(links.length, 2);
+  assert.equal(links[0].url, "file:///D:/workspace/demo");
+  assert.equal(links[1].url, "https://auronforge.dev");
+
+  // Regression: bold + inline code + link on same line must never leak raw `1m` or `38;2;...m`
+  const combo =
+    "1. **Configuração única no Vite** ([vite.config.ts](file:///D:/demo/vite.config.ts)) via `marked`";
+  const comboPlain = stripAnsi(renderMarkdownResponse(combo));
+  assert.ok(!comboPlain.includes("1m"));
+  assert.ok(!comboPlain.includes("38;2;"));
+  assert.ok(comboPlain.includes("Configuração única no Vite"));
+  assert.ok(comboPlain.includes("vite.config.ts → file:///D:/demo/vite.config.ts"));
+});
+
+test("renderDevinModelsPanel displays input/output pricing, colored cost bar, and comparison vs active model", () => {
+  const barLow = stripAnsi(renderCostMeterBar(1, 60, 10));
+  const barHigh = stripAnsi(renderCostMeterBar(60, 60, 10));
+  assert.equal(barLow.length, 10);
+  assert.equal(barHigh.length, 10);
+  assert.ok(barLow.indexOf("●") < barHigh.indexOf("●"));
+
+  const panel = stripAnsi(
+    renderDevinModelsPanel(
+      [
+        {
+          provider: "claude",
+          displayName: "Claude (Anthropic)",
+          configuredVia: ["CLI"],
+          activeModel: "sonnet",
+          models: [
+            { id: "opus", label: "Opus", provider: "claude", tier: "flagship", recommendedFor: [], source: "catalog", pricing: { inputPer1M: 15, outputPer1M: 75 } },
+            { id: "sonnet", label: "Sonnet", provider: "claude", tier: "balanced", recommendedFor: [], source: "catalog", isDefault: true, pricing: { inputPer1M: 3, outputPer1M: 15 } },
+            { id: "haiku", label: "Haiku", provider: "claude", tier: "fast", recommendedFor: [], source: "catalog", pricing: { inputPer1M: 0.8, outputPer1M: 4 } },
+          ],
+        },
+      ],
+      "claude",
+      "sonnet"
+    )
+  );
+
+  assert.ok(panel.includes("★ selecionado"));
+  assert.ok(panel.includes("$0.80 / $4"));
+  assert.ok(panel.includes("$15 / $75"));
+  assert.ok(panel.includes("mais barato"));
+  assert.ok(panel.includes("mais caro"));
+});
+
+test("formatTokenBudgetMeter and renderPromptHeader render Devin-style right-aligned token budget %", () => {
+  const lowRaw = formatTokenBudgetMeter(48_200, 500_000, 8);
+  const lowPlain = stripAnsi(lowRaw);
+  assert.ok(lowPlain.includes("48.2k/500k"));
+  assert.ok(lowPlain.includes("10%"));
+  assert.ok(lowRaw.includes(ANSI.green)); // green (<60%)
+
+  const midRaw = formatTokenBudgetMeter(350_000, 500_000, 8);
+  assert.ok(stripAnsi(midRaw).includes("70%"));
+  assert.ok(midRaw.includes(ANSI.gold)); // gold (60–84%)
+
+  const highRaw = formatTokenBudgetMeter(450_000, 500_000, 8);
+  assert.ok(stripAnsi(highRaw).includes("90%"));
+  assert.ok(highRaw.includes(ANSI.red)); // red (>=85%)
+
+  const header = stripAnsi(
+    renderPromptHeader({
+      sessionId: "sess_1",
+      autonomyMode: "assisted",
+      planMode: false,
+      interactionStyle: "auto",
+      activeProvider: "claude",
+      autoRoute: true,
+      subagentsCount: 0,
+      turnsCount: 2,
+      meterMode: "budget",
+      usedTokens: 48_200,
+      tokenBudget: 500_000,
+    })
+  );
+  const firstLine = header.split("\n")[0];
+  assert.ok(firstLine.includes("assisted"));
+  assert.ok(firstLine.includes("48.2k/500k 10%"));
+  assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/budget"));
+
+  // Default meterMode is "context" when contextWindowTokens is provided
+  const defaultHeader = stripAnsi(
+    renderPromptHeader({
+      sessionId: "sess_1",
+      autonomyMode: "assisted",
+      planMode: false,
+      interactionStyle: "auto",
+      activeProvider: "claude",
+      autoRoute: true,
+      subagentsCount: 0,
+      turnsCount: 2,
+      usedTokens: 48_200,
+      tokenBudget: 500_000,
+      contextUsedTokens: 18_400,
+      contextWindowTokens: 200_000,
+    })
+  ).split("\n")[0];
+  assert.ok(defaultHeader.includes("ctx 18.4k/200k 9%"));
+  assert.ok(!defaultHeader.includes("48.2k/500k"));
+
+  // Context window meter & dual mode ("both" and "context")
+  const ctxFull = stripAnsi(formatContextWindowMeter(18_400, 200_000, 8));
+  assert.ok(ctxFull.includes("ctx 18.4k/200k 9%"));
+
+  const bothHeader = stripAnsi(
+    renderPromptHeader({
+      sessionId: "sess_1",
+      autonomyMode: "assisted",
+      planMode: false,
+      interactionStyle: "auto",
+      activeProvider: "claude",
+      autoRoute: true,
+      subagentsCount: 0,
+      turnsCount: 2,
+      meterMode: "both",
+      usedTokens: 48_200,
+      tokenBudget: 500_000,
+      contextUsedTokens: 18_400,
+      contextWindowTokens: 200_000,
+    })
+  ).split("\n")[0];
+  assert.ok(bothHeader.includes("ctx 9%"));
+  assert.ok(bothHeader.includes("48.2k/500k 10%"));
+
+  const ctxOnlyHeader = stripAnsi(
+    renderPromptHeader({
+      sessionId: "sess_1",
+      autonomyMode: "assisted",
+      planMode: false,
+      interactionStyle: "auto",
+      activeProvider: "gemini",
+      autoRoute: true,
+      subagentsCount: 0,
+      turnsCount: 2,
+      meterMode: "context",
+      contextUsedTokens: 100_000,
+      contextWindowTokens: 1_000_000,
+    })
+  ).split("\n")[0];
+  assert.ok(ctxOnlyHeader.includes("ctx 100k/1M 10%"));
 });

@@ -4,10 +4,15 @@ export type AutonomyMode = "safe" | "assisted" | "autonomous";
 
 export type InteractionStyle = "auto" | "direct" | "conversational";
 
+export type MeterMode = "both" | "budget" | "context";
+
 export interface UltronConfig {
   interactionStyle: InteractionStyle;
   autonomyMode: AutonomyMode;
   defaultProvider?: ProviderId;
+  tokenBudget?: number;
+  tokenBudgets?: Partial<Record<ProviderId, number>>;
+  meterMode?: MeterMode;
 }
 
 export type TaskCategory =
@@ -76,6 +81,11 @@ export interface ProviderStatus {
   loginCommand: string;
 }
 
+export interface ModelPricing {
+  inputPer1M: number;
+  outputPer1M: number;
+}
+
 export interface ModelInfo {
   id: string;
   label: string;
@@ -84,6 +94,8 @@ export interface ModelInfo {
   recommendedFor: string[];
   source: "configured" | "catalog" | "live";
   isDefault?: boolean;
+  pricing?: ModelPricing;
+  contextWindow?: number;
 }
 
 export interface ProviderModelsGroup {

@@ -13,6 +13,8 @@ export interface ExecutionDecision {
   effort: EffortLevel;
   interactionStyle: "direct" | "conversational";
   category: TaskCategory;
+  idleTimeoutMs: number;
+  maxTimeoutMs: number;
   fallbackChain: ProviderId[];
   skippedQuotaProviders: ProviderId[];
   reasons: string[];
@@ -26,8 +28,45 @@ export interface DecideExecutionOptions {
   pinnedProvider?: ProviderId;
   pinnedModel?: string;
   largeContext?: boolean;
+  previousAssistantMessage?: string;
   router?: TaskRouter;
   evaluator?: EvaluatorClient;
+}
+
+const CONTINUATION_APPROVAL_RE =
+  /^(?:sim|de acordo|concordo|aprovado|aprovo|pode(?:\s+(?:fazer|seguir|aplicar|ir|continuar|executar|implementar))?|ok|beleza|fechado|bora|manda\s+bala|segue|continua|prossiga|vamos(?:\s+l[aá])?|yes|go\s+ahead|approved|do\s+it)[!.,\s]*$/i;
+
+export function isContinuationApproval(prompt: string): boolean {
+  return CONTINUATION_APPROVAL_RE.test(prompt.trim());
+}
+
+export function computeDynamicTimeouts(
+  prompt: string,
+  category: TaskCategory,
+  effort: EffortLevel
+): { idleTimeoutMs: number; maxTimeoutMs: number } {
+  const lower = prompt.toLowerCase();
+  const isHeavyMultiStep =
+    /\b(fase\s*\d+|etapa\s*\d+|milestone|sprint|design system|implementar tudo|criar sistema|migra[cç]|refator|arquitetura|reconstruir)\b/i.test(
+      lower
+    );
+
+  if (effort === "high" || isHeavyMultiStep || category === "large-context") {
+    return {
+      idleTimeoutMs: 600_000, // 10 min sem atividade (ex: npm install pesado / builds grandes)
+      maxTimeoutMs: 1_800_000, // 30 min teto total
+    };
+  }
+  if (effort === "low") {
+    return {
+      idleTimeoutMs: 180_000, // 3 min sem atividade
+      maxTimeoutMs: 600_000, // 10 min teto total
+    };
+  }
+  return {
+    idleTimeoutMs: 420_000, // 7 min sem atividade (cobre npm install / storybook / builds)
+    maxTimeoutMs: 1_200_000, // 20 min teto total
+  };
 }
 
 function classifyComplexityAndEffort(
@@ -50,10 +89,15 @@ function classifyComplexityAndEffort(
     };
   }
 
+  const isActionPrompt =
+    /\b(implement|criar|construir|bug|erro|corrigir|teste|endpoint|api|vamos|usar|instalar|configurar|adicionar|aplicar|integrar|migrar|ajustar|atualizar|trocar|remover|storybook|typedoc|vite|webpack|docker)\b/i.test(
+      lower
+    );
+
   if (
     words <= 14 &&
     (category === "general" || category === "documentation") &&
-    !/\b(implement|criar|construir|bug|erro|corrigir|teste|endpoint|api)\b/i.test(lower)
+    !isActionPrompt
   ) {
     return {
       tier: "fast",
@@ -118,8 +162,27 @@ export function decideExecutionPlan(options: DecideExecutionOptions): ExecutionD
   }
 
   // 2. Category & complexity -> desired model tier + effort
-  const category = router.classify(options.prompt, Boolean(options.largeContext));
-  const { tier, effort, reason: effortReason } = classifyComplexityAndEffort(options.prompt, category);
+  // If user sends a short approval like "De acordo!" / "Sim, pode fazer" after an assistant plan,
+  // inherit complexity & category from the previous assistant message so we don't downgrade to fast/low/3m!
+  const isApprovalContinuation =
+    isContinuationApproval(options.prompt) && Boolean(options.previousAssistantMessage?.trim());
+  const effectivePromptForRouting = isApprovalContinuation
+    ? `${options.prompt}\n${options.previousAssistantMessage!.slice(0, 1200)}`
+    : options.prompt;
+
+  const category = router.classify(effectivePromptForRouting, Boolean(options.largeContext));
+  let { tier, effort, reason: effortReason } = classifyComplexityAndEffort(
+    effectivePromptForRouting,
+    category
+  );
+  if (isApprovalContinuation && effort === "low") {
+    tier = "balanced";
+    effort = "medium";
+    effortReason =
+      "Aprovação/continuação de plano anterior → promovido para tier balanced + esforço medium + timeout ampliado.";
+  } else if (isApprovalContinuation) {
+    effortReason = `Aprovação/continuação de plano anterior → ${effortReason}`;
+  }
   reasons.push(effortReason);
 
   // 3. Read active Quota Guard alerts so we skip exhausted providers upfront!
@@ -182,6 +245,14 @@ export function decideExecutionPlan(options: DecideExecutionOptions): ExecutionD
     ])
   );
 
+  const { idleTimeoutMs, maxTimeoutMs } = computeDynamicTimeouts(
+    effectivePromptForRouting,
+    category,
+    effort
+  );
+  const finalIdleTimeoutMs = isApprovalContinuation ? Math.max(idleTimeoutMs, 480_000) : idleTimeoutMs;
+  const finalMaxTimeoutMs = isApprovalContinuation ? Math.max(maxTimeoutMs, 1_500_000) : maxTimeoutMs;
+
   return {
     provider: chosenProvider,
     model: chosenModel,
@@ -189,6 +260,8 @@ export function decideExecutionPlan(options: DecideExecutionOptions): ExecutionD
     effort,
     interactionStyle: resolvedStyle.style,
     category,
+    idleTimeoutMs: finalIdleTimeoutMs,
+    maxTimeoutMs: finalMaxTimeoutMs,
     fallbackChain,
     skippedQuotaProviders,
     reasons,

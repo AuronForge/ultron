@@ -2,12 +2,12 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { stdin as input, stdout as output } from "node:process";
-import readline from "node:readline/promises";
 import {
   AutonomyMode,
   DEFAULT_GUARDRAIL_CONFIG,
   InteractionStyle,
   isSensitiveFilePath,
+  MeterMode,
   ProviderId,
   redactSecrets,
 } from "@ultron/shared";
@@ -18,6 +18,7 @@ import {
   discoverMcpServers,
   EvaluatorClient,
   formatMcpAwarenessDirective,
+  getModelContextWindow,
   GuardrailsEngine,
   LeadOrchestrator,
   listAvailableModels,
@@ -38,14 +39,21 @@ import {
   ANSI,
   appendCliHistory,
   ArrowSelectItem,
+  createMultilineInputController,
+  createTtyLineEditor,
   createTuiCompleter,
   extractLastCodeBlock,
+  extractMarkdownLinks,
+  formatContextWindowMeter,
   formatGitNumstatSummary,
+  formatTokenBudgetMeter,
   formatToolActivityLine,
   formatTurnFooter,
   loadCliHistory,
+  playCompletionSound,
   renderCard,
   renderColoredGitDiff,
+  renderDevinModelsPanel,
   renderMarkdownResponse,
   renderPromptBottomRule,
   renderPromptHeader,
@@ -132,6 +140,23 @@ function copyClipboard(text: string): boolean {
   return false;
 }
 
+function openExternalTarget(rawUrl: string): boolean {
+  let target = rawUrl.trim();
+  if (/^file:\/\/\/[A-Za-z]:/i.test(target)) {
+    target = decodeURIComponent(target.replace(/^file:\/\/\//i, "")).replace(/\//g, "\\");
+  }
+  if (process.platform === "win32") {
+    const res = spawnSync("cmd.exe", ["/c", "start", "", target], {
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    return res.status === 0;
+  }
+  const opener = process.platform === "darwin" ? "open" : "xdg-open";
+  const res = spawnSync(opener, [target], { stdio: "ignore" });
+  return res.status === 0;
+}
+
 function drawCard(title: string, lines: string[], borderColor = C.cyan): void {
   console.log(renderCard(title, lines, borderColor));
 }
@@ -188,8 +213,35 @@ export async function runUltronTui(
   let autonomyMode: AutonomyMode = initialCfg.autonomyMode;
   let interactionStyle: InteractionStyle = initialCfg.interactionStyle;
   let planMode = false;
+  let soundEnabled = true;
+  let meterMode: MeterMode = initialCfg.meterMode ?? "context";
+  const fallbackBudget = initialCfg.tokenBudget ?? 500_000;
+  const tokenBudgets: Record<ProviderId, number> = {
+    claude: initialCfg.tokenBudgets?.claude ?? fallbackBudget,
+    codex: initialCfg.tokenBudgets?.codex ?? fallbackBudget,
+    gemini: initialCfg.tokenBudgets?.gemini ?? Math.max(fallbackBudget, 1_000_000),
+  };
+  const usedTokensByProvider: Record<ProviderId, number> = {
+    claude: 0,
+    codex: 0,
+    gemini: 0,
+  };
+  try {
+    const initUsage = evaluator.getUsageSummary(projectRoot, 10) as {
+      by_provider?: Array<{ provider: string; tokens_est?: number }>;
+    };
+    for (const bp of initUsage?.by_provider ?? []) {
+      const p = bp.provider?.toLowerCase();
+      if (p === "claude" || p === "codex" || p === "gemini") {
+        usedTokensByProvider[p] = Math.max(0, Number(bp.tokens_est ?? 0) || 0);
+      }
+    }
+  } catch {
+    // Non-fatal if usage ledger is not initialized yet
+  }
   let pinnedProvider: ProviderId | undefined = undefined;
   let pinnedModel: string | undefined = undefined;
+  let customMaxTimeoutMs: number | undefined = undefined;
   let activeProvider: ProviderId = initialCfg.defaultProvider ?? "claude";
   let activeModel = resolveModelForProvider(activeProvider, undefined, projectRoot);
   const workspaceDirs: string[] = [path.resolve(projectRoot)];
@@ -246,28 +298,30 @@ export async function runUltronTui(
 
   const getGuardrails = () => new GuardrailsEngine({ autonomyMode });
 
-  const rl = readline.createInterface({
-    input,
-    output,
-    terminal: Boolean(input.isTTY),
-    crlfDelay: Infinity,
-    history: loadCliHistory(),
-    historySize: 200,
-    completer: createTuiCompleter(workspaceDirs),
-  });
+  const multilineInput = createMultilineInputController(input);
   let lastSigintAt = 0;
+  let rl!: ReturnType<typeof createTtyLineEditor>;
 
   const handleSigint = (): void => {
     const now = Date.now();
     if (now - lastSigintAt <= 3000) {
       console.log(`\n${C.cyan}Encerrando Ultron CLI. Até logo!${C.reset}`);
+      multilineInput.dispose();
       rl.close();
       process.exit(0);
     }
     lastSigintAt = now;
     console.log(`\n${C.gold}Se quiser sair, clique novamente em Ctrl + C (ou digite /exit).${C.reset}`);
   };
-  rl.on("SIGINT", handleSigint);
+
+  rl = createTtyLineEditor({
+    input: multilineInput.stream,
+    output,
+    history: loadCliHistory(),
+    completer: createTuiCompleter(workspaceDirs),
+    onSigint: handleSigint,
+    onPasteText: multilineInput.registerPaste,
+  });
   process.on("SIGINT", handleSigint);
 
   function renderHeader(): void {
@@ -278,7 +332,7 @@ export async function runUltronTui(
 
     console.log(
       renderWelcomeBanner({
-        version: "1.2.1",
+        version: "1.3.0",
         workspaceName: path.basename(projectRoot),
         workspacePath: projectRoot,
         branch,
@@ -294,6 +348,12 @@ export async function runUltronTui(
     );
   }
 
+  function estimateSessionContextTokens(): number {
+    const summaryChars = currentSessionSummary.length;
+    const historyChars = chatHistory.reduce((acc, t) => acc + t.content.length, 0);
+    return Math.round((summaryChars + historyChars) / 4);
+  }
+
   function renderStatusLine(): void {
     console.log(
       renderPromptHeader({
@@ -305,6 +365,11 @@ export async function runUltronTui(
         autoRoute: !pinnedProvider,
         subagentsCount: subagentOrder.length,
         turnsCount: chatHistory.length,
+        meterMode,
+        usedTokens: usedTokensByProvider[activeProvider],
+        tokenBudget: tokenBudgets[activeProvider],
+        contextUsedTokens: estimateSessionContextTokens(),
+        contextWindowTokens: getModelContextWindow(activeProvider, activeModel),
       })
     );
   }
@@ -317,6 +382,7 @@ export async function runUltronTui(
       `  /plan              Alterna modo de planejamento (arquitetura antes do código)`,
       `  /mode <m>          Altera autonomia: safe | assisted | autonomous`,
       `  /direct /conv      Alterna resposta direta (sem perguntas) vs conversacional`,
+      `  /budget [valor]    Exibe ou define o orçamento de tokens comprados (ex: 500k, 1m)`,
       `  /config            Exibe configuração persistida (.ultron/config.json)`,
       `  /ask <pergunta>    Consulta rápida one-shot sem entrar em modo execução`,
       `  /btw <pergunta>    Consulta lateral (sidechain) sem poluir o histórico principal`,
@@ -406,12 +472,14 @@ export async function runUltronTui(
     }
 
     // Pre-execution Meta-Harness decision round (provider + model tier + effort + mode + Quota Guard)
+    const lastAssistantMsg = [...chatHistory].reverse().find((t) => t.role === "assistant")?.content;
     const plan = decideExecutionPlan({
       prompt: userInput,
       projectRoot,
       configuredStyle: interactionStyle,
       pinnedProvider,
       pinnedModel,
+      previousAssistantMessage: lastAssistantMsg,
       router,
       evaluator,
     });
@@ -444,8 +512,16 @@ export async function runUltronTui(
       .filter(Boolean)
       .join("\n");
 
-    const transcript = tempHistory
-      .map((t) => (t.role === "user" ? `Usuário: ${t.content}` : `Ultron: ${t.content}`))
+    const recentTurns = tempHistory.slice(-6);
+    const transcript = recentTurns
+      .map((t, idx) => {
+        const isLatest = idx === recentTurns.length - 1;
+        const body =
+          !isLatest && t.content.length > 3500
+            ? `${t.content.slice(0, 3500)}\n… [trecho condensado p/ economia de tokens]`
+            : t.content;
+        return t.role === "user" ? `Usuário: ${body}` : `Ultron: ${body}`;
+      })
       .join("\n\n");
     const summarySection = currentSessionSummary
       ? `## Resumo Compactado de Turnos Anteriores\n${currentSessionSummary}\n\n`
@@ -460,9 +536,15 @@ export async function runUltronTui(
       interactionStyle === "auto"
         ? `modo=${effectiveStyle} (auto:${plan.ambiguity?.score ?? 0})`
         : `modo=${effectiveStyle}`;
+    const effectiveIdleMs = customMaxTimeoutMs
+      ? Math.min(customMaxTimeoutMs, Math.max(plan.idleTimeoutMs, Math.round(customMaxTimeoutMs / 2)))
+      : plan.idleTimeoutMs;
+    const effectiveMaxMs = customMaxTimeoutMs ?? plan.maxTimeoutMs;
+    const timeoutTag = `timeout=${Math.round(effectiveIdleMs / 60000)}m idle/${Math.round(effectiveMaxMs / 60000)}m max`;
+
     console.log("");
     console.log(
-      `${C.dim}  ◆ Meta-Harness:${C.reset} ${C.sky}${plan.provider.toUpperCase()}${C.reset}${plan.model ? ` ${C.gray}(${plan.model} · ${plan.modelTier})${C.reset}` : ""} ${C.dim}· esforço=${plan.effort} · ${styleNote} · ${cat}${opts.sidechain ? " · /btw" : ""}${C.reset}`
+      `${C.dim}  ◆ Meta-Harness:${C.reset} ${C.sky}${plan.provider.toUpperCase()}${C.reset}${plan.model ? ` ${C.gray}(${plan.model} · ${plan.modelTier})${C.reset}` : ""} ${C.dim}· esforço=${plan.effort} · ${styleNote} · ${cat} · ${timeoutTag}${opts.sidechain ? " · /btw" : ""}${C.reset}`
     );
     if (plan.reasons.length > 0) {
       console.log(`${C.gray}    ↳ ${plan.reasons.join(" | ")}${C.reset}`);
@@ -483,7 +565,8 @@ export async function runUltronTui(
         effort: plan.effort,
         mcpConfigPath: mcpHub.extraServers.length > 0 ? mcpHub.configPath : undefined,
         mcpServerNames: mcpHub.servers.map((s) => s.name),
-        timeoutMs: plan.effort === "high" ? 600_000 : 300_000,
+        idleTimeoutMs: effectiveIdleMs,
+        maxTimeoutMs: effectiveMaxMs,
         guardrails: getGuardrails(),
         onToolActivity: (ev) => {
           toolsUsed.push(ev.toolName);
@@ -538,8 +621,27 @@ export async function runUltronTui(
           }
         }
         const elapsed = ((Date.now() - start) / 1000).toFixed(1);
+        const estInputTokens = Math.max(1, Math.round(fullPrompt.length / 4));
+        const turnTokens =
+          res.usageTokens && res.usageTokens > 0
+            ? res.usageTokens
+            : Math.max(1, Math.round((fullPrompt.length + res.output.length) / 4));
+        usedTokensByProvider[prov] = (usedTokensByProvider[prov] ?? 0) + turnTokens;
+        try {
+          evaluator.recordUsageEvent({
+            projectRoot,
+            provider: prov,
+            action: "tui_turn",
+            model: model ?? "",
+            inputTokens: estInputTokens,
+            outputTokens: Math.max(1, turnTokens - estInputTokens),
+          });
+        } catch {
+          // Non-blocking usage ledger update
+        }
         lastAssistantOutput = res.output;
         setIdleTitle();
+        playCompletionSound("done", soundEnabled);
         console.log("");
         console.log(renderMarkdownResponse(res.output));
         console.log("");
@@ -590,6 +692,7 @@ export async function runUltronTui(
         );
       } else {
         setIdleTitle();
+        playCompletionSound("error", soundEnabled);
         console.log(`${C.red}  ✕ Nenhum provedor respondeu: ${res.stderr || res.output}${C.reset}\n`);
       }
     }
@@ -622,7 +725,7 @@ export async function runUltronTui(
         }
       }
 
-      // Support trailing backslash (`\`) for clean multi-line continuation
+      // Support trailing backslash (`\`), Shift+Enter, Alt+Enter, or Ctrl+J for clean multi-line continuation
       while (line.endsWith("\\")) {
         let nextLine = "";
         try {
@@ -633,10 +736,13 @@ export async function runUltronTui(
         line = `${line.slice(0, -1)}\n${nextLine}`;
       }
 
-      const trimmed = line.trim();
+      const expandedInput = multilineInput.expandPastedBlocks(line);
+      multilineInput.clearPastedBlocks();
+      const trimmed = expandedInput.trim();
       if (trimmed) {
         console.log(renderPromptBottomRule());
         appendCliHistory(trimmed);
+        rl.pushHistory(trimmed);
       }
       lastSigintAt = 0;
       if (!trimmed) continue;
@@ -680,6 +786,7 @@ export async function runUltronTui(
       if (trimmed === "/" || trimmed === "/menu" || trimmed === "/?") {
         if (input.isTTY && output.isTTY) {
           rl.pause();
+          multilineInput.setSuspended(true);
           const pickedCmd = await runArrowSelect(
             "MENU DE COMANDOS ULTRON (↑/↓ navegar · Enter executar · Esc voltar)",
             SLASH_MENU_ITEMS.map((item) => ({
@@ -689,6 +796,7 @@ export async function runUltronTui(
               value: item.command,
             }))
           );
+          multilineInput.setSuspended(false);
           rl.resume();
           if (pickedCmd) {
             queuedCommand = pickedCmd;
@@ -737,6 +845,52 @@ export async function runUltronTui(
         console.log("");
         console.log(renderColoredGitDiff(diff));
         console.log("");
+        continue;
+      }
+
+      if (trimmed === "/open" || trimmed.startsWith("/open ")) {
+        const sourceText =
+          lastAssistantOutput ||
+          [...chatHistory].reverse().find((t) => t.role === "assistant")?.content ||
+          "";
+        const links = extractMarkdownLinks(sourceText);
+        if (links.length === 0) {
+          console.log(`${C.gold}Nenhum link ou pasta encontrado na última resposta.${C.reset}\n`);
+          continue;
+        }
+        const arg = trimmed.slice(5).trim();
+        let chosen = links[0];
+        if (arg) {
+          const idx = Number(arg) - 1;
+          if (!Number.isNaN(idx) && links[idx]) {
+            chosen = links[idx];
+          } else {
+            const byMatch = links.find((l) => l.url.includes(arg) || l.label.toLowerCase().includes(arg.toLowerCase()));
+            if (byMatch) chosen = byMatch;
+          }
+        } else if (links.length > 1 && input.isTTY && output.isTTY) {
+          rl.pause();
+          multilineInput.setSuspended(true);
+          const picked = await runArrowSelect(
+            "ABRIR LINK / PASTA (↑/↓ navegar · Enter abrir · Esc voltar)",
+            links.map((l) => ({
+              label: l.label,
+              sublabel: l.url,
+              badge: l.url.startsWith("file:") ? `${C.gold}📁${C.reset}` : `${C.sky}🌐${C.reset}`,
+              value: l,
+            }))
+          );
+          multilineInput.setSuspended(false);
+          rl.resume();
+          if (!picked) continue;
+          chosen = picked;
+        }
+        const ok = openExternalTarget(chosen.url);
+        console.log(
+          ok
+            ? `${C.green}✓ Abrindo: ${chosen.label} (${chosen.url})${C.reset}\n`
+            : `${C.red}✕ Não foi possível abrir: ${chosen.url}${C.reset}\n`
+        );
         continue;
       }
 
@@ -817,6 +971,54 @@ export async function runUltronTui(
           `defaultProvider:  ${C.sky}${cfg.defaultProvider ?? "auto (router)"}${C.reset}`,
         ], C.cyan);
         console.log("");
+        continue;
+      }
+
+      if (trimmed === "/timeout" || trimmed.startsWith("/timeout ")) {
+        const arg = trimmed.slice(8).trim().toLowerCase();
+        if (!arg) {
+          const modeTxt = customMaxTimeoutMs
+            ? `${Math.round(customMaxTimeoutMs / 60000)} min (fixo)`
+            : "auto dinâmico por complexidade + atividade (2m–25m)";
+          console.log(`${C.cyan}◆ Timeout atual: ${modeTxt}. Use: /timeout <minutos|auto>${C.reset}\n`);
+          continue;
+        }
+        if (arg === "auto") {
+          customMaxTimeoutMs = undefined;
+          console.log(`${C.green}✓ Timeout dinâmico (por complexidade + atividade) reativado.${C.reset}\n`);
+          continue;
+        }
+        const mins = Number(arg);
+        if (!Number.isNaN(mins) && mins >= 1 && mins <= 60) {
+          customMaxTimeoutMs = Math.round(mins * 60_000);
+          console.log(`${C.green}✓ Timeout máximo fixado em ${mins} minuto(s) (com timer deslizante por atividade).${C.reset}\n`);
+        } else {
+          console.log(`${C.gold}Uso: /timeout <1..60 minutos | auto>${C.reset}\n`);
+        }
+        continue;
+      }
+
+      if (trimmed === "/sound" || trimmed.startsWith("/sound ")) {
+        const arg = trimmed.slice(6).trim().toLowerCase();
+        if (arg === "on") {
+          soundEnabled = true;
+          playCompletionSound("done", true);
+          console.log(`${C.green}✓ Alerta sonoro ativado.${C.reset}\n`);
+        } else if (arg === "off") {
+          soundEnabled = false;
+          console.log(`${C.gray}✓ Alerta sonoro desativado.${C.reset}\n`);
+        } else if (arg === "test") {
+          playCompletionSound("done", true);
+          console.log(`${C.cyan}♪ Som de teste emitido.${C.reset}\n`);
+        } else {
+          soundEnabled = !soundEnabled;
+          if (soundEnabled) playCompletionSound("done", true);
+          console.log(
+            soundEnabled
+              ? `${C.green}✓ Alerta sonoro ativado (use /sound off para silenciar).${C.reset}\n`
+              : `${C.gray}✓ Alerta sonoro desativado (use /sound on para reativar).${C.reset}\n`
+          );
+        }
         continue;
       }
 
@@ -910,15 +1112,21 @@ export async function runUltronTui(
         if (arg) {
           pinnedModel = arg === "auto" ? undefined : arg;
           activeModel = pinnedModel;
-          console.log(`${C.green}✓ Modelo ativo: ${activeModel ?? "auto (Meta-Harness)"}${C.reset}\n`);
+          // Auto-switch activeProvider if the chosen model uniquely belongs to another provider
+          if (pinnedModel) {
+            const groups = listAvailableModels({ projectRoot });
+            const owner = groups.find((g) => g.models.some((m) => m.id === pinnedModel));
+            if (owner) {
+              activeProvider = owner.provider;
+              pinnedProvider = owner.provider;
+            }
+          }
+          console.log(
+            `${C.green}✓ Modelo ativo: ${activeModel ?? "auto (Meta-Harness)"}${pinnedProvider ? ` (${pinnedProvider.toUpperCase()})` : ""}${C.reset}\n`
+          );
         } else {
           const groups = listAvailableModels({ projectRoot });
-          const lines: string[] = [];
-          for (const g of groups) {
-            lines.push(`${C.sky}${g.displayName}${C.reset}: ${g.models.map((m) => m.id).join(", ")}`);
-          }
-          lines.push(`${C.gray}Para trocar: /model <id|auto>  ou  /trocar <auto|claude|codex|gemini>${C.reset}`);
-          drawCard("MODELOS DISPONÍVEIS", lines, C.cyan);
+          console.log(renderDevinModelsPanel(groups, activeProvider, activeModel));
           console.log("");
         }
         continue;
@@ -931,6 +1139,100 @@ export async function runUltronTui(
 
       if (trimmed.startsWith("/btw ")) {
         await executeModelTurn(trimmed.slice(5).trim(), { sidechain: true });
+        continue;
+      }
+
+      if (trimmed === "/budget" || trimmed.startsWith("/budget ")) {
+        const rawArg = trimmed.slice(7).trim();
+        const parts = rawArg ? rawArg.toLowerCase().split(/\s+/) : [];
+        if (parts.length === 0) {
+          const ctxUsed = estimateSessionContextTokens();
+          const ctxWin = getModelContextWindow(activeProvider, activeModel);
+          const lines: string[] = [
+            `${C.white}Modo na barra:${C.reset}  ${C.cyan}${meterMode}${C.reset} ${C.gray}(padrão: context = janela do modelo | budget = pacote | both = ambos)${C.reset}`,
+            `${C.white}Contexto ativo:${C.reset} ${formatContextWindowMeter(ctxUsed, ctxWin, 12)} ${C.gray}(${activeProvider.toUpperCase()} · ${activeModel ?? "auto"})${C.reset}`,
+            "",
+            `${C.bold}${C.white}Orçamento por provedor:${C.reset}`,
+          ];
+          for (const p of ["claude", "codex", "gemini"] as ProviderId[]) {
+            const star = p === activeProvider ? `${C.cyan}★${C.reset}` : " ";
+            const u = usedTokensByProvider[p];
+            const b = tokenBudgets[p];
+            lines.push(
+              `  ${star} ${C.sky}${p.toUpperCase().padEnd(7)}${C.reset} ${formatTokenBudgetMeter(u, b, 12)} ${C.gray}(${u.toLocaleString("pt-BR")} / ${b.toLocaleString("pt-BR")})${C.reset}`
+            );
+          }
+          lines.push("");
+          lines.push(
+            `${C.gray}Comandos: /budget <claude|codex|gemini> 1m  |  /budget 500k  |  /budget mode <both|budget|context>  |  /budget reset [prov|all]${C.reset}`
+          );
+          drawCard("ORÇAMENTO POR PROVEDOR & JANELA DE CONTEXTO (/BUDGET)", lines, C.cyan);
+          console.log("");
+          continue;
+        }
+
+        if (parts[0] === "mode") {
+          const nextMode = parts[1];
+          if (nextMode !== "both" && nextMode !== "budget" && nextMode !== "context") {
+            console.log(`${C.gold}Uso: /budget mode <both|budget|context>${C.reset}\n`);
+            continue;
+          }
+          meterMode = nextMode;
+          try {
+            saveUltronConfig({ meterMode }, { scope: "global", projectRoot });
+          } catch {
+            // Non-fatal
+          }
+          console.log(`${C.green}✓ Modo do medidor na barra alterado para: ${meterMode}.${C.reset}\n`);
+          continue;
+        }
+
+        if (parts[0] === "reset") {
+          const target = parts[1] ?? activeProvider;
+          if (target === "all") {
+            usedTokensByProvider.claude = 0;
+            usedTokensByProvider.codex = 0;
+            usedTokensByProvider.gemini = 0;
+            console.log(`${C.green}✓ Contadores visuais zerados para todos os provedores.${C.reset}\n`);
+            continue;
+          }
+          if (target === "claude" || target === "codex" || target === "gemini") {
+            usedTokensByProvider[target] = 0;
+            console.log(
+              `${C.green}✓ Contador visual de ${target.toUpperCase()} zerado (0 / ${tokenBudgets[target].toLocaleString("pt-BR")}).${C.reset}\n`
+            );
+            continue;
+          }
+          console.log(`${C.gold}Uso: /budget reset [claude|codex|gemini|all]${C.reset}\n`);
+          continue;
+        }
+
+        const isExplicitProv = parts[0] === "claude" || parts[0] === "codex" || parts[0] === "gemini";
+        const targetProv: ProviderId = isExplicitProv ? (parts[0] as ProviderId) : activeProvider;
+        const valToken = isExplicitProv ? (parts[1] ?? "") : parts[0];
+        const m = /^(\d+(?:[.,]\d+)?)\s*([km])?$/i.exec(valToken);
+        if (!m) {
+          console.log(
+            `${C.gold}Uso: /budget [claude|codex|gemini] <valor> (ex.: /budget claude 1m, /budget 500k, /budget mode both)${C.reset}\n`
+          );
+          continue;
+        }
+        const num = Number(m[1].replace(",", "."));
+        const mult = m[2]?.toLowerCase() === "m" ? 1_000_000 : m[2]?.toLowerCase() === "k" ? 1_000 : 1;
+        const parsedBudget = Math.round(num * mult);
+        if (!Number.isFinite(parsedBudget) || parsedBudget < 1000) {
+          console.log(`${C.gold}Informe um orçamento válido (mínimo 1k / 1000 tokens).${C.reset}\n`);
+          continue;
+        }
+        tokenBudgets[targetProv] = parsedBudget;
+        try {
+          saveUltronConfig({ tokenBudgets: { [targetProv]: parsedBudget } }, { scope: "global", projectRoot });
+        } catch {
+          // Non-fatal
+        }
+        console.log(
+          `${C.green}✓ Orçamento de ${targetProv.toUpperCase()} atualizado para ${parsedBudget.toLocaleString("pt-BR")} (${formatTokenBudgetMeter(usedTokensByProvider[targetProv], parsedBudget)}).${C.reset}\n`
+        );
         continue;
       }
 
@@ -1006,6 +1308,7 @@ export async function runUltronTui(
           }
           if (input.isTTY && output.isTTY) {
             rl.pause();
+            multilineInput.setSuspended(true);
             const picked = await runArrowSelect(
               "SESSÕES SALVAS (↑/↓ navegar · Enter retomar · Esc voltar)",
               list.map((s) => ({
@@ -1015,6 +1318,7 @@ export async function runUltronTui(
                 value: s.id,
               }))
             );
+            multilineInput.setSuspended(false);
             rl.resume();
             if (picked && loadSessionIntoTui(picked)) {
               drawCard(`SESSÃO RETOMADA · ${currentSessionId}`, [
@@ -1287,6 +1591,7 @@ export async function runUltronTui(
                 : `Erro após ${(rec.durationMs / 1000).toFixed(1)}s`
             );
             const icon = res.ok ? `${C.green}✓` : `${C.red}✕`;
+            playCompletionSound(res.ok ? "done" : "error", soundEnabled);
             console.log(
               `\n  ${icon} [Subagente ${subId} · ${subPlan.provider.toUpperCase()}] ${res.ok ? "concluído" : "falhou"} em ${(rec.durationMs / 1000).toFixed(1)}s — use /agents para inspecionar.${C.reset}`
             );
@@ -1303,6 +1608,7 @@ export async function runUltronTui(
         }
         if (input.isTTY && output.isTTY) {
           rl.pause();
+          multilineInput.setSuspended(true);
           while (true) {
             const items: ArrowSelectItem<string>[] = subagentOrder.map((id) => {
               const r = subagents.get(id)!;
@@ -1336,6 +1642,7 @@ export async function runUltronTui(
               console.log("");
             }
           }
+          multilineInput.setSuspended(false);
           rl.resume();
           continue;
         }
@@ -1424,6 +1731,7 @@ export async function runUltronTui(
     }
   } finally {
     process.off("SIGINT", handleSigint);
+    multilineInput.dispose();
     rl.close();
   }
 }

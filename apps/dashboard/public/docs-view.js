@@ -24,7 +24,7 @@ window.ULTRON_DOCS_SECTIONS = [
     subtitle: "TypeScript no Harness/CLI/Dashboard + Python zero-dependency nos servidores MCP.",
     html: `
       <pre class="docs-diagram">┌─────────────────────────────────────────────────────────────────────────┐
-│                    ULTRON DASHBOARD WEB (:4310)                         │
+│                    ULTRON DASHBOARD WEB (:4301)                         │
 │   Matriz ConPTY (1×1 · 1×2 · 2×2) · xterm.js · Favoritos & Projetos     │
 └───────────────────────────────┬─────────────────────────────────────────┘
                                 │ WebSocket (/ws/pty) + REST (/api/*)
@@ -164,7 +164,7 @@ ultron bridge install all</code></pre><button class="docs-copy-btn" data-copy="g
     subtitle: "Como extrair o máximo do Ultron na Web, na CLI e rodando múltiplas IAs juntas.",
     html: `
       <h4>A. Iniciando o Ultron Dashboard Web</h4>
-      <div class="docs-code-block"><pre><code>ultron ui --port 4310</code></pre><button class="docs-copy-btn" data-copy="ultron ui --port 4310">Copiar</button></div>
+      <div class="docs-code-block"><pre><code>ultron ui --port 4301</code></pre><button class="docs-copy-btn" data-copy="ultron ui --port 4301">Copiar</button></div>
       <ul>
         <li><strong>Multi-Repositório (Workspaces):</strong> use o seletor ao lado da logo <strong>Ultron</strong> na topbar para alternar entre projetos reais do disco (ou clique em <em>+ Adicionar Pasta / Repositório → Explorar</em>). Cada repositório mantém seu próprio <code>.ultron/memory.sqlite</code>, RAG e terminais vivos em segundo plano.</li>
         <li><strong>Matriz de terminais &amp; Reconexão pós-<code>F5</code>:</strong> alterne entre <code>1×1</code>, <code>1×2</code> e <code>2×2</code>. Acima de 4 terminais, novas abas são criadas automaticamente. Ao dar <code>F5</code>, abas, nomes personalizados e processos ConPTY vivos (<code>claude</code>, <code>codex</code>, <code>agy</code>) são reconectados automaticamente!</li>
@@ -197,7 +197,7 @@ ultron handoff --to codex --task "Implementar testes E2E de OAuth" --copy
 ultron sessions
 ultron resume</code></pre><button class="docs-copy-btn" data-copy="ultron sessions">Copiar</button></div>
 
-      <h4>D. CLI Interativa (<code>ultron</code> · v1.2.0) &amp; MCP Hub Multi-Provedor</h4>
+      <h4>D. CLI Interativa (<code>ultron</code>) &amp; MCP Hub Multi-Provedor</h4>
       <div class="docs-code-block"><pre><code># Abrir a TUI interativa estilo Claude Code / Devin CLI
 ultron
 
@@ -206,9 +206,10 @@ ultron mcp list
 ultron mcp test
 ultron mcp sync</code></pre><button class="docs-copy-btn" data-copy="ultron mcp list">Copiar</button></div>
       <ul>
-        <li><strong>Menu &amp; Produtividade:</strong> digite <code>/</code> ou <code>/menu</code> para abrir o menu categorizado com setas <code>↑</code>/<code>↓</code>; use <code>Tab</code> para completar comandos e <code>@arquivos</code>; setas <code>↑</code>/<code>↓</code> preservam o histórico persistente com DLP.</li>
-        <li><strong>Subagentes &amp; Sessões por setas:</strong> <code>/subagent &lt;tarefa&gt;</code> dispara tarefas em background; <code>/agents</code> e <code>/resume</code> abrem seletores interativos com <code>↑</code>/<code>↓</code> + <code>Enter</code>.</li>
-        <li><strong>Código, Diff &amp; Saúde:</strong> <code>/paste</code> (multi-linha), <code>/diff</code> colorido (+ resumo pós-turno), <code>/copy</code> / <code>/copy code</code>, <code>/usage</code> / <code>/quota</code> e <code>/status</code> (<code>/doctor</code>).</li>
+        <li><strong>Painel <code>/models</code> &amp; Medidor <code>/budget</code>:</strong> <code>/models</code> exibe preços de entrada/saída por 1M tokens com barra colorida de custo comparativo; o canto inferior direito exibe por padrão a <strong>janela de contexto do modelo ativo</strong> (<code>ctx 18.4k/200k 9%</code>), podendo alternar para orçamento por provedor com <code>/budget mode &lt;context|budget|both&gt;</code> e <code>/budget claude 1m</code>.</li>
+        <li><strong>Streaming ao vivo, Timeout &amp; Som:</strong> tool calls em tempo real no <strong>Claude e Gemini</strong>, timeout dinâmico deslizante (<code>/timeout &lt;min|auto&gt;</code>), alerta sonoro ao concluir (<code>/sound [on|off|test]</code>) e abertura rápida de URLs/pastas com <code>/open [n]</code>.</li>
+        <li><strong>Menu &amp; Produtividade:</strong> <code>Shift+Enter</code> quebra linha no Git Bash; colagens longas viram <code>[Pasted #1 · N linhas]</code>; <code>/</code> ou <code>/menu</code> abre o menu categorizado com setas <code>↑</code>/<code>↓</code>; <code>Tab</code> completa comandos e <code>@arquivos</code>; <code>↑</code>/<code>↓</code> preservam o histórico persistente com DLP.</li>
+        <li><strong>Subagentes, Diff &amp; Saúde:</strong> <code>/subagent &lt;tarefa&gt;</code>, seletores <code>↑</code>/<code>↓</code> em <code>/agents</code> e <code>/resume</code>, <code>/diff</code> colorido, <code>/copy</code> / <code>/copy code</code>, <code>/usage</code> / <code>/quota</code> e <code>/status</code> (<code>/doctor</code>).</li>
       </ul>
 
       <h4>E. Execução Direta, Modo Adaptativo (<code>auto</code>) &amp; Orquestração Paralela</h4>
@@ -230,6 +231,12 @@ ultron orchestrate --demo --judge</code></pre><button class="docs-copy-btn" data
     subtitle: "Monitoramento em tempo real nos terminais ConPTY com Handoff em 1 clique.",
     html: `
       <p>O <strong>Painel de Economia &amp; Quota Guard</strong> (pílula <code>⚡ tok economizados</code> na topbar) acompanha o consumo estimado e os tokens poupados pelo Meta-Harness (<code>ultron_compact_brief</code>, seleção de <code>Haiku</code>/<code>Sonnet</code> via <code>ultron claude</code> e delegações via <code>ultron_delegate</code>).</p>
+      <h4>Medidor de Contexto, Orçamento por Provedor (<code>/budget</code>) &amp; Comparativo de Custos (<code>/models</code>)</h4>
+      <ul>
+        <li><strong>Janela de contexto (padrão na CLI):</strong> acompanha em tempo real o uso da sessão frente ao limite do modelo ativo (<code>200k</code> Claude, <code>256k/400k</code> Codex, <code>1M</code> Gemini) com cores semânticas (ciano/verde <code>&lt;60%</code>, dourado <code>60%–84%</code>, vermelho <code>&ge;85%</code>).</li>
+        <li><strong>Orçamento por provedor (configurável):</strong> defina pacotes independentes com <code>/budget claude 1m</code>, <code>/budget codex 500k</code> ou <code>/budget gemini 2m</code> e alterne a exibição na barra via <code>/budget mode &lt;context|budget|both&gt;</code>.</li>
+        <li><strong>Comparativo visual em <code>/models</code>:</strong> mostra preço de entrada/saída por 1M tokens, barra colorida de custo relativo e percentual (<code>mais barato</code> / <code>mais caro</code>) frente ao modelo selecionado.</li>
+      </ul>
       <h4>Detecção Automática de Quota no ConPTY (Modo Assistido)</h4>
       <ul>
         <li><strong>Zero falsos positivos:</strong> o <code>pty-manager</code> rastreia qual CLI de IA está ativa em cada painel (<code>claude</code>, <code>codex</code> ou <code>agy</code>) — comandos normais no Git Bash nunca disparam alerta.</li>
@@ -311,7 +318,10 @@ ultron search "arquitetura"      # Busca decisões, tarefas e checkpoints</code>
           <tr><td><code>Ctrl + \`</code></td><td>Alterna entre Terminal Web e Workspace</td></tr>
           <tr><td><strong>Duplo clique</strong> no nome</td><td>Renomeia terminal ou sessão inline</td></tr>
           <tr><td><code>Tab</code> (na CLI)</td><td>Autocomplete para comandos <code>/slash</code> e menções <code>@arquivo</code></td></tr>
+          <tr><td><code>Shift + Enter</code> / <code>Ctrl + J</code> (na CLI)</td><td>Quebra de linha real no Git Bash; colagens longas colapsam em <code>[Pasted #1 · N linhas]</code></td></tr>
           <tr><td><code>↑</code> / <code>↓</code> (na CLI)</td><td>Histórico persistente com DLP e navegação em <code>/menu</code>, <code>/agents</code> e <code>/resume</code></td></tr>
+          <tr><td><code>/models</code> · <code>/budget</code> (na CLI)</td><td>Comparativo de custos por 1M tokens e medidor de contexto/orçamento no canto direito</td></tr>
+          <tr><td><code>/open [n]</code> · <code>/sound</code> · <code>/timeout</code></td><td>Abre links/pastas da resposta, controla alerta sonoro e ajusta timeout dinâmico</td></tr>
           <tr><td><code>Esc</code></td><td>Fecha modais, menus ou cancela edição inline</td></tr>
           <tr><td><code>Ctrl + C</code> (2× na CLI)</td><td>Pede confirmação antes de sair do chat interativo</td></tr>
         </tbody>
@@ -336,7 +346,7 @@ ultron search "arquitetura"      # Busca decisões, tarefas e checkpoints</code>
       <ul>
         <li><strong>Multi-Provider Harness &amp; Pré-decisão Meta-Harness:</strong> Claude (<code>opus</code>/<code>sonnet</code>/<code>haiku</code>), ChatGPT/Codex e Gemini/Antigravity (<code>agy</code>), escolha prévia de provedor/tier/esforço, mapeamento de permissões por <code>autonomyMode</code> e fallback automático.</li>
         <li><strong>Ultron MCP Hub &amp; Dual MCP Global:</strong> <code>ultron-memory-rag</code> e <code>ultron-meta-harness</code> com <code>cwd</code> dinâmico + descoberta/teste/sync de MCPs externos (<code>stdio</code> e <code>HTTP</code>/<code>SSE</code> rodando, ex: Minerva) e concorrência SQLite <code>WAL</code>.</li>
-        <li><strong>CLI Interativa estilo Claude Code / Devin CLI:</strong> banner Orbital Core, spinner ao vivo, streaming de tool calls do Claude, Markdown com syntax highlighting e tabelas alinhadas, autocomplete <code>Tab</code>, histórico persistente DLP, <code>/paste</code>, <code>/subagent</code> + navegação <code>↑</code>/<code>↓</code> em <code>/agents</code>, <code>/resume</code> e <code>/menu</code>, <code>/diff</code> colorido, <code>/copy</code>, <code>/usage</code> e <code>/status</code>.</li>
+        <li><strong>CLI Interativa estilo Claude Code / Devin CLI:</strong> banner Orbital Core, spinner ao vivo, streaming de tool calls (Claude e Gemini), painel <code>/models</code> com comparativo de custos, medidor de janela de contexto &amp; orçamento por provedor (<code>/budget</code>), <code>Shift+Enter</code> + Bracketed Paste, timeout dinâmico (<code>/timeout</code>), alerta sonoro (<code>/sound</code>), hyperlinks OSC 8 + <code>/open</code>, Markdown com syntax highlighting e tabelas alinhadas, autocomplete <code>Tab</code>, histórico persistente DLP, <code>/subagent</code> + navegação <code>↑</code>/<code>↓</code>, <code>/diff</code> colorido, <code>/copy</code>, <code>/usage</code> e <code>/status</code>.</li>
         <li><strong>Dashboard Web ConPTY:</strong> matriz <code>1×1</code>/<code>1×2</code>/<code>2×2</code>, reconexão pós-<code>F5</code>, Broadcast Mode, Seletor Multi-Repositório, Favoritos/Projetos, Economia &amp; Quota Guard Ao Vivo, e rotas SPA em tela inteira <code>/settings</code> e <code>/docs</code>.</li>
         <li><strong>Orquestração &amp; Inteligência:</strong> DAG paralelo em Git Worktrees, Quality Gate N1–N3, DLP Secret Scanner, RAG Híbrido e Modo Adaptativo (<code>auto</code>).</li>
       </ul>

@@ -76,7 +76,7 @@ function copyToClipboard(text: string): boolean {
 
 function printHelp(): void {
   console.log(`
-Ultron CLI v1.2.1 — Multi-Provider AI Harness & MCP Memory
+Ultron CLI v1.3.0 — Multi-Provider AI Harness & MCP Memory
 
 Comandos:
   ultron "<sua instrução>" [--direct | --chat] [--provider claude|codex|gemini] [--model <id>] [--context]
@@ -160,7 +160,7 @@ Comandos:
   ultron tui
       Abre a TUI interativa (estilo Claude/Devin CLI) com feed de comandos ao vivo e navegação entre subagentes.
 
-  ultron ui [--port 4310]
+  ultron ui [--port 4301]
       Inicia o Ultron Dashboard Web local (by AuronForge v0.4.0) consumindo o mesmo núcleo.
 `);
 }
@@ -963,7 +963,7 @@ async function main(): Promise<void> {
     }
 
     case "ui": {
-      const port = typeof flags.port === "string" ? Number(flags.port) : 4310;
+      const port = typeof flags.port === "string" ? Number(flags.port) : 4301;
       startDashboardServer({ projectRoot, port });
       break;
     }

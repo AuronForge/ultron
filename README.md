@@ -1,49 +1,50 @@
 # Ultron
 
-> **Multi-Provider AI Harness, Orchestrator, Dual MCP Memory/Meta-Harness, Live Quota Guard & Local ConPTY Dashboard**
-> *by AuronForge · Orbital Core*
->
-> Unifique suas assinaturas de IA (**Claude**, **ChatGPT/Codex** e **Gemini/Antigravity**) em um único contexto compartilhado, com roteamento inteligente calibrado por telemetria, economia de tokens, subagentes paralelos isolados em Git Worktrees, guardrails DLP e Dashboard Web local com matriz de terminais ConPTY reais.
+![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)
+![Node.js](https://img.shields.io/badge/Node.js-22.x%2B-339933?logo=nodedotjs&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
+![MCP](https://img.shields.io/badge/Protocol-MCP%20stdio%20%2B%20HTTP%2FSSE-6E40C9)
+[![CI Quality](https://github.com/AuronForge/ultron/actions/workflows/ci-quality.yml/badge.svg?branch=develop)](https://github.com/AuronForge/ultron/actions/workflows/ci-quality.yml)
+[![Release](https://img.shields.io/badge/Release-v1.3.0-00A6E2)](./CHANGELOG.md)
+[![Tests](https://img.shields.io/badge/Tests-37%20passing-10B981)](#testes--qualidade)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
 
-[![Release](https://img.shields.io/badge/release-v1.2.1-00A6E2)](./CHANGELOG.md)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![MCP](https://img.shields.io/badge/Protocol-MCP%20stdio%20%2B%20HTTP%2FSSE-6E40C9)](https://modelcontextprotocol.io/)
-[![Tests](https://img.shields.io/badge/Tests-33%20passing-10B981)](#testes--qualidade)
-[![SemVer](https://img.shields.io/badge/SemVer-2.0.0-171E26)](./CONTRIBUTING.md)
+**Multi-Provider AI Harness, Orchestrator, Dual MCP Memory/Meta-Harness, Live Quota Guard & Local ConPTY Dashboard** (*by AuronForge · Orbital Core*).  
+Unifique suas assinaturas de IA (**Claude**, **ChatGPT/Codex** e **Gemini/Antigravity**) em um único contexto compartilhado, com roteamento inteligente calibrado por telemetria, economia de tokens, subagentes paralelos isolados em Git Worktrees, guardrails DLP e Dashboard Web local com terminais ConPTY reais.
 
 ---
 
-## Por que o Ultron existe?
+## 🎯 Sobre o Projeto
 
 Quem desenvolve com múltiplas assinaturas de IA enfrenta duas dores recorrentes:
 1. **Perda de contexto ao atingir limites de tokens/quota:** começar um projeto em um provedor e precisar migrar manualmente histórico, decisões e arquivos para outro provedor.
 2. **Escolha, economia de tokens e validação de modelos:** decidir qual modelo usar em cada tarefa, paralelizar trabalho entre assinaturas sem conflitos de arquivo e validar objetivamente a qualidade das entregas.
 
-O **Ultron** resolve essas dores mantendo o estado do projeto em **dois servidores MCP locais (`ultron-memory-rag` + `ultron-meta-harness`)**, acoplados a um **Harness** com roteamento auto-calibrado, **DLP local**, **RAG híbrido**, **Git Worktrees isoladas**, **Quality Gate em 3 níveis**, **Quota Guard ao vivo** e **Dashboard Web local**.
+O **Ultron** resolve essas dores mantendo o estado do projeto em **dois servidores MCP locais (`ultron-memory-rag` + `ultron-meta-harness`)**, acoplados a um **Harness** multi-provedor com:
+
+- 🧠 **Pré-decisão Meta-Harness & Economia de Tokens** — avalia provedor, tier de modelo (`fast`/`balanced`/`flagship`), esforço (`low`/`medium`/`high`), modo (`direct`/`conversational`) e timeout dinâmico antes de cada turno.
+- 🔌 **Ultron MCP Hub (`stdio` + `HTTP`/`SSE`)** — descobre, testa, invoca e sincroniza servidores MCP (incluindo servidores já em execução, como Minerva/Alexandria) entre Claude, Codex e Gemini, mesmo sem o servidor web rodando.
+- 💻 **CLI Interativa estilo Claude Code / Devin CLI (`ultron`)** — streaming ao vivo de tool calls (Claude e Gemini), painel `/models` com preços e barra de custo comparativa, medidor de janela de contexto/orçamento no canto direito (`/budget`), `Shift+Enter` multi-linha, Bracketed Paste, hyperlinks OSC 8 + `/open [n]`, `/diff` colorido, alerta sonoro `/sound` e subagentes em background (`/subagent`).
+- 🖥️ **Dashboard Web Local (`ultron ui`)** — matriz Multi-Terminal ConPTY real (`1×1`, `1×2`, `2×2`), seletor Multi-Repositório, reconexão pós-`F5`, Broadcast Mode, Favoritos/Projetos, Quota Guard Ao Vivo com Handoff em 1 clique e rotas SPA `/docs` e `/settings`.
+- 🛡️ **Guardrails & Quality Gate (N1 + N2 + N3)** — DLP Secret Scanner (9 regras em TS e Python), bloqueio de `.env`/chaves, Git Worktrees isoladas e Cross-Model Judge.
+- 🗄️ **Memória Multi-Dia & RAG Híbrido** — SQLite `WAL` + FTS5 + vetores TF-IDF (RRF) com compactação híbrida anti-*context rot*.
 
 ---
 
-## Principais Recursos
+## 🚀 Tecnologias
 
-- **Ultron MCP Hub (`ultron mcp list|test|sync|add|remove|call`):** descobre automaticamente servidores MCP (`stdio` e servidores **`HTTP`/`SSE` já em execução**, como Minerva/Alexandria) em `.mcp.json`, `~/.ultron/mcp.json`, Claude, Codex e Gemini/Antigravity, testa conectividade ao vivo, invoca tools diretamente e **sincroniza MCPs entre os 3 provedores** (`ultron mcp sync`) — funcionando com ou sem o servidor web rodando (SQLite `WAL`).
-- **CLI Interativa estilo Claude Code / Devin CLI (`ultron`):**
-  - Banner **Orbital Core `v1.2.0`**, **spinner animado ao vivo**, **streaming de tool calls do Claude** (`● WebFetch(...)`, `● minerva · ...`), título dinâmico na aba do terminal (OSC 0) e rodapé com tokens estimados, tools usadas e badge `⚡ economia Meta-Harness`.
-  - Renderização nativa de **Markdown com syntax highlighting**, checkboxes (`☑`/`☐`), listas numeradas, tabelas Unicode com word-wrap, **`/diff` colorido** (+ resumo automático pós-turno) e **`/copy` / `/copy code`**.
-  - **Autocomplete `Tab`** (`/slash` e `@arquivos`), **histórico persistente com DLP** (`↑`/`↓`), **entrada multi-linha** (`\` e `/paste`), **menu interativo (`/menu` / `/`)**, painel **`/status` (`/doctor`)**, **`/usage` & `/quota`** e **subagentes em background (`/subagent`) com navegação por setas `↑`/`↓` (`/agents` e `/resume`)**.
-- **Pré-decisão Meta-Harness & Permissões por `autonomyMode`:** antes de cada turno, avalia provedor (pulando alertas ativos do Quota Guard), tier de modelo (`fast`/`balanced`/`flagship`), esforço (`--effort low|medium|high`) e modo (`direct`/`conversational`), mapeando automaticamente `safe` / `assisted` / `autonomous` para as flags de permissão do Claude, Codex e Gemini.
-- **Dual MCP Servers Globais (`ultron bridge install all`):** registra `ultron-memory-rag` e `ultron-meta-harness` globalmente com `cwd` dinâmico no **Claude CLI (`--scope user`)**, **ChatGPT/Codex CLI** e **Gemini/Antigravity CLI (`agy`)** — funcionando automaticamente em qualquer repositório, mesmo sem abrir a interface web.
-- **Dashboard Web Local (`ultron ui`):** interface dark mode **Orbital Core (by AuronForge `v1.2.0`)** em `http://127.0.0.1:4310`, com:
-  - **Seletor Multi-Repositório** (explorador visual de pastas + memória isolada por repo + terminais vivos em segundo plano).
-  - **Matriz Multi-Terminal ConPTY real** (`node-pty` + WebSocket + `xterm.js` + Git Bash) em `1×1`, `1×2` e `2×2`, com auto-abas, renomeação inline, confirmação ao fechar, **reconexão automática pós-`F5`**, **sidebar redimensionável** e **Broadcast Mode**.
-  - **Painel de Economia de Tokens & Quota Guard Ao Vivo:** ledger de economia (`Haiku`, `ultron_compact_brief`, `ultron_delegate`), detecção em tempo real de limite no ConPTY (zero falsos positivos) e **Handoff em 1 clique**.
-  - **Favoritos & Projetos**, menu **Ações rápidas**, e rotas SPA em tela inteira **`/settings`** (menu lateral vertical) e **`/docs`** (Documentação interativa com 10 seções).
-- **Memória Multi-Dia & RAG Híbrido (`services/memory-rag`):** SQLite `WAL` + FTS5 + vetores TF-IDF (RRF), compactação híbrida anti-*context rot* e sanitização **DLP Secret Scanner** (9 regras idênticas em TS e Python).
-- **Orquestrador Paralelo & Quality Gate (N1 + N2 + N3):** execução DAG em `git worktree` isoladas, Cross-Model Judge, calibração automática do `TaskRouter` e **Modo Conversacional Adaptativo (`interactionStyle = "auto"`)**.
+- **TypeScript 5.8 + Node.js 22+**: Monorepo npm Workspaces (`@ultron/shared`, `@ultron/harness`, `@ultron/cli`, `@ultron/dashboard`)
+- **Python 3.10+ (stdlib zero-dependency)**: Servidores MCP `ultron-memory-rag` e `ultron-meta-harness` (JSON-RPC 2.0)
+- **SQLite `WAL` + FTS5 + TF-IDF (RRF)**: Memória compartilhada, RAG híbrido e telemetria local
+- **node-pty (ConPTY) + WebSocket + xterm.js**: Terminais Git Bash reais embarcados no Dashboard Web
+- **Model Context Protocol (MCP)**: Integração nativa `stdio` e `HTTP`/`SSE` com Claude CLI, Codex CLI e Antigravity CLI (`agy`)
+- **GitHub Actions (GitFlow 4 ambientes)**: Esteira automatizada de Quality Gates e GitHub Releases
 
 ---
 
-## Pré-requisitos
+## ⚙️ Instalação e Execução
+
+### Pré-requisitos
 
 | Ferramenta | Versão mínima | Necessário para |
 | :--- | :---: | :--- |
@@ -51,15 +52,10 @@ O **Ultron** resolve essas dores mantendo o estado do projeto em **dois servidor
 | **Node.js** | `22.x+` | CLI `ultron`, Dashboard Web (`ultron ui`), `ultron bridge` e `ultron_delegate` |
 | **Git (+ Git Bash)** | `2.30+` | Worktrees isoladas, detecção de branch e **terminal recomendado no Windows** |
 
-> **Recomendação no Windows:** use o **Git Bash** (já incluso no Git for Windows) para rodar os comandos `ultron`, `npm`, `claude`, `codex` e `agy` diretamente sem `.cmd`, com cores ANSI completas e autocomplete POSIX. Caso rode no PowerShell ou CMD, o Ultron exibirá um aviso sugerindo o Git Bash.
+> **Recomendação no Windows:** use o **Git Bash** (incluso no Git for Windows) para rodar `ultron`, `npm`, `claude`, `codex` e `agy` diretamente sem `.cmd`, com cores ANSI completas e `Shift+Enter` multi-linha. Caso rode no PowerShell ou CMD, o Ultron exibirá um aviso sugerindo o Git Bash.
 
----
+### 1. Instalação Completa (CLI + Dashboard Web + MCPs Globais)
 
-## Instalação
-
-### 1. Instalação Completa (CLI + Dashboard Web + MCPs)
-
-#### Git Bash (Windows — Recomendado) / macOS / Linux
 ```bash
 # 1. Clonar o repositório
 git clone https://github.com/AuronForge/ultron.git
@@ -81,13 +77,13 @@ ultron bridge status
 
 ### 2. Instalação Leve — Apenas os MCPs (Sem Interface Web / Apenas Python)
 
-Se você (ou um colega) quiser usar **somente os servidores MCP** diretamente no Claude, ChatGPT/Codex, Gemini/Antigravity (`agy`), Cursor ou VS Code **sem instalar Node.js**:
+Se você quiser usar **somente os servidores MCP** diretamente no Claude, ChatGPT/Codex, Gemini/Antigravity (`agy`), Cursor ou VS Code **sem instalar Node.js**:
 
 ```bash
 git clone https://github.com/AuronForge/ultron.git
 ```
 
-Depois, registre os 2 servidores MCP (com `cwd` dinâmico — funciona automaticamente em qualquer projeto) na CLI que você usa, substituindo `/caminho/para/ultron` pelo caminho onde clonou o repositório:
+Depois, registre os 2 servidores MCP (substituindo `/caminho/para/ultron` pelo caminho onde clonou o repositório):
 
 #### Claude CLI (`--scope user`)
 ```bash
@@ -130,9 +126,7 @@ agy mcp add \
 
 > Veja também a configuração em JSON (`.mcp.json`) para **Cursor** e **VS Code** e o catálogo completo de tools em [docs/mcp-standalone.md](./docs/mcp-standalone.md).
 
----
-
-## Configuração de Provedores (OAuth ou Variáveis de Ambiente)
+### 3. Configuração de Provedores (OAuth ou Variáveis de Ambiente)
 
 Nenhuma chave fica gravada no código. Autentique usando suas assinaturas via **OAuth da CLI oficial** ou configure **Variáveis de Ambiente**:
 
@@ -149,31 +143,22 @@ ultron auth setup    # Assistente interativo de configuração
 ultron models        # Lista apenas os modelos disponíveis nos provedores ativos
 ```
 
+### 4. Como Atualizar o Ultron
+
+Atualizar o Ultron **preserva 100% dos seus dados locais** (`.ultron/memory.sqlite`, `.ultron/telemetry.sqlite`, `~/.ultron/config.json` e `~/.ultron/workspaces.json`):
+
+```bash
+cd /caminho/para/ultron
+git checkout main && git pull origin main --tags
+NODE_OPTIONS=--use-system-ca npm install && npm run build
+ultron bridge install all
+```
+
 ---
 
-## Como Usar
+## 💻 Como Usar
 
-### A. Dashboard Web (`ultron ui`)
-```bash
-ultron ui --port 4310
-```
-Acesse **http://127.0.0.1:4310**:
-- **Multi-Repositório:** clique no seletor ao lado da logo **Ultron** → `+ Adicionar Pasta / Repositório` → **Explorar** para alternar entre seus projetos reais do disco.
-- **Terminais ConPTY:** abra terminais lado a lado (`1×1`, `1×2`, `2×2`), rode `claude`, `codex`, `agy` ou `ultron` nativamente, renomeie com duplo clique e dê `F5` sem perder sessões abertas.
-- **Quota Guard & Economia:** clique na pílula `⚡ tok economizados` para acompanhar economia ou usar **Handoff em 1 clique** quando um provedor atingir limite.
-- **Organização:** fixe chats em **★ Favoritos**, agrupe em **Projetos** e use **`⚡ Ações rápidas ▾`** ou **Broadcast Mode**.
-
-### B. Economizando Tokens com `ultron claude`
-```bash
-# Tarefa simples -> escolhe Haiku automaticamente + 2 MCPs + contexto compacto DLP
-ultron claude "corrigir typo no README"
-
-# Sessão interativa padrão com Meta-Harness + 2 MCPs conectados
-ultron claude
-```
-Dentro do Claude CLI, digite **`/mcp`** para confirmar `ultron-memory-rag` e `ultron-meta-harness` conectados.
-
-### C. CLI Interativa (`ultron`), MCP Hub & Orquestração
+### A. CLI Interativa (`ultron`) & MCP Hub
 ```bash
 # Abrir a TUI interativa estilo Claude Code / Devin CLI
 ultron
@@ -183,21 +168,26 @@ ultron mcp list
 ultron mcp test
 ultron mcp sync                        # replica MCPs (ex: Minerva) para Claude, Codex e Gemini
 ultron mcp add meu-srv --url http://localhost:8080/mcp
+```
 
-# Modo adaptativo (padrão): pedidos objetivos vão direto; pedidos abertos fazem 1–3 perguntas antes
-ultron "Qual o comando git para desfazer o último commit?"
-ultron "Crie uma mensagem de natal para a minha esposa"
+Dentro da TUI interativa:
+- **`/models`** — lista todos os modelos com **preços de entrada/saída por 1M tokens**, barra visual colorida e comparativo relativo (`mais barato` / `mais caro`) frente ao modelo selecionado.
+- **`/budget`** — mostra o medidor no canto inferior direito da barra de status: por padrão exibe a **janela de contexto do modelo ativo** (`ctx 18.4k/200k 9% █░░░░░░░`), e pode ser alternado para orçamento por provedor (`/budget mode budget` ou `/budget mode both`, configurando limites com `/budget claude 1m`, `/budget codex 500k`, `/budget gemini 2m`).
+- **`Shift+Enter` / Bracketed Paste** — quebra de linha real no Git Bash e colagem multi-linha compacta (`[Pasted #1 · N linhas]`).
+- **`/timeout <min|auto>` & `/sound [on|off|test]`** — ajusta timeout dinâmico sensível à atividade e alerta sonoro ao concluir respostas.
+- **`/open [n]`** — abre no navegador/Explorer qualquer URL ou pasta citada na última resposta.
+- **`/` (`/menu`), `/status`, `/diff`, `/copy`, `/subagent`, `/agents`, `/resume`** — menu interativo com setas `↑`/`↓`, diff colorido e subagentes em background.
 
-# Alterar estilo manualmente (auto | direct | conversational)
-ultron config set interaction auto
+### B. Dashboard Web (`ultron ui`)
+```bash
+ultron ui --port 4301
+```
+Acesse **http://127.0.0.1:4301** para usar o Seletor Multi-Repositório, Matriz ConPTY (`1×1`, `1×2`, `2×2`) com reconexão pós-`F5`, Broadcast Mode, Favoritos & Projetos, Painel de Economia & Quota Guard com Handoff em 1 clique e as rotas SPA em tela inteira **`/docs`** e **`/settings`**.
 
-# Indexar RAG híbrido e pesquisar código/memória
-ultron index
-ultron rag "autenticação oauth"
-
-# Sessões multi-dia (auto-save + compactação híbrida)
-ultron sessions
-ultron resume
+### C. Launcher Econômico (`ultron claude`) & Orquestração Paralela
+```bash
+# Tarefa simples -> escolhe Haiku automaticamente + 2 MCPs + contexto compacto DLP
+ultron claude "corrigir typo no README"
 
 # Handoff sanitizado (DLP) para continuar em outro provedor
 ultron checkpoint "Auth OAuth concluída" --provider claude --next "Criar testes no Codex"
@@ -207,40 +197,20 @@ ultron handoff --to codex --task "Criar testes de OAuth" --copy
 ultron orchestrate --demo --judge
 ```
 
-> Guia completo de fluxos do dia a dia em [docs/usage-guide.md](./docs/usage-guide.md).
-
 ---
 
-## Como Atualizar o Ultron
+## 📖 Scripts Úteis
 
-Atualizar o Ultron **preserva 100% dos seus dados locais** (`.ultron/memory.sqlite`, `.ultron/telemetry.sqlite`, `~/.ultron/config.json` e `~/.ultron/workspaces.json`).
+### Build & Qualidade
+- `npm run build` → compila todos os 4 workspaces (`shared`, `harness`, `dashboard`, `cli`).
+- `npm run lint:js` → verifica sintaxe dos scripts client-side do Dashboard Web.
+- `npm run ci:check` → executa o Quality Gate local completo (DLP secrets + versões + lint JS + build + testes TS + Smoke Test E2E).
+- `npm run ci:commits` → valida padrão de branch e Semantic Commits.
+- `npm run ci:versions:strict` → valida sincronia dos 5 `package.json` + presença da versão no `CHANGELOG.md`.
 
-#### Git Bash (Windows — Recomendado) / macOS / Linux
+### 🧪 Testes & Qualidade
 ```bash
-# 1. Ir para a pasta onde você clonou o Ultron
-cd /d/workspace/git/projetos/Ultron   # ajuste para o seu caminho
-
-# 2. Baixar a última release estável (main) ou novidades (develop)
-git checkout main
-git pull origin main --tags
-
-# 3. Atualizar dependências e recompilar os workspaces
-NODE_OPTIONS=--use-system-ca npm install
-npm run build
-
-# 4. Atualizar registro global dos MCPs (caso novas tools/servidores tenham sido adicionados)
-ultron bridge install all
-ultron bridge status
-```
-
-> **Dica:** se o `ultron ui` estiver rodando durante a atualização, encerre o processo (`Ctrl + C`) e inicie novamente com `ultron ui` após o `npm run build` para carregar o novo servidor.
-
----
-
-## Testes & Qualidade
-
-```bash
-# Testes unitários TypeScript (@ultron/shared + @ultron/harness + @ultron/cli — 26 testes)
+# Testes unitários TypeScript (@ultron/shared + @ultron/harness + @ultron/cli — 30 testes)
 npm test
 
 # Testes unitários Python — Servidor MCP & RAG Híbrido (4 testes)
@@ -252,38 +222,98 @@ PYTHONPATH="$PWD/services/evaluator-meta" python -m unittest discover -s service
 
 ---
 
-## Estrutura do Monorepo
+## 📁 Estrutura do Monorepo
 
 ```text
 Ultron/
+├── .github/
+│   ├── workflows/           # Esteira GitFlow 4 ambientes (ci-dev, ci-quality, ci-staging, cd-production)
+│   └── pull_request_template.md
 ├── apps/
-│   └── dashboard/           # TypeScript + ConPTY + xterm.js — Dashboard Web local (:4310)
+│   └── dashboard/           # TypeScript + ConPTY + xterm.js — Dashboard Web local (:4301)
 ├── packages/
-│   ├── shared/              # Contratos TypeScript (DAG, Score, Guardrails) e DLP Secret Scanner
-│   ├── harness/             # Router, Ambiguity, Guardrails, Providers, Models, Sessions, Worktrees, Orchestrator
-│   └── cli/                 # CLI principal (`ultron`), TUI Devin-style e Bridge installer
+│   ├── shared/              # Contratos TypeScript (DAG, Score, Guardrails, Pricing) e DLP Secret Scanner
+│   ├── harness/             # Router, Pre-Router, MCP Hub, Guardrails, Providers, Models, Sessions, Worktrees, Orchestrator
+│   └── cli/                 # CLI principal (`ultron`), TUI Claude/Devin-style e Bridge installer
 ├── services/
-│   ├── memory-rag/          # Python stdlib — MCP `ultron-memory-rag` (SQLite FTS5 + RAG Híbrido + DLP)
+│   ├── memory-rag/          # Python stdlib — MCP `ultron-memory-rag` (SQLite WAL + FTS5 + RAG Híbrido + DLP)
 │   └── evaluator-meta/      # Python stdlib — MCP `ultron-meta-harness` (Quality Gate + Telemetria + Quota Ledger)
+├── scripts/
+│   └── ci/                  # Scripts reutilizáveis dos Quality Gates (commits, secrets, versions, smoke E2E, release notes)
 ├── docs/                    # Documentação técnica, Roadmap e Planilha de Acompanhamento (.xlsx)
 ├── CHANGELOG.md             # Histórico de releases (Keep a Changelog + SemVer 2.0.0)
-├── CONTRIBUTING.md          # Padrão de Semantic Commits, SemVer e Git Flow
+├── CONTRIBUTING.md          # Guia de Contribuição, Semantic Commits, SemVer e Git Flow
+├── LICENSE                  # Licença Apache 2.0
 └── package.json             # Workspaces npm (packages/* + apps/*)
 ```
 
 ---
 
-## Documentação Completa
+## 🔄 Integração Contínua (CI/CD)
+
+A esteira em `.github/workflows/` implementa **GitFlow em 4 ambientes** com Quality Gates obrigatórios e abertura automática de Pull Requests:
+
+| Ambiente | Branch / Trigger | Workflow | O que valida |
+| :--- | :--- | :--- | :--- |
+| **Desenvolvimento** | `feature/*`, `fix/*`, `docs/*` | [`ci-dev.yml`](.github/workflows/ci-dev.yml) | Semantic Commits, DLP Secret Scanner, versões, build TS, lint JS, testes TS + Python e **Auto-PR → `develop`** |
+| **Quality** | `develop` | [`ci-quality.yml`](.github/workflows/ci-quality.yml) | Matriz `ubuntu-latest` + `windows-latest` + **Smoke Test E2E** da CLI e dos 2 MCPs via JSON-RPC 2.0 |
+| **Homologação** | `release/*` | [`ci-staging.yml`](.github/workflows/ci-staging.yml) | Tudo de Quality + **Strict SemVer & Anti-Overlap Tag Guard**, `npm audit`, `npm pack` e **Auto-PR → `main`** |
+| **Produção** | `main` e tags `v*.*.*` | [`cd-production.yml`](.github/workflows/cd-production.yml) | Quality Gate multi-SO + **GitHub Release automatizado** com notas do `CHANGELOG.md` e tarballs anexados |
+
+---
+
+## 📄 Convenção de Commits
+
+Este projeto segue **Conventional / Semantic Commits** e **SemVer 2.0.0**:
+
+- `feat(cli): adicionar painel /models estilo Devin com comparativo de custos`
+- `fix(harness): tratar ENAMETOOLONG em prompts longos no Windows`
+- `docs(readme): padronizar estrutura e atualizar guia de uso`
+- `ci(workflows): adicionar smoke test E2E dos servidores MCP`
+
+---
+
+## 📚 Documentação Completa
 
 | Documento | Conteúdo |
 | :--- | :--- |
-| [docs/usage-guide.md](./docs/usage-guide.md) | **Guia Prático de Uso:** fluxos do dia a dia na Web, CLI, `ultron claude`, Favoritos, Projetos, Multi-Repo e Quota Guard. |
+| [docs/usage-guide.md](./docs/usage-guide.md) | **Guia Prático de Uso:** fluxos do dia a dia na Web, CLI, `/models`, `/budget`, `ultron claude`, Favoritos, Projetos e Quota Guard. |
+| [docs/cli-reference.md](./docs/cli-reference.md) | **Referência da CLI `ultron`:** todos os comandos, slash commands da TUI, flags e exemplos em Git Bash. |
 | [docs/mcp-standalone.md](./docs/mcp-standalone.md) | **Usando Apenas os MCPs (sem Interface Web):** instalação global/manual para Claude, Codex, Gemini (`agy`) e IDEs. |
 | [docs/dashboard.md](./docs/dashboard.md) | Guia do Dashboard Web (`ultron ui`), endpoints REST/WebSocket e tokens Orbital Core. |
-| [docs/cli-reference.md](./docs/cli-reference.md) | Referência completa de todos os comandos da CLI `ultron`, flags e exemplos. |
 | [docs/architecture.md](./docs/architecture.md) | Arquitetura poliglota, diagramas Mermaid, protocolo MCP, RAG híbrido e Quality Gate. |
 | [docs/guardrails.md](./docs/guardrails.md) | Os 5 pilares de guardrails, modos de autonomia, DLP e circuit breakers. |
-| [docs/roadmap.md](./docs/roadmap.md) | Roadmap completo do produto e próximos ciclos (`v1.1.0` → `v2.0.0`). |
-| [docs/ultron-roadmap-tracker.xlsx](./docs/ultron-roadmap-tracker.xlsx) | Planilha Excel de acompanhamento com fórmulas dinâmicas de KPIs. |
+| [docs/roadmap.md](./docs/roadmap.md) | Roadmap completo do produto e próximos ciclos planejados. |
 | [CHANGELOG.md](./CHANGELOG.md) | Registro oficial de releases (`v1.0.0`+). |
-| [CONTRIBUTING.md](./CONTRIBUTING.md) | Regras de Semantic Commits, SemVer 2.0.0 e fluxo de branches. |
+| [CONTRIBUTING.md](./CONTRIBUTING.md) | Regras de Semantic Commits, SemVer 2.0.0, Quality Gates e fluxo de branches. |
+
+---
+
+## 📜 Licença
+
+Este projeto está licenciado sob a [Licença Apache 2.0](./LICENSE).
+
+---
+
+## 🤝 Contribuições
+
+Para contribuir com o **Ultron**:
+
+1. Crie sua branch a partir da `develop` (`git checkout -b feature/minha-melhoria`)
+2. Faça commits seguindo **Semantic Commits** (`feat(escopo): ...`, `fix(escopo): ...`)
+3. Valide localmente com `npm run ci:check` e os testes Python
+4. Envie para o repositório (`git push origin feature/minha-melhoria`) — o workflow `ci-dev.yml` abrirá o Pull Request para `develop` automaticamente
+
+Consulte as diretrizes detalhadas no nosso **[Guia de Contribuição](./CONTRIBUTING.md)**.
+
+---
+
+## 👨‍💻 Equipe de Desenvolvimento
+
+**José Eduardo Trindade E Marques**  
+*Arquiteto de Software & Tech Lead*  
+Empresa: **AuronForge** 🚀  
+Email: <edu.temarques@gmail.com>  
+LinkedIn: [linkedin.com/in/edu-marques29](https://www.linkedin.com/in/edu-marques29/)  
+
+---

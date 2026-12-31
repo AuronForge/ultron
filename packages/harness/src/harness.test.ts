@@ -19,7 +19,12 @@ import {
   writeUnifiedMcpConfig,
 } from "./mcp-hub.js";
 import { listAvailableModels, resolveModelForProvider } from "./models.js";
-import { buildCliInvocation, parseClaudeStreamJsonLine } from "./runner.js";
+import {
+  buildCliInvocation,
+  parseAgyStreamJsonLine,
+  parseClaudeStreamJsonLine,
+  parseCodexStreamJsonLine,
+} from "./runner.js";
 import { resolveDagWaves } from "./orchestrator.js";
 import { getProviderSetupGuides } from "./provider-setup.js";
 import { TaskRouter } from "./router.js";
@@ -263,6 +268,35 @@ test("decideExecutionPlan selects provider, model tier, effort, and mode before 
     });
     assert.equal(testQ.provider, "codex");
     assert.equal(testQ.effort, "medium");
+    assert.equal(testQ.idleTimeoutMs, 420_000);
+    assert.equal(testQ.maxTimeoutMs, 1_200_000);
+
+    const phaseQ = decideExecutionPlan({
+      prompt: "Vamos implementar a fase 2",
+      projectRoot: tmpDir,
+      configuredStyle: "auto",
+    });
+    assert.equal(phaseQ.idleTimeoutMs, 600_000);
+    assert.equal(phaseQ.maxTimeoutMs, 1_800_000);
+
+    const storybookQ = decideExecutionPlan({
+      prompt: "Vamos usar typedoc e storybook, por favor!",
+      projectRoot: tmpDir,
+      configuredStyle: "auto",
+    });
+    assert.equal(storybookQ.effort, "medium");
+    assert.equal(storybookQ.idleTimeoutMs, 420_000);
+
+    const approvalQ = decideExecutionPlan({
+      prompt: "De acordo!",
+      projectRoot: tmpDir,
+      configuredStyle: "auto",
+      previousAssistantMessage:
+        "Se estiver de acordo com esse desenho, já aplico a estrutura src/ -> dist/ + site/, o plugin local e o vite.config.ts no projeto.",
+    });
+    assert.notEqual(approvalQ.effort, "low");
+    assert.ok(approvalQ.idleTimeoutMs >= 480_000);
+    assert.ok(approvalQ.maxTimeoutMs >= 1_500_000);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -479,9 +513,27 @@ test("buildCliInvocation maps autonomyMode to provider permission flags for Clau
   assert.ok(codexAssisted.args.includes("--skip-git-repo-check"));
   assert.ok(codexAssisted.args.includes("--approve-for-me"));
 
-  const agyAssisted = buildCliInvocation(agyStatus, "hi", "gemini-4-hydrogen-low", "low", undefined, "assisted");
+  const agyAssisted = buildCliInvocation(
+    agyStatus,
+    "hi",
+    "gemini-4-hydrogen-low",
+    "low",
+    undefined,
+    "assisted",
+    ["minerva", "ultron-memory-rag"]
+  );
   assert.ok(agyAssisted.args.includes("--mode"));
   assert.ok(agyAssisted.args.includes("auto"));
+  assert.ok(agyAssisted.args.includes("--settings"));
+  assert.ok(
+    agyAssisted.args.some(
+      (a) =>
+        a.includes("write_file(*)") &&
+        a.includes("edit_file(*)") &&
+        a.includes("mcp(minerva/*)") &&
+        a.includes("mcp(ultron-memory-rag/*)")
+    )
+  );
 
   // Safe: read-only
   const claudeSafe = buildCliInvocation(claudeStatus, "hi", "haiku", "low", undefined, "safe");
@@ -526,4 +578,83 @@ test("parseClaudeStreamJsonLine extracts live tool_use events and final result t
   const resultLine = JSON.stringify({ type: "result", result: "Artefato publicado com sucesso!" });
   const parsedResult = parseClaudeStreamJsonLine(resultLine);
   assert.equal(parsedResult.finalResult, "Artefato publicado com sucesso!");
+
+  const agyStep = JSON.stringify({
+    event: "step_update",
+    step_update: {
+      step_index: 2,
+      state: "ACTIVE",
+      step_type: "tool",
+      tool_name: "read_file",
+      tool_info: {
+        name: "read_file",
+        parameters: { Path: "D:\\workspace\\git\\projetos\\Ultron\\package.json" },
+      },
+    },
+  });
+  const parsedAgyStep = parseAgyStreamJsonLine(agyStep);
+  assert.equal(parsedAgyStep.toolUses.length, 1);
+  assert.equal(parsedAgyStep.toolUses[0].toolName, "read_file");
+  assert.equal(parsedAgyStep.toolUses[0].detail, "D:\\workspace\\git\\projetos\\Ultron\\package.json");
+
+  const agyCmdStep = JSON.stringify({
+    event: "step_update",
+    step_update: {
+      step_index: 3,
+      state: "ACTIVE",
+      step_type: "tool",
+      tool_name: "run_command",
+      tool_info: {
+        name: "run_command",
+        parameters: { CommandLine: "npm run build" },
+      },
+    },
+  });
+  const parsedAgyCmd = parseAgyStreamJsonLine(agyCmdStep);
+  assert.equal(parsedAgyCmd.toolUses[0].toolName, "run_command");
+  assert.equal(parsedAgyCmd.toolUses[0].detail, "npm run build");
+
+  const agyRes = JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "Migração Vite concluída!" } });
+  assert.equal(parseAgyStreamJsonLine(agyRes).finalResult, "Migração Vite concluída!");
+
+  // Codex exec --json live tool calls, agent message, usage, and errors
+  const codexCmd = parseCodexStreamJsonLine(
+    JSON.stringify({
+      type: "item.started",
+      item: { id: "item_1", type: "command_execution", command: "npm test", status: "in_progress" },
+    })
+  );
+  assert.equal(codexCmd.toolUses.length, 1);
+  assert.equal(codexCmd.toolUses[0].toolName, "run_command");
+  assert.equal(codexCmd.toolUses[0].detail, "npm test");
+
+  const codexFile = parseCodexStreamJsonLine(
+    JSON.stringify({
+      type: "item.completed",
+      item: { id: "item_2", type: "file_change", changes: [{ path: "src/App.tsx", kind: "update" }] },
+    })
+  );
+  assert.equal(codexFile.toolUses[0].toolName, "edit_file");
+  assert.equal(codexFile.toolUses[0].detail, "src/App.tsx");
+
+  const codexMsg = parseCodexStreamJsonLine(
+    JSON.stringify({
+      type: "item.completed",
+      item: { id: "item_3", type: "agent_message", text: "Plano de migração concluído!" },
+    })
+  );
+  assert.equal(codexMsg.finalResult, "Plano de migração concluído!");
+
+  const codexUsage = parseCodexStreamJsonLine(
+    JSON.stringify({
+      type: "turn.completed",
+      usage: { input_tokens: 1200, cached_input_tokens: 400, output_tokens: 350 },
+    })
+  );
+  assert.equal(codexUsage.usageTokens, 1550);
+
+  const codexErr = parseCodexStreamJsonLine(
+    JSON.stringify({ type: "turn.failed", error: { message: "You've hit your usage limit" } })
+  );
+  assert.equal(codexErr.errorText, "You've hit your usage limit");
 });
