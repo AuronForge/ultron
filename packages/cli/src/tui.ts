@@ -43,6 +43,7 @@ import {
   extractLastCodeBlock,
   extractMarkdownLinks,
   formatGitNumstatSummary,
+  formatTokenBudgetMeter,
   formatToolActivityLine,
   formatTurnFooter,
   loadCliHistory,
@@ -210,6 +211,16 @@ export async function runUltronTui(
   let interactionStyle: InteractionStyle = initialCfg.interactionStyle;
   let planMode = false;
   let soundEnabled = true;
+  let tokenBudget = initialCfg.tokenBudget ?? 500_000;
+  let usedTokens = 0;
+  try {
+    const initUsage = evaluator.getUsageSummary(projectRoot, 1) as {
+      totals?: { total_tokens_est?: number };
+    };
+    usedTokens = Math.max(0, Number(initUsage?.totals?.total_tokens_est ?? 0) || 0);
+  } catch {
+    usedTokens = 0;
+  }
   let pinnedProvider: ProviderId | undefined = undefined;
   let pinnedModel: string | undefined = undefined;
   let customMaxTimeoutMs: number | undefined = undefined;
@@ -330,6 +341,8 @@ export async function runUltronTui(
         autoRoute: !pinnedProvider,
         subagentsCount: subagentOrder.length,
         turnsCount: chatHistory.length,
+        usedTokens,
+        tokenBudget,
       })
     );
   }
@@ -342,6 +355,7 @@ export async function runUltronTui(
       `  /plan              Alterna modo de planejamento (arquitetura antes do código)`,
       `  /mode <m>          Altera autonomia: safe | assisted | autonomous`,
       `  /direct /conv      Alterna resposta direta (sem perguntas) vs conversacional`,
+      `  /budget [valor]    Exibe ou define o orçamento de tokens comprados (ex: 500k, 1m)`,
       `  /config            Exibe configuração persistida (.ultron/config.json)`,
       `  /ask <pergunta>    Consulta rápida one-shot sem entrar em modo execução`,
       `  /btw <pergunta>    Consulta lateral (sidechain) sem poluir o histórico principal`,
@@ -580,6 +594,24 @@ export async function runUltronTui(
           }
         }
         const elapsed = ((Date.now() - start) / 1000).toFixed(1);
+        const estInputTokens = Math.max(1, Math.round(fullPrompt.length / 4));
+        const turnTokens =
+          res.usageTokens && res.usageTokens > 0
+            ? res.usageTokens
+            : Math.max(1, Math.round((fullPrompt.length + res.output.length) / 4));
+        usedTokens += turnTokens;
+        try {
+          evaluator.recordUsageEvent({
+            projectRoot,
+            provider: prov,
+            action: "tui_turn",
+            model: model ?? "",
+            inputTokens: estInputTokens,
+            outputTokens: Math.max(1, turnTokens - estInputTokens),
+          });
+        } catch {
+          // Non-blocking usage ledger update
+        }
         lastAssistantOutput = res.output;
         setIdleTitle();
         playCompletionSound("done", soundEnabled);
@@ -1079,6 +1111,47 @@ export async function runUltronTui(
 
       if (trimmed.startsWith("/btw ")) {
         await executeModelTurn(trimmed.slice(5).trim(), { sidechain: true });
+        continue;
+      }
+
+      if (trimmed === "/budget" || trimmed.startsWith("/budget ")) {
+        const arg = trimmed.slice(7).trim().toLowerCase();
+        if (!arg) {
+          const pct = Math.min(999, Math.round((usedTokens / Math.max(1, tokenBudget)) * 100));
+          drawCard("ORÇAMENTO DE TOKENS (/BUDGET)", [
+            `${C.white}Uso atual:${C.reset}  ${formatTokenBudgetMeter(usedTokens, tokenBudget, 16)}`,
+            `${C.white}Detalhes:${C.reset}   ${usedTokens.toLocaleString("pt-BR")} usados de ${tokenBudget.toLocaleString("pt-BR")} comprados (${pct}%)`,
+            `${C.gray}Para ajustar: /budget 500k  |  /budget 1m  |  /budget 200000  |  /budget reset${C.reset}`,
+          ], C.cyan);
+          console.log("");
+          continue;
+        }
+        if (arg === "reset") {
+          usedTokens = 0;
+          console.log(`${C.green}✓ Contador visual de tokens zerado (0 / ${tokenBudget.toLocaleString("pt-BR")}).${C.reset}\n`);
+          continue;
+        }
+        const m = /^(\d+(?:[.,]\d+)?)\s*([km])?$/i.exec(arg);
+        if (!m) {
+          console.log(`${C.gold}Uso: /budget <valor> (ex.: /budget 500k, /budget 1m, /budget 250000, /budget reset)${C.reset}\n`);
+          continue;
+        }
+        const num = Number(m[1].replace(",", "."));
+        const mult = m[2]?.toLowerCase() === "m" ? 1_000_000 : m[2]?.toLowerCase() === "k" ? 1_000 : 1;
+        const parsedBudget = Math.round(num * mult);
+        if (!Number.isFinite(parsedBudget) || parsedBudget < 1000) {
+          console.log(`${C.gold}Informe um orçamento válido (mínimo 1k / 1000 tokens).${C.reset}\n`);
+          continue;
+        }
+        tokenBudget = parsedBudget;
+        try {
+          saveUltronConfig({ tokenBudget }, { scope: "global", projectRoot });
+        } catch {
+          // Non-fatal if global config cannot be saved
+        }
+        console.log(
+          `${C.green}✓ Orçamento de tokens atualizado para ${tokenBudget.toLocaleString("pt-BR")} (${formatTokenBudgetMeter(usedTokens, tokenBudget)}).${C.reset}\n`
+        );
         continue;
       }
 

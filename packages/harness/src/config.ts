@@ -7,6 +7,7 @@ export const DEFAULT_ULTRON_CONFIG: UltronConfig = {
   // Adaptive mode: classifies prompt ambiguity to choose direct vs conversational automatically
   interactionStyle: "auto",
   autonomyMode: "assisted",
+  tokenBudget: 500_000,
 };
 
 export function getGlobalConfigPath(): string {

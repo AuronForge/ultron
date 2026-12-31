@@ -8,6 +8,7 @@ export interface UltronConfig {
   interactionStyle: InteractionStyle;
   autonomyMode: AutonomyMode;
   defaultProvider?: ProviderId;
+  tokenBudget?: number;
 }
 
 export type TaskCategory =

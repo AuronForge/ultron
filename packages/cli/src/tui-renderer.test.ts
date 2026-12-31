@@ -5,12 +5,14 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import {
+  ANSI,
   appendCliHistory,
   createMultilineInputController,
   createTuiCompleter,
   extractLastCodeBlock,
   extractMarkdownLinks,
   formatGitNumstatSummary,
+  formatTokenBudgetMeter,
   formatToolActivityLine,
   formatTurnFooter,
   highlightCodeLine,
@@ -321,4 +323,39 @@ test("renderDevinModelsPanel displays input/output pricing, colored cost bar, an
   assert.ok(panel.includes("$15 / $75"));
   assert.ok(panel.includes("mais barato"));
   assert.ok(panel.includes("mais caro"));
+});
+
+test("formatTokenBudgetMeter and renderPromptHeader render Devin-style right-aligned token budget %", () => {
+  const lowRaw = formatTokenBudgetMeter(48_200, 500_000, 8);
+  const lowPlain = stripAnsi(lowRaw);
+  assert.ok(lowPlain.includes("48.2k/500k"));
+  assert.ok(lowPlain.includes("10%"));
+  assert.ok(lowRaw.includes(ANSI.green)); // green (<60%)
+
+  const midRaw = formatTokenBudgetMeter(350_000, 500_000, 8);
+  assert.ok(stripAnsi(midRaw).includes("70%"));
+  assert.ok(midRaw.includes(ANSI.gold)); // gold (60–84%)
+
+  const highRaw = formatTokenBudgetMeter(450_000, 500_000, 8);
+  assert.ok(stripAnsi(highRaw).includes("90%"));
+  assert.ok(highRaw.includes(ANSI.red)); // red (>=85%)
+
+  const header = stripAnsi(
+    renderPromptHeader({
+      sessionId: "sess_1",
+      autonomyMode: "assisted",
+      planMode: false,
+      interactionStyle: "auto",
+      activeProvider: "claude",
+      autoRoute: true,
+      subagentsCount: 0,
+      turnsCount: 2,
+      usedTokens: 48_200,
+      tokenBudget: 500_000,
+    })
+  );
+  const firstLine = header.split("\n")[0];
+  assert.ok(firstLine.includes("assisted"));
+  assert.ok(firstLine.includes("48.2k/500k 10%"));
+  assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/budget"));
 });

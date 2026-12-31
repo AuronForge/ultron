@@ -174,10 +174,34 @@ export interface StatusStripInfo {
   autoRoute: boolean;
   subagentsCount: number;
   turnsCount: number;
+  usedTokens?: number;
+  tokenBudget?: number;
+}
+
+function formatCompactTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n % 1_000_000 === 0 ? 0 : 1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 100_000 || n % 1_000 === 0 ? 0 : 1)}k`;
+  return String(Math.round(n));
 }
 
 /**
- * Renders the Claude Code / Devin style subtle status bar & top input rule right above `❯`.
+ * Renders the Devin-style right-aligned token usage vs purchased budget meter:
+ * e.g. `48.2k/500k (10%) ██░░░░░░` in green (<60%), gold (60–84%), or red (>=85%).
+ */
+export function formatTokenBudgetMeter(usedTokens: number, tokenBudget: number, barWidth = 8): string {
+  const safeBudget = Math.max(1, tokenBudget);
+  const safeUsed = Math.max(0, usedTokens);
+  const pct = Math.min(999, Math.round((safeUsed / safeBudget) * 100));
+  const filled = Math.min(barWidth, Math.round((Math.min(safeUsed, safeBudget) / safeBudget) * barWidth));
+  const empty = Math.max(0, barWidth - filled);
+  const color = pct >= 85 ? ANSI.red : pct >= 60 ? ANSI.gold : ANSI.green;
+  const bar = `${color}${"█".repeat(filled)}${ANSI.slate}${"░".repeat(empty)}${ANSI.reset}`;
+  return `${ANSI.dim}${formatCompactTokens(safeUsed)}/${formatCompactTokens(safeBudget)}${ANSI.reset} ${color}${pct}%${ANSI.reset} ${bar}`;
+}
+
+/**
+ * Renders the Claude Code / Devin style subtle status bar & top input rule right above `>`,
+ * with the token budget usage meter right-aligned in the bottom-right corner.
  */
 export function renderPromptHeader(info: StatusStripInfo): string {
   const modeIcon = info.planMode ? `${ANSI.gold}⏸ plan` : `${ANSI.cyan}⏵⏵ ${info.autonomyMode}`;
@@ -190,9 +214,17 @@ export function renderPromptHeader(info: StatusStripInfo): string {
     `${ANSI.dim}style:${ANSI.reset} ${ANSI.gold}${info.interactionStyle}${ANSI.reset}`,
     `${ANSI.dim}provider:${ANSI.reset} ${provTag}${ANSI.reset}`,
     `${ANSI.dim}sess:${ANSI.reset} ${sessTag}${ANSI.reset}`,
-    `${ANSI.dim}${info.turnsCount} turno(s)${info.subagentsCount > 0 ? ` · ${info.subagentsCount} subagent(s)` : ""} · Tab autocomplete${ANSI.reset}`,
+    `${ANSI.dim}${info.turnsCount}t${info.subagentsCount > 0 ? ` · ${info.subagentsCount}ag` : ""}${ANSI.reset}`,
   ];
-  return `${parts.join(` ${ANSI.slate}·${ANSI.reset} `)}\n${renderRule(ANSI.slate)}`;
+  const left = parts.join(` ${ANSI.slate}·${ANSI.reset} `);
+  if (info.tokenBudget && info.tokenBudget > 0) {
+    const right = formatTokenBudgetMeter(info.usedTokens ?? 0, info.tokenBudget);
+    const width = getTermWidth();
+    const gap = width - visibleLength(left) - visibleLength(right);
+    const statusLine = gap >= 2 ? `${left}${" ".repeat(gap)}${right}` : `${left}  ${right}`;
+    return `${statusLine}\n${renderRule(ANSI.slate)}`;
+  }
+  return `${left}\n${renderRule(ANSI.slate)}`;
 }
 
 export function renderPromptBottomRule(): string {
@@ -618,6 +650,7 @@ export const SLASH_MENU_ITEMS: SlashMenuEntry[] = [
   { command: "/trocar auto", description: "Reativar roteamento automático Meta-Harness", category: "IA" },
   { command: "/agents", description: "Navegar e inspecionar subagentes com ↑/↓", category: "Agentes" },
   { command: "/usage", description: "Ver economia de tokens e alertas do Quota Guard", category: "Métricas" },
+  { command: "/budget", description: "Definir cota/orçamento de tokens para a barra de % (ex: /budget 1m)", category: "Métricas" },
   { command: "/status", description: "Painel consolidado de saúde do Ultron (/doctor)", category: "Sistema" },
   { command: "/diff", description: "Visualizar alterações Git coloridas no repo", category: "Git" },
   { command: "/copy", description: "Copiar última resposta do Ultron para clipboard", category: "Utilitário" },
@@ -848,6 +881,7 @@ export const SLASH_COMMANDS_CATALOG: string[] = [
   "/sound test",
   "/menu",
   "/usage",
+  "/budget ",
   "/quota",
   "/quota clear ",
   "/providers",

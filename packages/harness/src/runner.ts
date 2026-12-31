@@ -46,6 +46,7 @@ export interface ProviderRunResult {
   stderr: string;
   durationMs: number;
   dlpRedactionsCount: number;
+  usageTokens?: number;
 }
 
 export function isQuotaError(text: string): boolean {
@@ -110,6 +111,7 @@ export function parseClaudeStreamJsonLine(line: string): {
   toolUses: ToolActivityEvent[];
   assistantText?: string;
   finalResult?: string;
+  usageTokens?: number;
 } {
   const trimmed = line.trim();
   if (!trimmed.startsWith("{")) return { toolUses: [] };
@@ -118,6 +120,7 @@ export function parseClaudeStreamJsonLine(line: string): {
     const toolUses: ToolActivityEvent[] = [];
     let assistantText: string | undefined;
     let finalResult: string | undefined;
+    let usageTokens: number | undefined;
 
     if (msg.type === "assistant" && msg.message && typeof msg.message === "object") {
       const content = (msg.message as Record<string, unknown>).content;
@@ -137,11 +140,19 @@ export function parseClaudeStreamJsonLine(line: string): {
         }
         if (textParts.length > 0) assistantText = textParts.join("\n");
       }
-    } else if (msg.type === "result" && typeof msg.result === "string") {
-      finalResult = msg.result;
+    } else if (msg.type === "result") {
+      if (typeof msg.result === "string") finalResult = msg.result;
+      if (msg.usage && typeof msg.usage === "object") {
+        const u = msg.usage as Record<string, unknown>;
+        const total =
+          Number(u.input_tokens ?? 0) +
+          Number(u.output_tokens ?? 0) +
+          Number(u.cache_read_input_tokens ?? 0);
+        if (total > 0) usageTokens = total;
+      }
     }
 
-    return { toolUses, assistantText, finalResult };
+    return { toolUses, assistantText, finalResult, usageTokens };
   } catch {
     return { toolUses: [] };
   }
@@ -152,6 +163,7 @@ export function parseAgyStreamJsonLine(line: string): {
   assistantText?: string;
   finalResult?: string;
   errorText?: string;
+  usageTokens?: number;
 } {
   const trimmed = line.trim();
   if (!trimmed.startsWith("{")) return { toolUses: [] };
@@ -161,6 +173,7 @@ export function parseAgyStreamJsonLine(line: string): {
     let assistantText: string | undefined;
     let finalResult: string | undefined;
     let errorText: string | undefined;
+    let usageTokens: number | undefined;
 
     if (msg.event === "step_update" && msg.step_update && typeof msg.step_update === "object") {
       const su = msg.step_update as Record<string, unknown>;
@@ -189,9 +202,14 @@ export function parseAgyStreamJsonLine(line: string): {
       if (r.status && r.status !== "SUCCESS" && typeof r.error === "string") {
         errorText = r.error;
       }
+      if (r.usage && typeof r.usage === "object") {
+        const u = r.usage as Record<string, unknown>;
+        const total = Number(u.total_tokens ?? 0);
+        if (total > 0) usageTokens = total;
+      }
     }
 
-    return { toolUses, assistantText, finalResult, errorText };
+    return { toolUses, assistantText, finalResult, errorText, usageTokens };
   } catch {
     return { toolUses: [] };
   }
@@ -480,6 +498,7 @@ export class ProviderRunner {
       let streamLineBuf = "";
       let streamFinalResult = "";
       let streamLastAssistantText = "";
+      let streamUsageTokens: number | undefined;
       let stderr = "";
       let settled = false;
       let idleTimer: NodeJS.Timeout | null = null;
@@ -531,6 +550,7 @@ export class ProviderRunner {
           }
           if (parsed.assistantText) streamLastAssistantText = parsed.assistantText;
           if (parsed.finalResult) streamFinalResult = parsed.finalResult;
+          if (parsed.usageTokens) streamUsageTokens = parsed.usageTokens;
         } else if (useAgyStream) {
           const parsed = parseAgyStreamJsonLine(line);
           for (const ev of parsed.toolUses) {
@@ -538,6 +558,7 @@ export class ProviderRunner {
           }
           if (parsed.assistantText) streamLastAssistantText += parsed.assistantText;
           if (parsed.finalResult) streamFinalResult = parsed.finalResult;
+          if (parsed.usageTokens) streamUsageTokens = parsed.usageTokens;
         }
       };
 
@@ -602,6 +623,7 @@ export class ProviderRunner {
             stderr: errTrim,
             durationMs: Date.now() - start,
             dlpRedactionsCount: redactionsCount,
+            usageTokens: streamUsageTokens,
           });
         }
       });
