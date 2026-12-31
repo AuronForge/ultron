@@ -2,18 +2,27 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import test from "node:test";
 import {
+  ANSI,
   appendCliHistory,
+  createMultilineInputController,
   createTuiCompleter,
   extractLastCodeBlock,
+  extractMarkdownLinks,
+  formatContextWindowMeter,
   formatGitNumstatSummary,
+  formatTokenBudgetMeter,
   formatToolActivityLine,
   formatTurnFooter,
   highlightCodeLine,
   loadCliHistory,
+  playCompletionSound,
   renderCard,
   renderColoredGitDiff,
+  renderCostMeterBar,
+  renderDevinModelsPanel,
   renderMarkdownResponse,
   renderPromptHeader,
   renderWelcomeBanner,
@@ -230,4 +239,186 @@ test("extractLastCodeBlock, renderColoredGitDiff, formatGitNumstatSummary, and S
   assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/diff"));
   assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/copy code"));
   assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/status"));
+  assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/sound"));
+  assert.equal(playCompletionSound("done", false), false);
+});
+
+test("createMultilineInputController handles Bracketed Paste and Shift+Enter / Alt+Enter / Ctrl+J", () => {
+  const fakeIn = new PassThrough() as PassThrough & { isTTY?: boolean };
+  fakeIn.isTTY = true;
+  const ctrl = createMultilineInputController(fakeIn);
+  const chunks: string[] = [];
+  ctrl.stream.on("data", (d: Buffer) => chunks.push(d.toString("utf8")));
+
+  try {
+    // 1. Multi-line bracketed paste collapses to Claude-style badge and expands back
+    fakeIn.write("Analise: \x1b[200~linha 1\nlinha 2\nlinha 3\x1b[201~");
+    const out1 = chunks.join("");
+    assert.ok(out1.includes("[Pasted #1 · 3 linhas]"));
+    const expanded = ctrl.expandPastedBlocks(out1);
+    assert.equal(expanded, "Analise: linha 1\nlinha 2\nlinha 3");
+
+    // 2. Shift+Enter (CSI u and xterm modifyOtherKeys) + Ctrl+J translate to `\` + `\r` continuation
+    chunks.length = 0;
+    fakeIn.write("a\x1b[13;2ub\x1b[27;2;13~c");
+    fakeIn.write("\n");
+    assert.equal(chunks.join(""), "a\\\rb\\\rc\\\r");
+  } finally {
+    ctrl.dispose();
+  }
+});
+
+test("renderMarkdownResponse emits real OSC 8 hyperlinks and stripAnsi preserves visible width", () => {
+  const md = "Veja [Abrir pasta](file:///D:/workspace/demo) e [Site](https://auronforge.dev)";
+  const rendered = renderMarkdownResponse(md);
+  assert.ok(rendered.includes("\x1b]8;;file:///D:/workspace/demo\x1b\\"));
+  assert.ok(rendered.includes("\x1b]8;;https://auronforge.dev\x1b\\"));
+  const plain = stripAnsi(rendered);
+  assert.ok(plain.includes("Abrir pasta → file:///D:/workspace/demo"));
+  assert.ok(!plain.includes("\x1b]8;;"));
+
+  const links = extractMarkdownLinks(md);
+  assert.equal(links.length, 2);
+  assert.equal(links[0].url, "file:///D:/workspace/demo");
+  assert.equal(links[1].url, "https://auronforge.dev");
+
+  // Regression: bold + inline code + link on same line must never leak raw `1m` or `38;2;...m`
+  const combo =
+    "1. **Configuração única no Vite** ([vite.config.ts](file:///D:/demo/vite.config.ts)) via `marked`";
+  const comboPlain = stripAnsi(renderMarkdownResponse(combo));
+  assert.ok(!comboPlain.includes("1m"));
+  assert.ok(!comboPlain.includes("38;2;"));
+  assert.ok(comboPlain.includes("Configuração única no Vite"));
+  assert.ok(comboPlain.includes("vite.config.ts → file:///D:/demo/vite.config.ts"));
+});
+
+test("renderDevinModelsPanel displays input/output pricing, colored cost bar, and comparison vs active model", () => {
+  const barLow = stripAnsi(renderCostMeterBar(1, 60, 10));
+  const barHigh = stripAnsi(renderCostMeterBar(60, 60, 10));
+  assert.equal(barLow.length, 10);
+  assert.equal(barHigh.length, 10);
+  assert.ok(barLow.indexOf("●") < barHigh.indexOf("●"));
+
+  const panel = stripAnsi(
+    renderDevinModelsPanel(
+      [
+        {
+          provider: "claude",
+          displayName: "Claude (Anthropic)",
+          configuredVia: ["CLI"],
+          activeModel: "sonnet",
+          models: [
+            { id: "opus", label: "Opus", provider: "claude", tier: "flagship", recommendedFor: [], source: "catalog", pricing: { inputPer1M: 15, outputPer1M: 75 } },
+            { id: "sonnet", label: "Sonnet", provider: "claude", tier: "balanced", recommendedFor: [], source: "catalog", isDefault: true, pricing: { inputPer1M: 3, outputPer1M: 15 } },
+            { id: "haiku", label: "Haiku", provider: "claude", tier: "fast", recommendedFor: [], source: "catalog", pricing: { inputPer1M: 0.8, outputPer1M: 4 } },
+          ],
+        },
+      ],
+      "claude",
+      "sonnet"
+    )
+  );
+
+  assert.ok(panel.includes("★ selecionado"));
+  assert.ok(panel.includes("$0.80 / $4"));
+  assert.ok(panel.includes("$15 / $75"));
+  assert.ok(panel.includes("mais barato"));
+  assert.ok(panel.includes("mais caro"));
+});
+
+test("formatTokenBudgetMeter and renderPromptHeader render Devin-style right-aligned token budget %", () => {
+  const lowRaw = formatTokenBudgetMeter(48_200, 500_000, 8);
+  const lowPlain = stripAnsi(lowRaw);
+  assert.ok(lowPlain.includes("48.2k/500k"));
+  assert.ok(lowPlain.includes("10%"));
+  assert.ok(lowRaw.includes(ANSI.green)); // green (<60%)
+
+  const midRaw = formatTokenBudgetMeter(350_000, 500_000, 8);
+  assert.ok(stripAnsi(midRaw).includes("70%"));
+  assert.ok(midRaw.includes(ANSI.gold)); // gold (60–84%)
+
+  const highRaw = formatTokenBudgetMeter(450_000, 500_000, 8);
+  assert.ok(stripAnsi(highRaw).includes("90%"));
+  assert.ok(highRaw.includes(ANSI.red)); // red (>=85%)
+
+  const header = stripAnsi(
+    renderPromptHeader({
+      sessionId: "sess_1",
+      autonomyMode: "assisted",
+      planMode: false,
+      interactionStyle: "auto",
+      activeProvider: "claude",
+      autoRoute: true,
+      subagentsCount: 0,
+      turnsCount: 2,
+      meterMode: "budget",
+      usedTokens: 48_200,
+      tokenBudget: 500_000,
+    })
+  );
+  const firstLine = header.split("\n")[0];
+  assert.ok(firstLine.includes("assisted"));
+  assert.ok(firstLine.includes("48.2k/500k 10%"));
+  assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/budget"));
+
+  // Default meterMode is "context" when contextWindowTokens is provided
+  const defaultHeader = stripAnsi(
+    renderPromptHeader({
+      sessionId: "sess_1",
+      autonomyMode: "assisted",
+      planMode: false,
+      interactionStyle: "auto",
+      activeProvider: "claude",
+      autoRoute: true,
+      subagentsCount: 0,
+      turnsCount: 2,
+      usedTokens: 48_200,
+      tokenBudget: 500_000,
+      contextUsedTokens: 18_400,
+      contextWindowTokens: 200_000,
+    })
+  ).split("\n")[0];
+  assert.ok(defaultHeader.includes("ctx 18.4k/200k 9%"));
+  assert.ok(!defaultHeader.includes("48.2k/500k"));
+
+  // Context window meter & dual mode ("both" and "context")
+  const ctxFull = stripAnsi(formatContextWindowMeter(18_400, 200_000, 8));
+  assert.ok(ctxFull.includes("ctx 18.4k/200k 9%"));
+
+  const bothHeader = stripAnsi(
+    renderPromptHeader({
+      sessionId: "sess_1",
+      autonomyMode: "assisted",
+      planMode: false,
+      interactionStyle: "auto",
+      activeProvider: "claude",
+      autoRoute: true,
+      subagentsCount: 0,
+      turnsCount: 2,
+      meterMode: "both",
+      usedTokens: 48_200,
+      tokenBudget: 500_000,
+      contextUsedTokens: 18_400,
+      contextWindowTokens: 200_000,
+    })
+  ).split("\n")[0];
+  assert.ok(bothHeader.includes("ctx 9%"));
+  assert.ok(bothHeader.includes("48.2k/500k 10%"));
+
+  const ctxOnlyHeader = stripAnsi(
+    renderPromptHeader({
+      sessionId: "sess_1",
+      autonomyMode: "assisted",
+      planMode: false,
+      interactionStyle: "auto",
+      activeProvider: "gemini",
+      autoRoute: true,
+      subagentsCount: 0,
+      turnsCount: 2,
+      meterMode: "context",
+      contextUsedTokens: 100_000,
+      contextWindowTokens: 1_000_000,
+    })
+  ).split("\n")[0];
+  assert.ok(ctxOnlyHeader.includes("ctx 100k/1M 10%"));
 });

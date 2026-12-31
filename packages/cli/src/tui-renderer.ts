@@ -1,9 +1,11 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { stdin, stdout } from "node:process";
 import { emitKeypressEvents, Key } from "node:readline";
-import { redactSecrets } from "@ultron/shared";
+import { PassThrough } from "node:stream";
+import { MeterMode, ModelInfo, ProviderModelsGroup, redactSecrets } from "@ultron/shared";
 
 export const ANSI = {
   reset: "\x1b[0m",
@@ -24,7 +26,7 @@ export const ANSI = {
   codeBg: "\x1b[48;2;18;24;36m",
 };
 
-const ANSI_REGEX = /\x1b\[[0-9;]*m/g;
+const ANSI_REGEX = /\x1b\[[0-9;]*m|\x1b\]8;;[^\x07\x1b]*(?:\x07|\x1b\\)/g;
 
 export function stripAnsi(str: string): string {
   return str.replace(ANSI_REGEX, "");
@@ -127,7 +129,7 @@ export function renderWelcomeBanner(info: BannerInfo): string {
     `${emblem[2]}  ${meta[2]}`,
     "",
     `  ${ANSI.slate}MCP Hub:${ANSI.reset} ${mcpPreview}`,
-    `  ${ANSI.dim}Dicas: @arquivo anexar · !<cmd> shell · /mcp Hub · /shortcuts comandos · Ctrl+C (2x) sair${ANSI.reset}`,
+    `  ${ANSI.dim}Dicas: Shift+Enter quebra linha · @arquivo · !<cmd> · /menu · Ctrl+C (2x) sair${ANSI.reset}`,
     renderRule(ANSI.slate),
   ];
 
@@ -172,10 +174,59 @@ export interface StatusStripInfo {
   autoRoute: boolean;
   subagentsCount: number;
   turnsCount: number;
+  meterMode?: MeterMode;
+  usedTokens?: number;
+  tokenBudget?: number;
+  contextUsedTokens?: number;
+  contextWindowTokens?: number;
+}
+
+function formatCompactTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n % 1_000_000 === 0 ? 0 : 1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 100_000 || n % 1_000 === 0 ? 0 : 1)}k`;
+  return String(Math.round(n));
 }
 
 /**
- * Renders the Claude Code / Devin style subtle status bar & top input rule right above `❯`.
+ * Renders the Devin-style right-aligned token usage vs purchased budget meter:
+ * e.g. `48.2k/500k 10% ██░░░░░░` in green (<60%), gold (60–84%), or red (>=85%).
+ */
+export function formatTokenBudgetMeter(usedTokens: number, tokenBudget: number, barWidth = 8): string {
+  const safeBudget = Math.max(1, tokenBudget);
+  const safeUsed = Math.max(0, usedTokens);
+  const pct = Math.min(999, Math.round((safeUsed / safeBudget) * 100));
+  const filled = Math.min(barWidth, Math.round((Math.min(safeUsed, safeBudget) / safeBudget) * barWidth));
+  const empty = Math.max(0, barWidth - filled);
+  const color = pct >= 85 ? ANSI.red : pct >= 60 ? ANSI.gold : ANSI.green;
+  const bar = `${color}${"█".repeat(filled)}${ANSI.slate}${"░".repeat(empty)}${ANSI.reset}`;
+  return `${ANSI.dim}${formatCompactTokens(safeUsed)}/${formatCompactTokens(safeBudget)}${ANSI.reset} ${color}${pct}%${ANSI.reset} ${bar}`;
+}
+
+/**
+ * Renders the Claude Code-style session context window meter:
+ * e.g. `ctx 18.4k/200k 9% █░░░░░░░` (full) or `ctx 9%` (compact).
+ */
+export function formatContextWindowMeter(
+  contextUsedTokens: number,
+  contextWindowTokens: number,
+  barWidth = 8
+): string {
+  const safeWin = Math.max(1, contextWindowTokens);
+  const safeUsed = Math.max(0, contextUsedTokens);
+  const pct = Math.min(999, Math.round((safeUsed / safeWin) * 100));
+  const color = pct >= 85 ? ANSI.red : pct >= 60 ? ANSI.gold : ANSI.cyan;
+  if (barWidth <= 0) {
+    return `${ANSI.dim}ctx${ANSI.reset} ${color}${pct}%${ANSI.reset}`;
+  }
+  const filled = Math.min(barWidth, Math.round((Math.min(safeUsed, safeWin) / safeWin) * barWidth));
+  const empty = Math.max(0, barWidth - filled);
+  const bar = `${color}${"█".repeat(filled)}${ANSI.slate}${"░".repeat(empty)}${ANSI.reset}`;
+  return `${ANSI.dim}ctx ${formatCompactTokens(safeUsed)}/${formatCompactTokens(safeWin)}${ANSI.reset} ${color}${pct}%${ANSI.reset} ${bar}`;
+}
+
+/**
+ * Renders the Claude Code / Devin style subtle status bar & top input rule right above `>`,
+ * with the context window and/or per-provider token budget meter right-aligned in the bottom-right corner.
  */
 export function renderPromptHeader(info: StatusStripInfo): string {
   const modeIcon = info.planMode ? `${ANSI.gold}⏸ plan` : `${ANSI.cyan}⏵⏵ ${info.autonomyMode}`;
@@ -188,9 +239,33 @@ export function renderPromptHeader(info: StatusStripInfo): string {
     `${ANSI.dim}style:${ANSI.reset} ${ANSI.gold}${info.interactionStyle}${ANSI.reset}`,
     `${ANSI.dim}provider:${ANSI.reset} ${provTag}${ANSI.reset}`,
     `${ANSI.dim}sess:${ANSI.reset} ${sessTag}${ANSI.reset}`,
-    `${ANSI.dim}${info.turnsCount} turno(s)${info.subagentsCount > 0 ? ` · ${info.subagentsCount} subagent(s)` : ""} · Tab autocomplete${ANSI.reset}`,
+    `${ANSI.dim}${info.turnsCount}t${info.subagentsCount > 0 ? ` · ${info.subagentsCount}ag` : ""}${ANSI.reset}`,
   ];
-  return `${parts.join(` ${ANSI.slate}·${ANSI.reset} `)}\n${renderRule(ANSI.slate)}`;
+  const left = parts.join(` ${ANSI.slate}·${ANSI.reset} `);
+  const mode: MeterMode = info.meterMode ?? "context";
+  const hasBudget = Boolean(info.tokenBudget && info.tokenBudget > 0);
+  const hasContext = Boolean(info.contextWindowTokens && info.contextWindowTokens > 0);
+
+  let right = "";
+  if (mode === "context" && hasContext) {
+    right = formatContextWindowMeter(info.contextUsedTokens ?? 0, info.contextWindowTokens!, 8);
+  } else if (mode === "both" && hasContext && hasBudget) {
+    const ctxCompact = formatContextWindowMeter(info.contextUsedTokens ?? 0, info.contextWindowTokens!, 0);
+    const budgetMeter = formatTokenBudgetMeter(info.usedTokens ?? 0, info.tokenBudget!, 8);
+    right = `${ctxCompact} ${ANSI.slate}·${ANSI.reset} ${budgetMeter}`;
+  } else if (hasBudget) {
+    right = formatTokenBudgetMeter(info.usedTokens ?? 0, info.tokenBudget!, 8);
+  } else if (hasContext) {
+    right = formatContextWindowMeter(info.contextUsedTokens ?? 0, info.contextWindowTokens!, 8);
+  }
+
+  if (right) {
+    const width = getTermWidth();
+    const gap = width - visibleLength(left) - visibleLength(right);
+    const statusLine = gap >= 2 ? `${left}${" ".repeat(gap)}${right}` : `${left}  ${right}`;
+    return `${statusLine}\n${renderRule(ANSI.slate)}`;
+  }
+  return `${left}\n${renderRule(ANSI.slate)}`;
 }
 
 export function renderPromptBottomRule(): string {
@@ -369,10 +444,167 @@ export async function runArrowSelect<T>(
  * Sets the terminal window / tab title using OSC 0 (supported in Windows Terminal,
  * Git Bash mintty, ConPTY/xterm.js, macOS Terminal, and Linux terminals).
  */
+export function blendedModelCost(model: ModelInfo): number {
+  const p = model.pricing;
+  if (!p) return 0;
+  // Standard blended cost weight: 25% input + 75% output per 1M tokens
+  return p.inputPer1M * 0.25 + p.outputPer1M * 0.75;
+}
+
+/**
+ * Renders a Devin-style colored positioned-dot cost meter bar (logarithmic scale so
+ * $0.30..$75/1M spreads intuitively across 10 slots from green -> sky -> gold -> red).
+ */
+export function renderCostMeterBar(blendedCost: number, maxBlendedCost: number, slots = 10): string {
+  const safeMax = Math.max(maxBlendedCost, 1);
+  const ratio =
+    blendedCost <= 0
+      ? 0
+      : Math.min(1, Math.log1p(blendedCost) / Math.log1p(safeMax));
+  const pos = Math.min(slots - 1, Math.max(0, Math.round(ratio * (slots - 1))));
+  const color =
+    ratio <= 0.35
+      ? ANSI.green
+      : ratio <= 0.62
+        ? ANSI.sky
+        : ratio <= 0.82
+          ? ANSI.gold
+          : ANSI.red;
+
+  let bar = "";
+  for (let i = 0; i < slots; i++) {
+    if (i === pos) {
+      bar += `${color}●${ANSI.reset}`;
+    } else if (i < pos) {
+      bar += `${color}━${ANSI.reset}`;
+    } else {
+      bar += `${ANSI.slate}─${ANSI.reset}`;
+    }
+  }
+  return bar;
+}
+
+/**
+ * Formats a relative cost comparison badge against the currently selected/active model.
+ */
+export function formatCostComparison(
+  modelCost: number,
+  activeCost: number | null,
+  isCurrent: boolean
+): string {
+  if (isCurrent) return `${ANSI.bold}${ANSI.cyan}★ selecionado${ANSI.reset}`;
+  if (!activeCost || activeCost <= 0 || modelCost <= 0) return `${ANSI.dim}—${ANSI.reset}`;
+  const ratio = modelCost / activeCost;
+  if (ratio >= 0.9 && ratio <= 1.1) {
+    return `${ANSI.gray}≈ equivalente${ANSI.reset}`;
+  }
+  if (ratio < 1) {
+    const pct = Math.max(1, Math.round((1 - ratio) * 100));
+    return `${ANSI.green}▼ -${pct}% mais barato${ANSI.reset}`;
+  }
+  if (ratio >= 2) {
+    return `${ANSI.red}▲ ${ratio.toFixed(1)}× mais caro${ANSI.reset}`;
+  }
+  const pct = Math.round((ratio - 1) * 100);
+  return `${ANSI.gold}▲ +${pct}% mais caro${ANSI.reset}`;
+}
+
+function formatUsd(val: number): string {
+  return val < 1 ? `$${val.toFixed(2)}` : Number.isInteger(val) ? `$${val}` : `$${val.toFixed(2)}`;
+}
+
+/**
+ * Renders the Devin CLI inspired `/models` panel with input/output pricing per 1M tokens,
+ * colored positioned-dot cost meter bars, and direct comparison against the active model.
+ */
+export function renderDevinModelsPanel(
+  groups: ProviderModelsGroup[],
+  activeProvider: string,
+  activeModel?: string
+): string {
+  const allModels = groups.flatMap((g) => g.models);
+  const maxCost = Math.max(1, ...allModels.map((m) => blendedModelCost(m)));
+
+  // Find active model reference cost
+  let refModel: ModelInfo | undefined;
+  for (const g of groups) {
+    if (g.provider === activeProvider) {
+      refModel =
+        (activeModel ? g.models.find((m) => m.id === activeModel) : undefined) ??
+        g.models.find((m) => m.isDefault) ??
+        g.models[0];
+    }
+  }
+  const activeCost = refModel ? blendedModelCost(refModel) : null;
+  const activeLabel = refModel
+    ? `${activeProvider.toUpperCase()} · ${refModel.id}`
+    : `${activeProvider.toUpperCase()} · ${activeModel ?? "auto"}`;
+
+  const lines: string[] = [
+    `${ANSI.white}Referência ativa:${ANSI.reset} ${ANSI.bold}${ANSI.cyan}${activeLabel}${ANSI.reset} ${ANSI.dim}(preços ref. USD por 1M tokens: entrada / saída)${ANSI.reset}`,
+    "",
+  ];
+
+  for (const g of groups) {
+    lines.push(`${ANSI.bold}${ANSI.sky}▸ ${g.displayName}${ANSI.reset}`);
+    for (const m of g.models) {
+      const isCurrent = g.provider === activeProvider && m.id === refModel?.id;
+      const cost = blendedModelCost(m);
+      const bar = renderCostMeterBar(cost, maxCost, 10);
+      const priceTxt = m.pricing
+        ? `${formatUsd(m.pricing.inputPer1M)} / ${formatUsd(m.pricing.outputPer1M)}`
+        : "—";
+      const cmp = formatCostComparison(cost, activeCost, isCurrent);
+      const idStyled = isCurrent
+        ? `${ANSI.bold}${ANSI.cyan}${m.id.padEnd(28)}${ANSI.reset}`
+        : `${ANSI.white}${m.id.padEnd(28)}${ANSI.reset}`;
+      lines.push(
+        `  ${idStyled} ${ANSI.gray}${priceTxt.padEnd(15)}${ANSI.reset} ${bar}  ${cmp}`
+      );
+    }
+    lines.push("");
+  }
+
+  lines.push(
+    `${ANSI.dim}Legenda: ${ANSI.green}● econômico${ANSI.dim}  ${ANSI.sky}● balanceado${ANSI.dim}  ${ANSI.gold}● alto${ANSI.dim}  ${ANSI.red}● flagship${ANSI.dim}  ·  Trocar: /model <id|auto>${ANSI.reset}`
+  );
+  return renderCard("MODELOS DISPONÍVEIS · CUSTO & COMPARAÇÃO (ESTILO DEVIN)", lines, ANSI.cyan);
+}
+
 export function setTerminalTitle(title: string): void {
   if (!stdout.isTTY) return;
   const clean = title.replace(/[\x00-\x1f\x7f]/g, " ").trim();
   stdout.write(`\x1b]0;${clean}\x07`);
+}
+
+/**
+ * Plays a subtle, non-blocking completion sound when a chat turn or subagent finishes.
+ * Emits standard terminal BEL (`\x07`) and, on Windows, triggers the native system notification chime.
+ */
+export function playCompletionSound(kind: "done" | "error" = "done", enabled = true): boolean {
+  if (!enabled) return false;
+  if (stdout.isTTY) {
+    stdout.write("\x07");
+  }
+  if (process.platform === "win32") {
+    try {
+      const soundMethod = kind === "error" ? "Hand" : "Asterisk";
+      const child = spawn(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `[System.Media.SystemSounds]::${soundMethod}.Play(); Start-Sleep -Milliseconds 350`,
+        ],
+        { stdio: "ignore", windowsHide: true, detached: true }
+      );
+      child.unref();
+    } catch {
+      // Fallback to terminal BEL already written above
+    }
+  }
+  return true;
 }
 
 /**
@@ -459,14 +691,155 @@ export const SLASH_MENU_ITEMS: SlashMenuEntry[] = [
   { command: "/trocar auto", description: "Reativar roteamento automático Meta-Harness", category: "IA" },
   { command: "/agents", description: "Navegar e inspecionar subagentes com ↑/↓", category: "Agentes" },
   { command: "/usage", description: "Ver economia de tokens e alertas do Quota Guard", category: "Métricas" },
+  { command: "/budget", description: "Definir cota/orçamento de tokens para a barra de % (ex: /budget 1m)", category: "Métricas" },
   { command: "/status", description: "Painel consolidado de saúde do Ultron (/doctor)", category: "Sistema" },
   { command: "/diff", description: "Visualizar alterações Git coloridas no repo", category: "Git" },
   { command: "/copy", description: "Copiar última resposta do Ultron para clipboard", category: "Utilitário" },
   { command: "/copy code", description: "Copiar apenas o último bloco de código", category: "Utilitário" },
+  { command: "/open", description: "Abrir link ou pasta da última resposta no navegador/Explorer", category: "Utilitário" },
+  { command: "/sound", description: "Ativar/desativar alerta sonoro ao concluir respostas", category: "Utilitário" },
   { command: "/paste", description: "Entrar no modo multi-linha para colar textos longos", category: "Utilitário" },
   { command: "/resume", description: "Retomar sessão anterior com seletor ↑/↓", category: "Sessão" },
   { command: "/shortcuts", description: "Mostrar guia completo de atalhos", category: "Ajuda" },
 ];
+
+export interface MultilineInputController {
+  stream: PassThrough & { isTTY?: boolean; setRawMode?: (mode: boolean) => unknown };
+  expandPastedBlocks: (text: string) => string;
+  clearPastedBlocks: () => void;
+  setSuspended: (suspended: boolean) => void;
+  dispose: () => void;
+}
+
+const PASTE_START = "\x1b[200~";
+const PASTE_END = "\x1b[201~";
+
+/**
+ * Wraps `process.stdin` to enable Git Bash / Windows Terminal native multi-line editing:
+ * - Bracketed Paste Mode (`\x1b[?2004h`): multi-line pastes collapse into `[Pasted #1 · N linhas]`
+ *   (Claude Code style) and expand back to full multi-line text on Enter without premature submit.
+ * - `Shift+Enter` (`\x1b[13;2u` / `\x1b[27;2;13~`), `Alt+Enter` (`\x1b\r`), and `Ctrl+J` (`\n`)
+ *   translate cleanly into `\` + Enter for instant `... ` multi-line continuation.
+ */
+export function createMultilineInputController(
+  source: NodeJS.ReadableStream & { isTTY?: boolean; setRawMode?: (mode: boolean) => unknown } = stdin
+): MultilineInputController {
+  const pt = new PassThrough() as PassThrough & {
+    isTTY?: boolean;
+    setRawMode?: (mode: boolean) => unknown;
+  };
+  pt.isTTY = source.isTTY;
+  if (typeof source.setRawMode === "function") {
+    pt.setRawMode = (mode: boolean) => source.setRawMode!(mode);
+  }
+
+  const pastedBlocks = new Map<string, string>();
+  let pasteSeq = 0;
+  let inPaste = false;
+  let pasteBuf = "";
+  let suspended = false;
+
+  const flushPaste = (raw: string): void => {
+    const normalized = raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    const lines = normalized.split("\n");
+    if (lines.length > 1 || normalized.length > 180) {
+      pasteSeq++;
+      const label =
+        lines.length > 1
+          ? `[Pasted #${pasteSeq} · ${lines.length} linhas]`
+          : `[Pasted #${pasteSeq} · ${normalized.length} chars]`;
+      pastedBlocks.set(label, normalized);
+      pt.write(label, "utf8");
+    } else {
+      pt.write(normalized, "utf8");
+    }
+  };
+
+  const transformNormalChunk = (chunkStr: string): string => {
+    // Shift+Enter sequences: CSI u (`\x1b[13;2u`), xterm modifyOtherKeys (`\x1b[27;2;13~`),
+    // and mintty/application keypad variants -> `\` + `\r` (continuation)
+    let out = chunkStr
+      .replace(/\x1b\[13;2u/g, "\\\r")
+      .replace(/\x1b\[27;2;13~/g, "\\\r")
+      .replace(/\x1b\[13;2~/g, "\\\r");
+
+    // Standalone Ctrl+J (`\n` not part of `\r\n`) in TTY mode -> `\` + `\r`
+    if (source.isTTY && out === "\n") {
+      out = "\\\r";
+    }
+    return out;
+  };
+
+  const onData = (buf: Buffer | string): void => {
+    if (suspended) return;
+    let text = typeof buf === "string" ? buf : buf.toString("utf8");
+
+    while (text.length > 0) {
+      if (inPaste) {
+        const endIdx = text.indexOf(PASTE_END);
+        if (endIdx === -1) {
+          pasteBuf += text;
+          return;
+        }
+        pasteBuf += text.slice(0, endIdx);
+        inPaste = false;
+        flushPaste(pasteBuf);
+        pasteBuf = "";
+        text = text.slice(endIdx + PASTE_END.length);
+      } else {
+        const startIdx = text.indexOf(PASTE_START);
+        if (startIdx === -1) {
+          pt.write(transformNormalChunk(text), "utf8");
+          return;
+        }
+        if (startIdx > 0) {
+          pt.write(transformNormalChunk(text.slice(0, startIdx)), "utf8");
+        }
+        inPaste = true;
+        pasteBuf = "";
+        text = text.slice(startIdx + PASTE_START.length);
+      }
+    }
+  };
+
+  const onEnd = (): void => {
+    pt.end();
+  };
+
+  if (stdout.isTTY) {
+    // Enable Bracketed Paste (`?2004h`), xterm modifyOtherKeys level 1 (`>4;1m` for Git Bash mintty),
+    // and Kitty keyboard disambiguate (`>1u` for Windows Terminal / modern terminals) so Shift+Enter is distinct from Enter.
+    stdout.write("\x1b[?2004h\x1b[>4;1m\x1b[>1u");
+  }
+  source.on("data", onData);
+  source.on("end", onEnd);
+
+  return {
+    stream: pt,
+    expandPastedBlocks(inputText: string): string {
+      let result = inputText;
+      for (const [token, content] of pastedBlocks.entries()) {
+        if (result.includes(token)) {
+          result = result.split(token).join(content);
+        }
+      }
+      return result;
+    },
+    clearPastedBlocks(): void {
+      pastedBlocks.clear();
+    },
+    setSuspended(next: boolean): void {
+      suspended = next;
+    },
+    dispose(): void {
+      source.off("data", onData);
+      source.off("end", onEnd);
+      if (stdout.isTTY) {
+        stdout.write("\x1b[<u\x1b[>4;0m\x1b[?2004l");
+      }
+    },
+  };
+}
 
 const CODE_KEYWORDS = new Set([
   "const", "let", "var", "function", "return", "export", "import", "from", "default",
@@ -542,8 +915,14 @@ export const SLASH_COMMANDS_CATALOG: string[] = [
   "/diff",
   "/copy",
   "/copy code",
+  "/open",
+  "/sound",
+  "/sound on",
+  "/sound off",
+  "/sound test",
   "/menu",
   "/usage",
+  "/budget ",
   "/quota",
   "/quota clear ",
   "/providers",
@@ -602,17 +981,59 @@ export function createTuiCompleter(workspaceDirs: string[]) {
   };
 }
 
+export function formatOsc8Link(label: string, url: string, style = `${ANSI.underline}${ANSI.sky}`): string {
+  const safeUrl = url.trim();
+  return `\x1b]8;;${safeUrl}\x1b\\${style}${label}${ANSI.reset}\x1b]8;;\x1b\\`;
+}
+
+export interface ExtractedLink {
+  label: string;
+  url: string;
+}
+
+/**
+ * Extracts Markdown links `[label](url)` and bare `https://` / `file:///` URLs from a response.
+ */
+export function extractMarkdownLinks(markdown: string): ExtractedLink[] {
+  const seen = new Set<string>();
+  const out: ExtractedLink[] = [];
+
+  const mdRe = /\[([^\]]+)\]\(([^)\s]+)\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = mdRe.exec(markdown)) !== null) {
+    const label = m[1].trim();
+    const url = m[2].trim();
+    if (!seen.has(url)) {
+      seen.add(url);
+      out.push({ label, url });
+    }
+  }
+
+  const bareRe = /\b((?:https?|file):\/\/[^\s<>)"'`]+)/gi;
+  while ((m = bareRe.exec(markdown)) !== null) {
+    const url = m[1].replace(/[.,;:]+$/, "");
+    if (!seen.has(url)) {
+      seen.add(url);
+      out.push({ label: url, url });
+    }
+  }
+
+  return out;
+}
+
 function formatInlineMarkdown(text: string): string {
   let out = text;
-  // Inline code `...`
-  out = out.replace(/`([^`]+)`/g, (_m, code: string) => `${ANSI.sky}${code}${ANSI.reset}`);
-  // Bold **...**
-  out = out.replace(/\*\*([^*]+)\*\*/g, (_m, bold: string) => `${ANSI.bold}${ANSI.white}${bold}${ANSI.reset}`);
-  // Links [label](url)
+  // 1. Links [label](url) MUST run BEFORE injecting ANSI `\x1b[...m` codes,
+  // otherwise `[` inside `\x1b[1m` or `\x1b[38;2;...m` gets matched as part of `[label]`!
   out = out.replace(
-    /\[([^\]]+)\]\(([^)]+)\)/g,
-    (_m, label: string, url: string) => `${ANSI.underline}${ANSI.sky}${label}${ANSI.reset} ${ANSI.dim}(${url})${ANSI.reset}`
+    /\[([^\]\x1b]+)\]\(([^)\s]+)\)/g,
+    (_m, label: string, url: string) =>
+      `${formatOsc8Link(label, url)} ${ANSI.slate}→${ANSI.reset} ${formatOsc8Link(url, url, ANSI.dim)}`
   );
+  // 2. Inline code `...`
+  out = out.replace(/`([^`]+)`/g, (_m, code: string) => `${ANSI.sky}${code}${ANSI.reset}`);
+  // 3. Bold **...**
+  out = out.replace(/\*\*([^*]+)\*\*/g, (_m, bold: string) => `${ANSI.bold}${ANSI.white}${bold}${ANSI.reset}`);
   return out;
 }
 

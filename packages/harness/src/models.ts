@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ModelInfo, ProviderId, ProviderModelsGroup, ProviderStatus } from "@ultron/shared";
+import { ModelInfo, ModelPricing, ProviderId, ProviderModelsGroup, ProviderStatus } from "@ultron/shared";
 import { detectProviders } from "./providers.js";
 
 const MODEL_CATALOG: Record<ProviderId, Omit<ModelInfo, "provider" | "source" | "isDefault">[]> = {
@@ -219,6 +219,46 @@ export interface ListModelsOptions {
   env?: NodeJS.ProcessEnv;
 }
 
+/**
+ * Returns estimated USD pricing per 1M input/output tokens for cost comparison
+ * across Claude, Codex, and Gemini (works for catalog, live cache, and custom IDs).
+ */
+export function estimateModelPricing(
+  provider: ProviderId,
+  id: string,
+  tier: ModelInfo["tier"]
+): ModelPricing {
+  const lower = id.toLowerCase();
+
+  if (provider === "claude") {
+    if (lower.includes("haiku")) return { inputPer1M: 0.8, outputPer1M: 4.0 };
+    if (lower.includes("opus")) return { inputPer1M: 15.0, outputPer1M: 75.0 };
+    if (lower.includes("sonnet")) return { inputPer1M: 3.0, outputPer1M: 15.0 };
+    if (tier === "fast") return { inputPer1M: 0.8, outputPer1M: 4.0 };
+    if (tier === "flagship") return { inputPer1M: 15.0, outputPer1M: 75.0 };
+    return { inputPer1M: 3.0, outputPer1M: 15.0 };
+  }
+
+  if (provider === "codex") {
+    if (lower.includes("luna") || lower.includes("mini") || tier === "fast") {
+      return { inputPer1M: 0.6, outputPer1M: 2.4 };
+    }
+    if (lower.includes("astra") || lower.includes("reserve") || tier === "flagship") {
+      return { inputPer1M: 10.0, outputPer1M: 40.0 };
+    }
+    return { inputPer1M: 2.5, outputPer1M: 10.0 };
+  }
+
+  // Gemini / Antigravity
+  if (lower.includes("hydrogen") || lower.includes("flash") || tier === "fast") {
+    return { inputPer1M: 0.3, outputPer1M: 1.2 };
+  }
+  if (lower.includes("neon") || lower.includes("orchestrator") || tier === "flagship") {
+    return { inputPer1M: 3.5, outputPer1M: 14.0 };
+  }
+  return { inputPer1M: 1.25, outputPer1M: 5.0 };
+}
+
 export function listAvailableModels(options: ListModelsOptions = {}): ProviderModelsGroup[] {
   const env = options.env ?? process.env;
   const statuses = options.detectedStatuses ?? detectProviders();
@@ -258,23 +298,34 @@ export function listAvailableModels(options: ListModelsOptions = {}): ProviderMo
       liveCodex.length > 0
         ? liveCodex.map((item) => ({
             ...item,
+            pricing: item.pricing ?? estimateModelPricing(provider, item.id, item.tier),
+            contextWindow: item.contextWindow ?? getModelContextWindow(provider, item.id),
             isDefault: activeModel ? item.id === activeModel : false,
           }))
         : (MODEL_CATALOG[provider] ?? []).map((item) => ({
             ...item,
             provider,
             source: "catalog",
+            pricing: item.pricing ?? estimateModelPricing(provider, item.id, item.tier),
+            contextWindow: item.contextWindow ?? getModelContextWindow(provider, item.id),
             isDefault: activeModel ? item.id === activeModel : false,
           }));
 
     if (activeModel && !models.some((m) => m.id === activeModel)) {
+      const inferredTier: ModelInfo["tier"] = activeModel.toLowerCase().includes("haiku")
+        ? "fast"
+        : activeModel.toLowerCase().includes("opus")
+          ? "flagship"
+          : "balanced";
       models.unshift({
         id: activeModel,
         label: `${activeModel} (configurado localmente)`,
         provider,
-        tier: "balanced",
+        tier: inferredTier,
         recommendedFor: ["custom / configured default"],
         source: "configured",
+        pricing: estimateModelPricing(provider, activeModel, inferredTier),
+        contextWindow: getModelContextWindow(provider, activeModel),
         isDefault: true,
       });
     }
@@ -289,4 +340,20 @@ export function listAvailableModels(options: ListModelsOptions = {}): ProviderMo
   }
 
   return groups;
+}
+
+/**
+ * Returns the nominal context window (in tokens) for a provider/model pair.
+ */
+export function getModelContextWindow(provider: ProviderId, modelId?: string): number {
+  const id = (modelId ?? "").toLowerCase();
+  if (provider === "gemini") {
+    return 1_000_000;
+  }
+  if (provider === "codex") {
+    if (id.includes("astra") || id.includes("6.3") || id.includes("6.2")) return 400_000;
+    return 256_000;
+  }
+  // Claude (Opus / Sonnet / Haiku)
+  return 200_000;
 }
