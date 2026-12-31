@@ -214,7 +214,7 @@ export async function runUltronTui(
   let interactionStyle: InteractionStyle = initialCfg.interactionStyle;
   let planMode = false;
   let soundEnabled = true;
-  let meterMode: MeterMode = initialCfg.meterMode ?? "both";
+  let meterMode: MeterMode = initialCfg.meterMode ?? "context";
   const fallbackBudget = initialCfg.tokenBudget ?? 500_000;
   const tokenBudgets: Record<ProviderId, number> = {
     claude: initialCfg.tokenBudgets?.claude ?? fallbackBudget,
@@ -1148,7 +1148,7 @@ export async function runUltronTui(
           const ctxUsed = estimateSessionContextTokens();
           const ctxWin = getModelContextWindow(activeProvider, activeModel);
           const lines: string[] = [
-            `${C.white}Modo na barra:${C.reset}  ${C.cyan}${meterMode}${C.reset} ${C.gray}(both = contexto + pacote | budget = só pacote | context = só janela do modelo)${C.reset}`,
+            `${C.white}Modo na barra:${C.reset}  ${C.cyan}${meterMode}${C.reset} ${C.gray}(padrão: context = janela do modelo | budget = pacote | both = ambos)${C.reset}`,
             `${C.white}Contexto ativo:${C.reset} ${formatContextWindowMeter(ctxUsed, ctxWin, 12)} ${C.gray}(${activeProvider.toUpperCase()} · ${activeModel ?? "auto"})${C.reset}`,
             "",
             `${C.bold}${C.white}Orçamento por provedor:${C.reset}`,

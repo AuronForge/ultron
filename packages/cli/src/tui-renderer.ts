@@ -242,7 +242,7 @@ export function renderPromptHeader(info: StatusStripInfo): string {
     `${ANSI.dim}${info.turnsCount}t${info.subagentsCount > 0 ? ` · ${info.subagentsCount}ag` : ""}${ANSI.reset}`,
   ];
   const left = parts.join(` ${ANSI.slate}·${ANSI.reset} `);
-  const mode: MeterMode = info.meterMode ?? "budget";
+  const mode: MeterMode = info.meterMode ?? "context";
   const hasBudget = Boolean(info.tokenBudget && info.tokenBudget > 0);
   const hasContext = Boolean(info.contextWindowTokens && info.contextWindowTokens > 0);
 

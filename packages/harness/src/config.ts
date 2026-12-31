@@ -13,7 +13,7 @@ export const DEFAULT_ULTRON_CONFIG: UltronConfig = {
     codex: 500_000,
     gemini: 1_000_000,
   },
-  meterMode: "both",
+  meterMode: "context",
 };
 
 export function getGlobalConfigPath(): string {

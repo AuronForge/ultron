@@ -351,6 +351,7 @@ test("formatTokenBudgetMeter and renderPromptHeader render Devin-style right-ali
       autoRoute: true,
       subagentsCount: 0,
       turnsCount: 2,
+      meterMode: "budget",
       usedTokens: 48_200,
       tokenBudget: 500_000,
     })
@@ -359,6 +360,26 @@ test("formatTokenBudgetMeter and renderPromptHeader render Devin-style right-ali
   assert.ok(firstLine.includes("assisted"));
   assert.ok(firstLine.includes("48.2k/500k 10%"));
   assert.ok(SLASH_MENU_ITEMS.some((i) => i.command === "/budget"));
+
+  // Default meterMode is "context" when contextWindowTokens is provided
+  const defaultHeader = stripAnsi(
+    renderPromptHeader({
+      sessionId: "sess_1",
+      autonomyMode: "assisted",
+      planMode: false,
+      interactionStyle: "auto",
+      activeProvider: "claude",
+      autoRoute: true,
+      subagentsCount: 0,
+      turnsCount: 2,
+      usedTokens: 48_200,
+      tokenBudget: 500_000,
+      contextUsedTokens: 18_400,
+      contextWindowTokens: 200_000,
+    })
+  ).split("\n")[0];
+  assert.ok(defaultHeader.includes("ctx 18.4k/200k 9%"));
+  assert.ok(!defaultHeader.includes("48.2k/500k"));
 
   // Context window meter & dual mode ("both" and "context")
   const ctxFull = stripAnsi(formatContextWindowMeter(18_400, 200_000, 8));
