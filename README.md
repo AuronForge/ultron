@@ -277,6 +277,7 @@ Este projeto segue **Conventional / Semantic Commits** e **SemVer 2.0.0**:
 
 | Documento | Conteúdo |
 | :--- | :--- |
+| [docs/local-setup-guide.md](./docs/local-setup-guide.md) | **Guia de Execução Local:** passo a passo completo para instalar, autenticar, rodar CLI/Web, consultar logs e testar localmente. |
 | [docs/usage-guide.md](./docs/usage-guide.md) | **Guia Prático de Uso:** fluxos do dia a dia na Web, CLI, `/models`, `/budget`, `ultron claude`, Favoritos, Projetos e Quota Guard. |
 | [docs/cli-reference.md](./docs/cli-reference.md) | **Referência da CLI `ultron`:** todos os comandos, slash commands da TUI, flags e exemplos em Git Bash. |
 | [docs/mcp-standalone.md](./docs/mcp-standalone.md) | **Usando Apenas os MCPs (sem Interface Web):** instalação global/manual para Claude, Codex, Gemini (`agy`) e IDEs. |
