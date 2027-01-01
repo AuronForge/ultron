@@ -104,11 +104,12 @@ export function logStructuredEvent(
  */
 export function readRecentLogs(
   projectRoot: string,
-  options: { limit?: number; level?: LogLevel; component?: string; traceId?: string } = {}
+  options: { limit?: number; level?: LogLevel; component?: string; traceId?: string; search?: string } = {}
 ): StructuredLogEntry[] {
   const filePath = getLogFilePath(projectRoot);
   if (!fs.existsSync(filePath)) return [];
   const limit = Math.max(1, Math.min(500, options.limit ?? 50));
+  const searchLower = options.search?.trim().toLowerCase() ?? "";
   try {
     const raw = fs.readFileSync(filePath, "utf8");
     const lines = raw.split(/\r?\n/).filter((l) => l.trim().startsWith("{"));
@@ -118,7 +119,11 @@ export function readRecentLogs(
         const parsed = JSON.parse(lines[i]) as StructuredLogEntry;
         if (options.level && parsed.level !== options.level) continue;
         if (options.component && parsed.component !== options.component) continue;
-        if (options.traceId && parsed.traceId !== options.traceId) continue;
+        if (options.traceId && !(parsed.traceId ?? "").startsWith(options.traceId)) continue;
+        if (searchLower) {
+          const hay = `${parsed.message} ${parsed.event} ${parsed.component} ${parsed.provider ?? ""} ${parsed.traceId ?? ""}`.toLowerCase();
+          if (!hay.includes(searchLower)) continue;
+        }
         out.push(parsed);
       } catch {
         // skip malformed line
@@ -128,6 +133,25 @@ export function readRecentLogs(
   } catch {
     return [];
   }
+}
+
+/**
+ * Clears `.ultron/logs/ultron.jsonl` and any rotated log files for the given project.
+ */
+export function clearLogs(projectRoot: string): { clearedFiles: number } {
+  const base = getLogFilePath(projectRoot);
+  let clearedFiles = 0;
+  for (const candidate of [base, `${base}.1`, `${base}.2`, `${base}.3`]) {
+    try {
+      if (fs.existsSync(candidate)) {
+        fs.rmSync(candidate, { force: true });
+        clearedFiles++;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return { clearedFiles };
 }
 
 /**

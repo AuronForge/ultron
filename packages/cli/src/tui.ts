@@ -27,6 +27,7 @@ import {
   LeadOrchestrator,
   listAvailableModels,
   loadUltronConfig,
+  logStructuredEvent,
   McpMemoryClient,
   probeMcpServer,
   ProviderRunner,
@@ -547,6 +548,17 @@ export async function runUltronTui(
       model: plan.model,
       attrs: { category: cat, effort: plan.effort, style: effectiveStyle },
     });
+    logStructuredEvent(projectRoot, {
+      level: "info",
+      component: "tui",
+      event: "meta_harness_plan",
+      traceId: turnSpan.traceId,
+      spanId: turnSpan.spanId,
+      provider: plan.provider,
+      model: plan.model,
+      message: `Pré-decisão: ${plan.provider.toUpperCase()} (${plan.model ?? "default"}) · effort=${plan.effort} · cat=${cat}`,
+      attrs: { fallbackChain: plan.fallbackChain, reasons: plan.reasons },
+    });
     const styleNote =
       interactionStyle === "auto"
         ? `modo=${effectiveStyle} (auto:${plan.ambiguity?.score ?? 0})`
@@ -709,6 +721,18 @@ export async function runUltronTui(
       }
 
       if (i < providersToTry.length - 1) {
+        logStructuredEvent(projectRoot, {
+          level: "warn",
+          component: "tui",
+          event: "provider_fallback",
+          traceId: turnSpan.traceId,
+          spanId: turnSpan.spanId,
+          provider: prov,
+          model,
+          status: "warn",
+          message: `Fallback de ${prov.toUpperCase()} para ${providersToTry[i + 1].toUpperCase()}: ${failReason}`,
+          attrs: { nextProvider: providersToTry[i + 1], quotaExceeded: res.quotaExceeded },
+        });
         console.log(
           `${C.gold}  ▲ Fallback: ${prov.toUpperCase()} falhou (${failReason}); continuando em ${providersToTry[i + 1].toUpperCase()}...${C.reset}`
         );

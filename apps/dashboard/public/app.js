@@ -2288,10 +2288,56 @@ document.addEventListener("DOMContentLoaded", () => {
           </div>
 
           <div class="card">
-            <div class="card-header"><span class="card-title">LOGS ESTRUTURADOS JSONL (COM DLP)</span></div>
-            <pre class="code-output small">${escapeHtml(logLines || "Nenhum log estruturado gravado ainda em .ultron/logs/ultron.jsonl.")}</pre>
+            <div class="card-header">
+              <span class="card-title">LOGS ESTRUTURADOS JSONL (COM DLP)</span>
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                <select id="obsLogLevel" class="env-input" style="width:auto;padding:4px 8px;font-size:12px">
+                  <option value="">Todos níveis</option>
+                  <option value="error">ERROR</option>
+                  <option value="warn">WARN</option>
+                  <option value="info">INFO</option>
+                  <option value="debug">DEBUG</option>
+                </select>
+                <select id="obsLogComp" class="env-input" style="width:auto;padding:4px 8px;font-size:12px">
+                  <option value="">Todos módulos</option>
+                  <option value="runner">runner</option>
+                  <option value="mcp-hub">mcp-hub</option>
+                  <option value="tui">tui</option>
+                  <option value="dashboard">dashboard</option>
+                </select>
+                <input id="obsLogSearch" class="env-input" type="text" placeholder="Filtrar texto/trace..." style="width:160px;padding:4px 8px;font-size:12px" />
+                <a class="btn-secondary small-btn" href="/api/logs/download">Baixar .jsonl</a>
+                <button class="btn-secondary small-btn" id="obsClearLogsBtn" type="button">Limpar</button>
+              </div>
+            </div>
+            <pre id="obsLogsPre" class="code-output small" style="max-height:300px;overflow:auto">${escapeHtml(logLines || "Nenhum log estruturado gravado ainda em .ultron/logs/ultron.jsonl.")}</pre>
           </div>`;
 
+        const reloadFilteredLogs = async () => {
+          const lvl = $("obsLogLevel")?.value || "";
+          const comp = $("obsLogComp")?.value || "";
+          const q = $("obsLogSearch")?.value || "";
+          const qs = new URLSearchParams({ limit: "60" });
+          if (lvl) qs.set("level", lvl);
+          if (comp) qs.set("component", comp);
+          if (q) qs.set("search", q);
+          const data = await api(`/api/logs?${qs.toString()}`);
+          const pre = $("obsLogsPre");
+          if (!pre) return;
+          const text = (data.logs || [])
+            .map((l) => `[${String(l.timestamp).slice(11, 19)}] ${String(l.level).toUpperCase().padEnd(5)} ${l.component}${l.traceId ? ` [${String(l.traceId).slice(0, 8)}]` : ""} ${l.message}`)
+            .join("\n");
+          pre.textContent = text || "Nenhum log encontrado para o filtro selecionado.";
+        };
+
+        $("obsLogLevel")?.addEventListener("change", () => void reloadFilteredLogs());
+        $("obsLogComp")?.addEventListener("change", () => void reloadFilteredLogs());
+        $("obsLogSearch")?.addEventListener("input", () => void reloadFilteredLogs());
+        $("obsClearLogsBtn")?.addEventListener("click", async () => {
+          await api("/api/logs", "DELETE");
+          showToast("Logs estruturados limpos.");
+          void reloadFilteredLogs();
+        });
         $("obsRefreshBtn")?.addEventListener("click", () => void renderSettingsTab("observability"));
         $("obsResetAllCbBtn")?.addEventListener("click", async () => {
           await api("/api/resilience/reset", "POST", { key: "all" });
