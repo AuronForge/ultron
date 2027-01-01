@@ -180,9 +180,9 @@ Dentro da TUI interativa:
 
 ### B. Dashboard Web (`ultron ui`)
 ```bash
-ultron ui --port 4310
+ultron ui --port 4301
 ```
-Acesse **http://127.0.0.1:4310** para usar o Seletor Multi-Repositório, Matriz ConPTY (`1×1`, `1×2`, `2×2`) com reconexão pós-`F5`, Broadcast Mode, Favoritos & Projetos, Painel de Economia & Quota Guard com Handoff em 1 clique e as rotas SPA em tela inteira **`/docs`** e **`/settings`**.
+Acesse **http://127.0.0.1:4301** para usar o Seletor Multi-Repositório, Matriz ConPTY (`1×1`, `1×2`, `2×2`) com reconexão pós-`F5`, Broadcast Mode, Favoritos & Projetos, Painel de Economia & Quota Guard com Handoff em 1 clique e as rotas SPA em tela inteira **`/docs`** e **`/settings`**.
 
 ### C. Launcher Econômico (`ultron claude`) & Orquestração Paralela
 ```bash
@@ -230,7 +230,7 @@ Ultron/
 │   ├── workflows/           # Esteira GitFlow 4 ambientes (ci-dev, ci-quality, ci-staging, cd-production)
 │   └── pull_request_template.md
 ├── apps/
-│   └── dashboard/           # TypeScript + ConPTY + xterm.js — Dashboard Web local (:4310)
+│   └── dashboard/           # TypeScript + ConPTY + xterm.js — Dashboard Web local (:4301)
 ├── packages/
 │   ├── shared/              # Contratos TypeScript (DAG, Score, Guardrails, Pricing) e DLP Secret Scanner
 │   ├── harness/             # Router, Pre-Router, MCP Hub, Guardrails, Providers, Models, Sessions, Worktrees, Orchestrator
