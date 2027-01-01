@@ -5,6 +5,8 @@ import https from "node:https";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { logStructuredEvent, startTraceSpan } from "./observability.js";
+import { CircuitBreakerRegistry, retryWithBackoff } from "./resilience.js";
 
 export type McpTransport = "stdio" | "http" | "sse";
 
@@ -960,72 +962,125 @@ export async function callMcpServerTool(
   projectRoot: string,
   timeoutMs = 15000
 ): Promise<unknown> {
-  if (entry.transport === "http" || entry.transport === "sse") {
-    const url = entry.url!;
-    const initRes = await httpJsonRpc(
-      url,
-      {
-        jsonrpc: "2.0",
-        id: 1,
-        method: "initialize",
-        params: {
-          protocolVersion: "2024-11-05",
-          capabilities: {},
-          clientInfo: { name: "ultron-mcp-hub", version: "1.0.0" },
-        },
-      },
-      entry.headers,
-      undefined,
-      timeoutMs
-    );
-    const callRes = await httpJsonRpc(
-      url,
-      {
-        jsonrpc: "2.0",
-        id: 2,
-        method: "tools/call",
-        params: { name: toolName, arguments: args },
-      },
-      entry.headers,
-      initRes.sessionId,
-      timeoutMs
-    );
-    if (callRes.json?.error) {
-      throw new Error(JSON.stringify(callRes.json.error));
-    }
-    return callRes.json?.result ?? callRes.rawText;
+  const circuitKey = `mcp:${entry.name}`;
+  const cb = new CircuitBreakerRegistry(projectRoot);
+  const check = cb.canExecute(circuitKey);
+  if (!check.allowed) {
+    const waitSec = Math.max(1, Math.ceil((check.retryAfterMs ?? 0) / 1000));
+    throw new Error(`Circuit Breaker OPEN para MCP "${entry.name}" (retentativa em ${waitSec}s)`);
   }
 
-  const { responses } = await runStdioJsonRpcSession(
-    entry,
-    projectRoot,
-    [
+  const span = startTraceSpan(projectRoot, {
+    name: `mcp.call.${entry.name}.${toolName}`,
+    component: "mcp-hub",
+    attrs: { server: entry.name, tool: toolName, transport: entry.transport },
+  });
+
+  try {
+    const result = await retryWithBackoff(
+      async () => {
+        if (entry.transport === "http" || entry.transport === "sse") {
+          const url = entry.url!;
+          const initRes = await httpJsonRpc(
+            url,
+            {
+              jsonrpc: "2.0",
+              id: 1,
+              method: "initialize",
+              params: {
+                protocolVersion: "2024-11-05",
+                capabilities: {},
+                clientInfo: { name: "ultron-mcp-hub", version: "1.0.0" },
+              },
+            },
+            entry.headers,
+            undefined,
+            timeoutMs
+          );
+          const callRes = await httpJsonRpc(
+            url,
+            {
+              jsonrpc: "2.0",
+              id: 2,
+              method: "tools/call",
+              params: { name: toolName, arguments: args },
+            },
+            entry.headers,
+            initRes.sessionId,
+            timeoutMs
+          );
+          if (callRes.json?.error) {
+            throw new Error(JSON.stringify(callRes.json.error));
+          }
+          return callRes.json?.result ?? callRes.rawText;
+        }
+
+        const { responses } = await runStdioJsonRpcSession(
+          entry,
+          projectRoot,
+          [
+            {
+              jsonrpc: "2.0",
+              id: 1,
+              method: "initialize",
+              params: {
+                protocolVersion: "2024-11-05",
+                capabilities: {},
+                clientInfo: { name: "ultron-mcp-hub", version: "1.0.0" },
+              },
+            },
+            { jsonrpc: "2.0", method: "notifications/initialized", params: {} },
+            {
+              jsonrpc: "2.0",
+              id: 2,
+              method: "tools/call",
+              params: { name: toolName, arguments: args },
+            },
+          ],
+          2,
+          timeoutMs
+        );
+        const callMsg = responses.get(2);
+        if (callMsg?.error) {
+          throw new Error(JSON.stringify(callMsg.error));
+        }
+        return callMsg?.result ?? null;
+      },
       {
-        jsonrpc: "2.0",
-        id: 1,
-        method: "initialize",
-        params: {
-          protocolVersion: "2024-11-05",
-          capabilities: {},
-          clientInfo: { name: "ultron-mcp-hub", version: "1.0.0" },
+        maxAttempts: 2,
+        baseDelayMs: 250,
+        onRetry: (err, attempt, delayMs) => {
+          logStructuredEvent(projectRoot, {
+            level: "warn",
+            component: "mcp-hub",
+            event: "mcp_transient_retry",
+            traceId: span.traceId,
+            spanId: span.spanId,
+            status: "warn",
+            message: `Retry transitório MCP ${entry.name}.${toolName} (tentativa ${attempt}, ${delayMs}ms): ${err instanceof Error ? err.message : String(err)}`,
+          });
         },
-      },
-      { jsonrpc: "2.0", method: "notifications/initialized", params: {} },
-      {
-        jsonrpc: "2.0",
-        id: 2,
-        method: "tools/call",
-        params: { name: toolName, arguments: args },
-      },
-    ],
-    2,
-    timeoutMs
-  );
-  const callMsg = responses.get(2);
-  if (callMsg?.error) {
-    throw new Error(JSON.stringify(callMsg.error));
+      }
+    );
+
+    cb.recordSuccess(circuitKey);
+    span.end("ok");
+    return result;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    cb.recordFailure(circuitKey, msg);
+    span.end("error", { errorMessage: msg });
+    logStructuredEvent(projectRoot, {
+      level: "error",
+      component: "mcp-hub",
+      event: "mcp_call_error",
+      traceId: span.traceId,
+      spanId: span.spanId,
+      status: "error",
+      message: `MCP ${entry.name}.${toolName} falhou: ${msg.slice(0, 180)}`,
+    });
+    throw err;
   }
-  return callMsg?.result ?? null;
 }
 
 export type McpSyncTarget = "claude" | "codex" | "gemini" | "all";

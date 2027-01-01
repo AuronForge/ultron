@@ -4,7 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { AutonomyMode, ProviderId, ProviderStatus } from "@ultron/shared";
 import { GuardrailsEngine } from "./guardrails.js";
+import { logStructuredEvent, startTraceSpan } from "./observability.js";
 import { detectProviders } from "./providers.js";
+import { CircuitBreakerRegistry, globalProcessWatchdog, isTransientError } from "./resilience.js";
 
 const QUOTA_ERROR_PATTERNS = [
   /rate.?limit/i,
@@ -35,6 +37,10 @@ export interface RunProviderOptions {
   maxTimeoutMs?: number;
   guardrails?: GuardrailsEngine;
   onToolActivity?: (event: ToolActivityEvent) => void;
+  traceId?: string;
+  parentSpanId?: string;
+  useCircuitBreaker?: boolean;
+  maxTransientRetries?: number;
 }
 
 export interface ProviderRunResult {
@@ -413,7 +419,138 @@ export class ProviderRunner {
     }
   }
 
-  runAsync(
+  async runAsync(
+    provider: ProviderId,
+    prompt: string,
+    options: RunProviderOptions
+  ): Promise<ProviderRunResult> {
+    const projectRoot = options.cwd;
+    const circuitKey = `provider:${provider}`;
+    const useCb = options.useCircuitBreaker !== false;
+    const cbRegistry = useCb ? new CircuitBreakerRegistry(projectRoot) : null;
+
+    if (cbRegistry) {
+      const check = cbRegistry.canExecute(circuitKey);
+      if (!check.allowed) {
+        const waitSec = Math.max(1, Math.ceil((check.retryAfterMs ?? 0) / 1000));
+        const reason = `Circuit Breaker OPEN para ${provider.toUpperCase()} (retentativa em ${waitSec}s${check.reason ? ` · ${check.reason}` : ""})`;
+        logStructuredEvent(projectRoot, {
+          level: "warn",
+          component: "runner",
+          event: "circuit_breaker_open",
+          traceId: options.traceId,
+          provider,
+          model: options.model,
+          status: "warn",
+          message: reason,
+          attrs: { circuitKey, retryAfterMs: check.retryAfterMs },
+        });
+        return {
+          provider,
+          cliName: this.statuses.get(provider)?.cliName ?? provider,
+          ok: false,
+          quotaExceeded: false,
+          output: "",
+          stderr: reason,
+          durationMs: 0,
+          dlpRedactionsCount: 0,
+        };
+      }
+    }
+
+    const span = startTraceSpan(projectRoot, {
+      name: `provider.run.${provider}`,
+      component: "runner",
+      traceId: options.traceId,
+      parentSpanId: options.parentSpanId,
+      provider,
+      model: options.model,
+      attrs: { effort: options.effort ?? "default" },
+    });
+
+    const maxAttempts = Math.max(1, (options.maxTransientRetries ?? 1) + 1);
+    let lastResult: ProviderRunResult | null = null;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const res = await this.executeSingleRunAsync(provider, prompt, options);
+      lastResult = res;
+      if (res.ok) {
+        cbRegistry?.recordSuccess(circuitKey);
+        span.end("ok", {
+          attrs: {
+            attempt,
+            usageTokens: res.usageTokens,
+            dlpRedactionsCount: res.dlpRedactionsCount,
+          },
+        });
+        logStructuredEvent(projectRoot, {
+          level: "info",
+          component: "runner",
+          event: "provider_run_ok",
+          traceId: span.traceId,
+          spanId: span.spanId,
+          provider,
+          model: options.model,
+          durationMs: res.durationMs,
+          status: "ok",
+          message: `${provider.toUpperCase()} concluiu em ${res.durationMs}ms`,
+          attrs: { attempt, usageTokens: res.usageTokens },
+        });
+        return res;
+      }
+
+      const failMsg = res.stderr || res.output || "erro desconhecido";
+      const transient = !res.quotaExceeded && isTransientError(failMsg);
+      if (transient && attempt < maxAttempts) {
+        const delayMs = 350 * Math.pow(2, attempt - 1) + Math.round(Math.random() * 150);
+        logStructuredEvent(projectRoot, {
+          level: "warn",
+          component: "runner",
+          event: "provider_transient_retry",
+          traceId: span.traceId,
+          spanId: span.spanId,
+          provider,
+          model: options.model,
+          status: "warn",
+          message: `Erro transitório em ${provider.toUpperCase()} (tentativa ${attempt}/${maxAttempts}), aguardando ${delayMs}ms: ${failMsg.slice(0, 120)}`,
+          attrs: { attempt, delayMs },
+        });
+        await new Promise((r) => setTimeout(r, delayMs));
+        continue;
+      }
+
+      cbRegistry?.recordFailure(circuitKey, failMsg, {
+        immediateOpen: res.quotaExceeded,
+      });
+      const isTimeout = /timeout/i.test(failMsg);
+      span.end("error", {
+        errorMessage: failMsg.slice(0, 200),
+        attrs: {
+          attempt,
+          quotaExceeded: res.quotaExceeded,
+          timeout: isTimeout,
+        },
+      });
+      logStructuredEvent(projectRoot, {
+        level: "error",
+        component: "runner",
+        event: res.quotaExceeded ? "provider_quota_hit" : isTimeout ? "provider_timeout" : "provider_run_error",
+        traceId: span.traceId,
+        spanId: span.spanId,
+        provider,
+        model: options.model,
+        durationMs: res.durationMs,
+        status: "error",
+        message: `${provider.toUpperCase()} falhou: ${failMsg.slice(0, 180)}`,
+        attrs: { attempt, quotaExceeded: res.quotaExceeded, timeout: isTimeout },
+      });
+      return res;
+    }
+
+    return lastResult!;
+  }
+
+  private executeSingleRunAsync(
     provider: ProviderId,
     prompt: string,
     options: RunProviderOptions
@@ -460,6 +597,7 @@ export class ProviderRunner {
 
     const cleanupTempPrompt = (): void => {
       if (agyPrepared.tempPromptFile) {
+        globalProcessWatchdog.unregisterTempFile(agyPrepared.tempPromptFile);
         try {
           fs.rmSync(agyPrepared.tempPromptFile, { force: true });
         } catch {
@@ -467,6 +605,9 @@ export class ProviderRunner {
         }
       }
     };
+    if (agyPrepared.tempPromptFile) {
+      globalProcessWatchdog.registerTempFile(agyPrepared.tempPromptFile);
+    }
 
     return new Promise((resolve) => {
       const cmd = isWinCmd ? "cmd.exe" : status.resolvedPath!;
@@ -479,6 +620,7 @@ export class ProviderRunner {
           env: { ...process.env, NODE_OPTIONS: process.env.NODE_OPTIONS ?? "--use-system-ca" },
           stdio: ["pipe", "pipe", "pipe"],
         });
+        globalProcessWatchdog.registerChild(child, `${provider}:${options.model ?? "default"}`);
       } catch (err) {
         cleanupTempPrompt();
         resolve({

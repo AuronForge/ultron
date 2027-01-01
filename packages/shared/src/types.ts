@@ -186,3 +186,93 @@ export interface TelemetryEvent {
   fallbackUsed: boolean;
   durationMs: number;
 }
+
+export type LogLevel = "debug" | "info" | "warn" | "error";
+
+export interface StructuredLogEntry {
+  timestamp: string;
+  level: LogLevel;
+  component: string;
+  event: string;
+  traceId?: string;
+  spanId?: string;
+  provider?: ProviderId;
+  model?: string;
+  durationMs?: number;
+  status?: "ok" | "error" | "warn";
+  message: string;
+  attrs?: Record<string, unknown>;
+}
+
+export interface TraceSpanRecord {
+  traceId: string;
+  spanId: string;
+  parentSpanId?: string;
+  name: string;
+  component: string;
+  startTimeMs: number;
+  endTimeMs: number;
+  durationMs: number;
+  status: "ok" | "error";
+  provider?: ProviderId;
+  model?: string;
+  errorMessage?: string;
+  attrs?: Record<string, unknown>;
+}
+
+export type CircuitState = "CLOSED" | "OPEN" | "HALF_OPEN";
+
+export interface CircuitBreakerStatus {
+  key: string;
+  state: CircuitState;
+  consecutiveFailures: number;
+  totalFailures: number;
+  totalSuccesses: number;
+  lastFailureAt?: string;
+  lastSuccessAt?: string;
+  openedAt?: string;
+  nextRetryAt?: string;
+  lastError?: string;
+}
+
+export interface ProviderLatencyMetrics {
+  provider: string;
+  total: number;
+  ok: number;
+  errors: number;
+  errorRatePct: number;
+  avgMs: number;
+  p50Ms: number;
+  p95Ms: number;
+  maxMs: number;
+}
+
+export interface ObservabilitySnapshot {
+  generatedAt: string;
+  projectRoot: string;
+  otlpEnabled: boolean;
+  otlpEndpoint?: string;
+  totals: {
+    spans: number;
+    ok: number;
+    errors: number;
+    errorRatePct: number;
+    fallbacks: number;
+    timeouts: number;
+    quotaHits: number;
+    activeChildren: number;
+  };
+  byProvider: ProviderLatencyMetrics[];
+  circuits: CircuitBreakerStatus[];
+  recentTraces: Array<{
+    traceId: string;
+    startedAt: string;
+    rootName: string;
+    durationMs: number;
+    status: "ok" | "error";
+    provider?: ProviderId;
+    spanCount: number;
+    spans: TraceSpanRecord[];
+  }>;
+  recentLogs: StructuredLogEntry[];
+}

@@ -2190,6 +2190,126 @@ document.addEventListener("DOMContentLoaded", () => {
         }
       });
     }
+
+    if (tab === "observability") {
+      body.innerHTML = `<div class="muted" style="padding:12px">Carregando observabilidade, latência e circuit breakers...</div>`;
+      try {
+        const snap = await api("/api/observability");
+        const t = snap.totals || {};
+        const provRows = (snap.byProvider || [])
+          .map(
+            (p) => `<tr>
+              <td><code>${escapeHtml(String(p.provider).toUpperCase())}</code></td>
+              <td>${p.total}</td>
+              <td>${(p.p50Ms / 1000).toFixed(2)}s</td>
+              <td>${(p.p95Ms / 1000).toFixed(2)}s</td>
+              <td>${p.errorRatePct}%</td>
+            </tr>`
+          )
+          .join("");
+        const cbRows = (snap.circuits || [])
+          .map((c) => {
+            const color = c.state === "OPEN" ? "#f87171" : c.state === "HALF_OPEN" ? "#FFC400" : "#10B981";
+            return `<tr>
+              <td><code>${escapeHtml(c.key)}</code></td>
+              <td><span style="color:${color};font-weight:600">${escapeHtml(c.state)}</span></td>
+              <td>${c.totalSuccesses} / ${c.totalFailures}</td>
+              <td class="muted" style="font-size:11px">${escapeHtml(c.lastError || "—")}</td>
+              <td><button class="btn-secondary small-btn obs-reset-cb-btn" data-cb-key="${escapeHtml(c.key)}" type="button">Reset</button></td>
+            </tr>`;
+          })
+          .join("");
+        const traceRows = (snap.recentTraces || [])
+          .slice(0, 8)
+          .map(
+            (tr) => `<tr>
+              <td><code>${escapeHtml(String(tr.traceId).slice(0, 12))}</code></td>
+              <td>${escapeHtml(tr.rootName)}</td>
+              <td>${(tr.durationMs / 1000).toFixed(2)}s</td>
+              <td>${tr.spanCount}</td>
+              <td><span style="color:${tr.status === "ok" ? "#10B981" : "#f87171"}">${escapeHtml(tr.status)}</span></td>
+            </tr>`
+          )
+          .join("");
+        const logLines = (snap.recentLogs || [])
+          .slice(0, 20)
+          .map((l) => `[${String(l.timestamp).slice(11, 19)}] ${String(l.level).toUpperCase().padEnd(5)} ${l.component}${l.traceId ? ` [${String(l.traceId).slice(0, 8)}]` : ""} ${l.message}`)
+          .join("\n");
+
+        body.innerHTML = `
+          <div class="card">
+            <div class="card-header">
+              <span class="card-title">OBSERVABILIDADE &amp; SAÚDE EM TEMPO REAL</span>
+              <div style="display:flex;gap:8px;align-items:center">
+                <a class="btn-secondary small-btn" href="/metrics" target="_blank" rel="noopener">Prometheus /metrics</a>
+                <button class="btn-secondary small-btn" id="obsRefreshBtn" type="button">Atualizar</button>
+              </div>
+            </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:8px">
+              <div class="stat-box"><div class="muted" style="font-size:11px">Spans</div><div style="font-size:18px;font-weight:700">${t.spans ?? 0}</div></div>
+              <div class="stat-box"><div class="muted" style="font-size:11px">Taxa de Erro</div><div style="font-size:18px;font-weight:700">${t.errorRatePct ?? 0}%</div></div>
+              <div class="stat-box"><div class="muted" style="font-size:11px">Fallbacks</div><div style="font-size:18px;font-weight:700">${t.fallbacks ?? 0}</div></div>
+              <div class="stat-box"><div class="muted" style="font-size:11px">Timeouts</div><div style="font-size:18px;font-weight:700">${t.timeouts ?? 0}</div></div>
+              <div class="stat-box"><div class="muted" style="font-size:11px">Watchdog Ativos</div><div style="font-size:18px;font-weight:700">${t.activeChildren ?? 0}</div></div>
+              <div class="stat-box"><div class="muted" style="font-size:11px">OTLP Export</div><div style="font-size:13px;font-weight:600;color:${snap.otlpEnabled ? "#10B981" : "#94a3b8"}">${snap.otlpEnabled ? "ATIVO" : "Local"}</div></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <span class="card-title">LATÊNCIA POR PROVEDOR (P50 / P95)</span>
+            </div>
+            ${
+              provRows
+                ? `<table class="docs-table"><thead><tr><th>Provedor</th><th>Execuções</th><th>p50</th><th>p95</th><th>Erro %</th></tr></thead><tbody>${provRows}</tbody></table>`
+                : `<div class="muted" style="font-size:12px">Nenhuma execução registrada ainda neste workspace.</div>`
+            }
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <span class="card-title">CIRCUIT BREAKERS (PROVEDORES &amp; MCPS)</span>
+              <button class="btn-secondary small-btn" id="obsResetAllCbBtn" type="button">Resetar Todos</button>
+            </div>
+            ${
+              cbRows
+                ? `<table class="docs-table"><thead><tr><th>Alvo</th><th>Estado</th><th>OK / Falhas</th><th>Último erro</th><th>Ação</th></tr></thead><tbody>${cbRows}</tbody></table>`
+                : `<div class="muted" style="font-size:12px;color:#10B981">● Todos os circuitos saudáveis (CLOSED).</div>`
+            }
+          </div>
+
+          <div class="card">
+            <div class="card-header"><span class="card-title">TRACES RECENTES (W3C TRACE ID)</span></div>
+            ${
+              traceRows
+                ? `<table class="docs-table"><thead><tr><th>Trace ID</th><th>Operação</th><th>Duração</th><th>Spans</th><th>Status</th></tr></thead><tbody>${traceRows}</tbody></table>`
+                : `<div class="muted" style="font-size:12px">Nenhum trace gravado ainda.</div>`
+            }
+          </div>
+
+          <div class="card">
+            <div class="card-header"><span class="card-title">LOGS ESTRUTURADOS JSONL (COM DLP)</span></div>
+            <pre class="code-output small">${escapeHtml(logLines || "Nenhum log estruturado gravado ainda em .ultron/logs/ultron.jsonl.")}</pre>
+          </div>`;
+
+        $("obsRefreshBtn")?.addEventListener("click", () => void renderSettingsTab("observability"));
+        $("obsResetAllCbBtn")?.addEventListener("click", async () => {
+          await api("/api/resilience/reset", "POST", { key: "all" });
+          showToast("Todos os Circuit Breakers foram resetados.");
+          void renderSettingsTab("observability");
+        });
+        body.querySelectorAll(".obs-reset-cb-btn").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const key = btn.getAttribute("data-cb-key") || "all";
+            await api("/api/resilience/reset", "POST", { key });
+            showToast(`Circuit Breaker "${key}" resetado.`);
+            void renderSettingsTab("observability");
+          });
+        });
+      } catch (err) {
+        body.innerHTML = `<div class="card"><div class="muted">Erro ao carregar observabilidade: ${escapeHtml(err.message)}</div></div>`;
+      }
+    }
   }
 
   const openSettingsBtn = $("openSettingsBtn");
@@ -2360,7 +2480,7 @@ document.addEventListener("DOMContentLoaded", () => {
       switchView("docs", { skipHistory: true });
     } else if (pathname === "/settings" || pathname.startsWith("/settings/")) {
       const tab = pathname.replace(/^\/settings\/?/, "").trim();
-      if (["providers", "general", "bridge", "meta"].includes(tab)) {
+      if (["providers", "general", "bridge", "meta", "observability"].includes(tab)) {
         state.activeSettingsTab = tab;
       }
       switchView("settings", { skipHistory: true });

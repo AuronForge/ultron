@@ -7,9 +7,13 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { AutonomyMode, InteractionStyle, ProviderId } from "@ultron/shared";
 import {
+  buildObservabilitySnapshot,
+  CircuitBreakerRegistry,
   detectProviders,
   EvaluatorClient,
+  formatPrometheusMetrics,
   getProviderSetupGuides,
+  globalProcessWatchdog,
   GuardrailsEngine,
   LeadOrchestrator,
   listAvailableModels,
@@ -141,6 +145,7 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
   const runner = new ProviderRunner();
   const terminalEngine = new WebTerminalEngine();
   const ptyManager = new PtyTerminalManager(projectRoot);
+  globalProcessWatchdog.installShutdownHooks();
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", `http://${host}:${port}`);
@@ -769,6 +774,41 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
           run: runRes,
           score,
         });
+        return;
+      }
+
+      if (pathname === "/api/observability" && req.method === "GET") {
+        syncActiveWorkspace();
+        const cb = new CircuitBreakerRegistry(projectRoot);
+        const snap = buildObservabilitySnapshot(
+          projectRoot,
+          cb.listStates(),
+          globalProcessWatchdog.getActiveCount()
+        );
+        sendJson(res, 200, snap);
+        return;
+      }
+
+      if (pathname === "/metrics" && req.method === "GET") {
+        syncActiveWorkspace();
+        const cb = new CircuitBreakerRegistry(projectRoot);
+        const snap = buildObservabilitySnapshot(
+          projectRoot,
+          cb.listStates(),
+          globalProcessWatchdog.getActiveCount()
+        );
+        res.writeHead(200, { "Content-Type": "text/plain; version=0.0.4; charset=utf-8" });
+        res.end(formatPrometheusMetrics(snap));
+        return;
+      }
+
+      if (pathname === "/api/resilience/reset" && req.method === "POST") {
+        syncActiveWorkspace();
+        const body = await readJsonBody(req);
+        const key = typeof body.key === "string" && body.key.trim() ? body.key.trim() : "all";
+        const cb = new CircuitBreakerRegistry(projectRoot);
+        cb.reset(key);
+        sendJson(res, 200, { ok: true, resetKey: key, circuits: cb.listStates() });
         return;
       }
 

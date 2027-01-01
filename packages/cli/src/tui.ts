@@ -14,12 +14,15 @@ import {
 } from "@ultron/shared";
 import {
   AgentStreamEvent,
+  buildObservabilitySnapshot,
+  CircuitBreakerRegistry,
   decideExecutionPlan,
   detectProviders,
   discoverMcpServers,
   EvaluatorClient,
   formatMcpAwarenessDirective,
   getModelContextWindow,
+  globalProcessWatchdog,
   GuardrailsEngine,
   LeadOrchestrator,
   listAvailableModels,
@@ -27,10 +30,12 @@ import {
   McpMemoryClient,
   probeMcpServer,
   ProviderRunner,
+  readRecentLogs,
   resolveInteractionStyle,
   resolveModelForProvider,
   saveUltronConfig,
   SessionManager,
+  startTraceSpan,
   syncMcpServersToProviders,
   TaskRouter,
   writeUnifiedMcpConfig,
@@ -299,6 +304,9 @@ export async function runUltronTui(
   const getGuardrails = () => new GuardrailsEngine({ autonomyMode });
 
   const multilineInput = createMultilineInputController(input);
+  globalProcessWatchdog.installShutdownHooks(() => {
+    multilineInput.dispose();
+  });
   const rl = readline.createInterface({
     input: multilineInput.stream,
     output,
@@ -532,6 +540,13 @@ export async function runUltronTui(
     const beforeNumstat = getGitNumstat(projectRoot);
 
     const start = Date.now();
+    const turnSpan = startTraceSpan(projectRoot, {
+      name: opts.sidechain ? "tui.btw" : "tui.turn",
+      component: "tui",
+      provider: plan.provider,
+      model: plan.model,
+      attrs: { category: cat, effort: plan.effort, style: effectiveStyle },
+    });
     const styleNote =
       interactionStyle === "auto"
         ? `modo=${effectiveStyle} (auto:${plan.ambiguity?.score ?? 0})`
@@ -568,6 +583,8 @@ export async function runUltronTui(
         idleTimeoutMs: effectiveIdleMs,
         maxTimeoutMs: effectiveMaxMs,
         guardrails: getGuardrails(),
+        traceId: turnSpan.traceId,
+        parentSpanId: turnSpan.spanId,
         onToolActivity: (ev) => {
           toolsUsed.push(ev.toolName);
           spinner.logAbove(formatToolActivityLine(ev.toolName, ev.detail));
@@ -621,6 +638,11 @@ export async function runUltronTui(
           }
         }
         const elapsed = ((Date.now() - start) / 1000).toFixed(1);
+        turnSpan.end("ok", {
+          provider: prov,
+          model,
+          attrs: { fallbackUsed: i > 0, toolsCount: toolsUsed.length, usageTokens: res.usageTokens },
+        });
         const estInputTokens = Math.max(1, Math.round(fullPrompt.length / 4));
         const turnTokens =
           res.usageTokens && res.usageTokens > 0
@@ -691,6 +713,12 @@ export async function runUltronTui(
           `${C.gold}  ▲ Fallback: ${prov.toUpperCase()} falhou (${failReason}); continuando em ${providersToTry[i + 1].toUpperCase()}...${C.reset}`
         );
       } else {
+        turnSpan.end("error", {
+          provider: prov,
+          model,
+          errorMessage: failReason,
+          attrs: { fallbackUsed: i > 0, quotaExceeded: res.quotaExceeded },
+        });
         setIdleTitle();
         playCompletionSound("error", soundEnabled);
         console.log(`${C.red}  ✕ Nenhum provedor respondeu: ${res.stderr || res.output}${C.reset}\n`);
@@ -803,6 +831,118 @@ export async function runUltronTui(
           continue;
         }
         printShortcuts();
+        continue;
+      }
+
+      if (trimmed === "/health" || trimmed.startsWith("/health ")) {
+        const sub = trimmed.slice(7).trim();
+        const cbRegistry = new CircuitBreakerRegistry(projectRoot);
+        if (sub.startsWith("reset")) {
+          const targetKey = sub.slice(5).trim() || "all";
+          cbRegistry.reset(targetKey);
+          console.log(`${C.green}✓ Circuit Breaker resetado para: ${targetKey}.${C.reset}\n`);
+          continue;
+        }
+        const snap = buildObservabilitySnapshot(
+          projectRoot,
+          cbRegistry.listStates(),
+          globalProcessWatchdog.getActiveCount()
+        );
+        const lines: string[] = [
+          `${C.white}Spans:${C.reset} ${snap.totals.spans}  ${C.green}OK:${C.reset} ${snap.totals.ok}  ${C.red}Erros:${C.reset} ${snap.totals.errors} (${snap.totals.errorRatePct}%)  ${C.gold}Fallbacks:${C.reset} ${snap.totals.fallbacks}  ${C.red}Timeouts:${C.reset} ${snap.totals.timeouts}`,
+          `${C.white}Watchdog:${C.reset} ${snap.totals.activeChildren} processo(s) ativo(s)  ${C.white}OTLP:${C.reset} ${snap.otlpEnabled ? `${C.green}● ATIVO (${snap.otlpEndpoint})${C.reset}` : `${C.gray}○ local (defina OTEL_EXPORTER_OTLP_ENDPOINT p/ exportar)${C.reset}`}`,
+          "",
+          `${C.bold}${C.white}Latência por Provedor (p50 / p95 / erro%):${C.reset}`,
+        ];
+        if (snap.byProvider.length === 0) {
+          lines.push(`  ${C.gray}Nenhuma execução registrada ainda neste projeto.${C.reset}`);
+        } else {
+          for (const bp of snap.byProvider) {
+            lines.push(
+              `  ${C.sky}${bp.provider.toUpperCase().padEnd(7)}${C.reset} runs=${bp.total} · p50=${(bp.p50Ms / 1000).toFixed(1)}s · p95=${(bp.p95Ms / 1000).toFixed(1)}s · erro=${bp.errorRatePct}%`
+            );
+          }
+        }
+        lines.push("");
+        lines.push(`${C.bold}${C.white}Circuit Breakers (Provedores & MCPs):${C.reset}`);
+        if (snap.circuits.length === 0) {
+          lines.push(`  ${C.green}● Todos os circuitos saudáveis (CLOSED)${C.reset}`);
+        } else {
+          for (const cb of snap.circuits) {
+            const badge =
+              cb.state === "OPEN"
+                ? `${C.red}● OPEN     `
+                : cb.state === "HALF_OPEN"
+                  ? `${C.gold}◐ HALF_OPEN`
+                  : `${C.green}● CLOSED   `;
+            const errNote = cb.lastError ? ` — ${C.gray}${cb.lastError.slice(0, 56)}${C.reset}` : "";
+            lines.push(
+              `  ${badge}${C.reset} ${C.white}${cb.key.padEnd(20)}${C.reset} ok=${cb.totalSuccesses} fail=${cb.totalFailures}${errNote}`
+            );
+          }
+        }
+        lines.push(`${C.gray}Dica: /health reset [chave|all] · /logs [limit|error] · /trace [id]${C.reset}`);
+        drawCard("OBSERVABILIDADE & RESILIÊNCIA (/HEALTH)", lines, C.cyan);
+        console.log("");
+        continue;
+      }
+
+      if (trimmed === "/logs" || trimmed.startsWith("/logs ")) {
+        const arg = trimmed.slice(5).trim().toLowerCase();
+        const isLevel = arg === "error" || arg === "warn" || arg === "info" || arg === "debug";
+        const limit = !arg || isLevel ? 15 : Math.max(1, Math.min(50, Number(arg) || 15));
+        const entries = readRecentLogs(projectRoot, {
+          limit,
+          level: isLevel ? arg : undefined,
+        });
+        if (entries.length === 0) {
+          console.log(`${C.gray}Nenhum log estruturado encontrado em .ultron/logs/ultron.jsonl.${C.reset}\n`);
+          continue;
+        }
+        const lines = entries.map((e) => {
+          const lvlColor = e.level === "error" ? C.red : e.level === "warn" ? C.gold : C.green;
+          const time = e.timestamp.slice(11, 19);
+          const tid = e.traceId ? ` ${C.dim}[${e.traceId.slice(0, 8)}]${C.reset}` : "";
+          return `${C.gray}${time}${C.reset} ${lvlColor}${e.level.toUpperCase().padEnd(5)}${C.reset} ${C.sky}${e.component.padEnd(8)}${C.reset}${tid} ${e.message}`;
+        });
+        drawCard(`LOGS ESTRUTURADOS JSONL (ÚLTIMOS ${entries.length})`, lines, C.sky);
+        console.log("");
+        continue;
+      }
+
+      if (trimmed === "/trace" || trimmed.startsWith("/trace ")) {
+        const filterId = trimmed.slice(6).trim();
+        const snap = buildObservabilitySnapshot(
+          projectRoot,
+          new CircuitBreakerRegistry(projectRoot).listStates(),
+          globalProcessWatchdog.getActiveCount(),
+          { maxTraces: 12 }
+        );
+        const traces = filterId
+          ? snap.recentTraces.filter((t) => t.traceId.startsWith(filterId))
+          : snap.recentTraces;
+        if (traces.length === 0) {
+          console.log(`${C.gray}Nenhum trace encontrado${filterId ? ` para "${filterId}"` : ""}.${C.reset}\n`);
+          continue;
+        }
+        const lines: string[] = [];
+        for (const t of traces.slice(0, 8)) {
+          const icon = t.status === "ok" ? `${C.green}✓` : `${C.red}✕`;
+          lines.push(
+            `${icon}${C.reset} ${C.cyan}${t.traceId.slice(0, 12)}${C.reset} · ${C.white}${t.rootName}${C.reset} ${C.gray}(${(t.durationMs / 1000).toFixed(2)}s · ${t.spanCount} span(s))${C.reset}`
+          );
+          if (filterId) {
+            for (const sp of t.spans) {
+              const sIcon = sp.status === "ok" ? `${C.green}└─` : `${C.red}└─`;
+              lines.push(
+                `  ${sIcon}${C.reset} ${sp.name} ${C.gray}(${(sp.durationMs / 1000).toFixed(2)}s${sp.errorMessage ? ` · ${sp.errorMessage.slice(0, 60)}` : ""})${C.reset}`
+              );
+            }
+          }
+        }
+        lines.push(`${C.gray}Use: /trace <prefixo-traceId> para expandir todos os spans.${C.reset}`);
+        drawCard("TRACES DE EXECUÇÃO (/TRACE)", lines, C.cyan);
+        console.log("");
         continue;
       }
 
