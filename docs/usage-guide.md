@@ -9,10 +9,10 @@ Este guia reúne os principais fluxos do dia a dia para usar o Ultron de forma p
 Suba o servidor local:
 
 ```bash
-ultron ui --port 4310
+ultron ui --port 4301
 ```
 
-Acesse **http://127.0.0.1:4310**:
+Acesse **http://127.0.0.1:4301**:
 
 - **Seletor Multi-Repositório (Workspaces Reais do Disco):**
   - Ao lado da logo **Ultron**, alterne entre diferentes projetos do disco (ex.: `Ultron`, `tangerine-design-system`, `aqua-track`) ou clique em **`+ Adicionar Pasta / Repositório → Explorar`** para navegar visualmente pelas pastas.

@@ -7,7 +7,7 @@ O **Ultron Dashboard** é a interface Web local construída sobre a identidade v
 ## Como Iniciar
 
 ```powershell
-# Porta padrão (http://127.0.0.1:4310)
+# Porta padrão (http://127.0.0.1:4301)
 ultron.cmd ui
 
 # Porta customizada ou outro diretório inicial

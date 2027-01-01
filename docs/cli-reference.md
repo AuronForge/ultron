@@ -224,8 +224,8 @@ ultron orchestrate --plan plano-dag.json --judge --max-parallel 3
 
 ### `ultron ui`
 Inicia o servidor local do **Ultron Dashboard** (by AuronForge · Orbital Core) consumindo diretamente `@ultron/harness`, `services/memory-rag` e `services/evaluator-meta`.
-- `--port <porta>` *(padrão: `4310`)*
+- `--port <porta>` *(padrão: `4301`)*
 - `--project <caminho>` *(opcional; diretório do projeto alvo)*
 ```bash
-ultron ui --port 4310
+ultron ui --port 4301
 ```

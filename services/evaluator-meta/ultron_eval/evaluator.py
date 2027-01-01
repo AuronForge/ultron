@@ -259,7 +259,11 @@ def get_telemetry_summary(telemetry_db_path: Path, limit: int = 10) -> dict[str,
     conn = _open_sqlite(telemetry_db_path)
     conn.row_factory = sqlite3.Row
     try:
-        total = conn.execute("SELECT COUNT(*) AS cnt FROM telemetry_events").fetchone()["cnt"]
+        try:
+            total = conn.execute("SELECT COUNT(*) AS cnt FROM telemetry_events").fetchone()["cnt"]
+        except sqlite3.OperationalError:
+            # DB may have been created by usage_ledger before any evaluation telemetry event was recorded
+            return {"total_events": 0, "by_provider": [], "recent_events": []}
         by_provider = [
             dict(r)
             for r in conn.execute(
