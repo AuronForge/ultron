@@ -23,9 +23,11 @@ import { startDashboardServer } from "@ultron/dashboard";
 import {
   addMcpServerToRegistry,
   callMcpServerTool,
+  clearLogs,
   detectProviders,
   discoverMcpServers,
   EvaluatorClient,
+  getLogFilePath,
   GuardrailsEngine,
   LeadOrchestrator,
   listAvailableModels,
@@ -35,6 +37,7 @@ import {
   OrchestratorPlan,
   probeMcpServer,
   ProviderRunner,
+  readRecentLogs,
   removeMcpServerFromRegistry,
   resolveModelForProvider,
   saveUltronConfig,
@@ -965,6 +968,89 @@ async function main(): Promise<void> {
     case "ui": {
       const port = typeof flags.port === "string" ? Number(flags.port) : 4310;
       startDashboardServer({ projectRoot, port });
+      break;
+    }
+
+    case "logs": {
+      if (flags.clear) {
+        const res = clearLogs(projectRoot);
+        console.log(`Logs limpos (${res.clearedFiles} arquivo(s) removido(s)).`);
+        break;
+      }
+      const level =
+        typeof flags.level === "string" && ["debug", "info", "warn", "error"].includes(flags.level)
+          ? (flags.level as "debug" | "info" | "warn" | "error")
+          : undefined;
+      const component = typeof flags.component === "string" ? flags.component : undefined;
+      const traceId = typeof flags.trace === "string" ? flags.trace : undefined;
+      const search = typeof flags.search === "string" ? flags.search : undefined;
+      const limit = typeof flags.limit === "string" ? Math.max(1, Number(flags.limit) || 30) : 30;
+      const asJson = Boolean(flags.json);
+      const follow = Boolean(flags.follow || flags.f);
+
+      const printEntry = (e: ReturnType<typeof readRecentLogs>[number]): void => {
+        if (asJson) {
+          console.log(JSON.stringify(e));
+          return;
+        }
+        const color =
+          e.level === "error"
+            ? "\x1b[31m"
+            : e.level === "warn"
+              ? "\x1b[33m"
+              : e.level === "debug"
+                ? "\x1b[90m"
+                : "\x1b[32m";
+        const time = e.timestamp.slice(11, 19);
+        const tid = e.traceId ? ` \x1b[90m[${e.traceId.slice(0, 8)}]\x1b[0m` : "";
+        console.log(
+          `\x1b[90m${time}\x1b[0m ${color}${e.level.toUpperCase().padEnd(5)}\x1b[0m \x1b[36m${e.component.padEnd(9)}\x1b[0m${tid} ${e.message}`
+        );
+      };
+
+      const entries = readRecentLogs(projectRoot, { limit, level, component, traceId, search }).reverse();
+      if (entries.length === 0 && !follow) {
+        console.log(`Nenhum log encontrado em ${getLogFilePath(projectRoot)}.`);
+        break;
+      }
+      for (const e of entries) printEntry(e);
+
+      if (follow) {
+        const logPath = getLogFilePath(projectRoot);
+        let offset = fs.existsSync(logPath) ? fs.statSync(logPath).size : 0;
+        console.log(`\x1b[90m--- acompanhando ${logPath} (Ctrl+C para sair) ---\x1b[0m`);
+        const timer = setInterval(() => {
+          try {
+            if (!fs.existsSync(logPath)) return;
+            const size = fs.statSync(logPath).size;
+            if (size < offset) offset = 0; // rotated
+            if (size === offset) return;
+            const fd = fs.openSync(logPath, "r");
+            const buf = Buffer.alloc(size - offset);
+            fs.readSync(fd, buf, 0, buf.length, offset);
+            fs.closeSync(fd);
+            offset = size;
+            for (const line of buf.toString("utf8").split(/\r?\n/)) {
+              if (!line.trim().startsWith("{")) continue;
+              try {
+                const parsed = JSON.parse(line) as ReturnType<typeof readRecentLogs>[number];
+                if (level && parsed.level !== level) continue;
+                if (component && parsed.component !== component) continue;
+                if (traceId && !(parsed.traceId ?? "").startsWith(traceId)) continue;
+                printEntry(parsed);
+              } catch {
+                // ignore
+              }
+            }
+          } catch {
+            // ignore transient read error
+          }
+        }, 600);
+        process.once("SIGINT", () => {
+          clearInterval(timer);
+          process.exit(0);
+        });
+      }
       break;
     }
 

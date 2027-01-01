@@ -9,6 +9,16 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 ## [Unreleased]
 
 ### Added
+- **Observabilidade completa (`packages/harness/src/observability.ts`, `packages/cli`, `apps/dashboard`):**
+  - Logs estruturados JSONL (`.ultron/logs/ultron.jsonl`) com sanitização DLP automática e rotação de arquivos (5 MB).
+  - Tracing local W3C (`traceId` / `spanId` em `.ultron/logs/traces.jsonl`) por turno, provedor e chamada MCP, com exportação opcional **OpenTelemetry OTLP/HTTP** (`OTEL_EXPORTER_OTLP_ENDPOINT`, zero dependências).
+  - Métricas de latência (`p50` / `p95`), taxa de erro/fallback/timeout e exposição no formato **Prometheus (`GET /metrics`)**, endpoint `GET /api/observability`, rota Web **`/settings/observability`** e comandos CLI **`/health`**, **`/logs`** e **`/trace`**.
+- **Resiliência (`packages/harness/src/resilience.ts`, `runner.ts`, `mcp-hub.ts`):**
+  - **Circuit Breaker persistente (`CLOSED` / `OPEN` / `HALF_OPEN`)** por provedor (`provider:claude|codex|gemini`) e por servidor MCP (`mcp:<nome>`), compartilhado em `.ultron/resilience.json`, com reset via `/health reset` ou Web UI (`POST /api/resilience/reset`).
+  - **Retry com Exponential Backoff + Jitter** para erros transitórios (rede, 5xx, `EPERM`/`EBUSY`) diferenciando erros permanentes (quota/auth).
+  - **Process Watchdog & Graceful Shutdown:** rastreamento de processos filhos ativos e arquivos temporários com encerramento limpo em `SIGTERM`/`exit`.
+
+### Added
 - **Medidor de janela de contexto & orçamento por provedor (`/budget`) no canto inferior direito (`packages/shared`, `packages/harness`, `packages/cli`):**
   - Modo padrão **`context`** exibindo o uso da sessão frente à janela de contexto do modelo ativo (`ctx 18.4k/200k 9% █░░░░░░░` — Claude `200k`, Codex `256k`/`400k`, Gemini `1M`) com cores semânticas (ciano/verde `<60%`, dourado `60%–84%`, vermelho `≥85%`).
   - Orçamento configurável por provedor (`claude`, `codex`, `gemini`) com alternância de modo via **`/budget mode <context|budget|both>`**, **`/budget [prov] <valor>`** e **`/budget reset [prov|all]`**, capturando `usageTokens` reais do `stream-json` (Claude e Gemini).

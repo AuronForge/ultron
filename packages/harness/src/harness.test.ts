@@ -20,6 +20,19 @@ import {
 } from "./mcp-hub.js";
 import { listAvailableModels, resolveModelForProvider } from "./models.js";
 import { buildCliInvocation, parseAgyStreamJsonLine, parseClaudeStreamJsonLine } from "./runner.js";
+import {
+  buildObservabilitySnapshot,
+  formatPrometheusMetrics,
+  logStructuredEvent,
+  readRecentLogs,
+  startTraceSpan,
+} from "./observability.js";
+import {
+  CircuitBreakerRegistry,
+  isTransientError,
+  ProcessWatchdog,
+  retryWithBackoff,
+} from "./resilience.js";
 import { resolveDagWaves } from "./orchestrator.js";
 import { getProviderSetupGuides } from "./provider-setup.js";
 import { TaskRouter } from "./router.js";
@@ -611,4 +624,105 @@ test("parseClaudeStreamJsonLine extracts live tool_use events and final result t
 
   const agyRes = JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "Migração Vite concluída!" } });
   assert.equal(parseAgyStreamJsonLine(agyRes).finalResult, "Migração Vite concluída!");
+});
+
+test("Observability: JSONL logger with DLP redaction, trace spans, p50/p95 metrics, and Prometheus format", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ultron-obs-"));
+  try {
+    logStructuredEvent(tmpDir, {
+      level: "warn",
+      component: "runner",
+      event: "secret_test",
+      message: "Falha com token sk-ant-api03-supersecret1234567890",
+      attrs: { apiKey: "sk-proj-anothersecret9876543210" },
+    });
+    const logs = readRecentLogs(tmpDir, { limit: 5 });
+    assert.equal(logs.length, 1);
+    assert.ok(!logs[0].message.includes("supersecret1234567890"));
+    assert.ok(!JSON.stringify(logs[0].attrs).includes("anothersecret9876543210"));
+
+    const rootSpan = startTraceSpan(tmpDir, {
+      name: "tui.turn",
+      component: "tui",
+      provider: "claude",
+      model: "sonnet",
+    });
+    const childSpan = startTraceSpan(tmpDir, {
+      name: "provider.run.claude",
+      component: "runner",
+      traceId: rootSpan.traceId,
+      parentSpanId: rootSpan.spanId,
+      provider: "claude",
+      model: "sonnet",
+    });
+    childSpan.end("ok", { attrs: { usageTokens: 420 } });
+    rootSpan.end("ok");
+
+    const snap = buildObservabilitySnapshot(tmpDir, [], 0);
+    assert.equal(snap.totals.spans, 2);
+    assert.equal(snap.totals.ok, 2);
+    assert.equal(snap.byProvider.length, 1);
+    assert.equal(snap.byProvider[0].provider, "claude");
+    assert.equal(snap.recentTraces.length, 1);
+    assert.equal(snap.recentTraces[0].spanCount, 2);
+
+    const prom = formatPrometheusMetrics(snap);
+    assert.ok(prom.includes('ultron_spans_total{status="ok"} 2'));
+    assert.ok(prom.includes('ultron_provider_latency_p50_ms{provider="claude"}'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("Resilience: CircuitBreakerRegistry transitions, transient backoff retry, and ProcessWatchdog cleanup", async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ultron-res-"));
+  try {
+    const cb = new CircuitBreakerRegistry(tmpDir, { failureThreshold: 2, cooldownMs: 5_000 });
+    const t0 = 1_000_000;
+    assert.equal(cb.canExecute("provider:codex", t0).allowed, true);
+
+    cb.recordFailure("provider:codex", "ECONNRESET", { nowMs: t0 });
+    assert.equal(cb.canExecute("provider:codex", t0 + 100).state, "CLOSED");
+
+    cb.recordFailure("provider:codex", "ECONNRESET", { nowMs: t0 + 200 });
+    const blocked = cb.canExecute("provider:codex", t0 + 500);
+    assert.equal(blocked.allowed, false);
+    assert.equal(blocked.state, "OPEN");
+
+    // After cooldown expires -> HALF_OPEN probe allowed -> success closes circuit
+    const halfOpen = cb.canExecute("provider:codex", t0 + 6_000);
+    assert.equal(halfOpen.allowed, true);
+    assert.equal(halfOpen.state, "HALF_OPEN");
+    cb.recordSuccess("provider:codex", t0 + 6_100);
+    assert.equal(cb.canExecute("provider:codex", t0 + 6_200).state, "CLOSED");
+
+    // Transient vs permanent error classification + retryWithBackoff
+    assert.equal(isTransientError("connect ECONNRESET 127.0.0.1"), true);
+    assert.equal(isTransientError("HTTP 503 Service Unavailable"), true);
+    assert.equal(isTransientError("You've hit your weekly limit"), false);
+    assert.equal(isTransientError("401 Unauthorized"), false);
+
+    let attempts = 0;
+    const val = await retryWithBackoff(
+      async () => {
+        attempts++;
+        if (attempts < 2) throw new Error("socket hang up");
+        return "recovered";
+      },
+      { maxAttempts: 3, baseDelayMs: 15, maxDelayMs: 40 }
+    );
+    assert.equal(val, "recovered");
+    assert.equal(attempts, 2);
+
+    // Watchdog temp file cleanup
+    const watchdog = new ProcessWatchdog();
+    const tmpFile = path.join(tmpDir, "orphan.tmp");
+    fs.writeFileSync(tmpFile, "temp", "utf8");
+    watchdog.registerTempFile(tmpFile);
+    const cleaned = watchdog.cleanupAll();
+    assert.equal(cleaned.removedTempFiles, 1);
+    assert.equal(fs.existsSync(tmpFile), false);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

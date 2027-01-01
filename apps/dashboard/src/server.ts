@@ -7,16 +7,24 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { AutonomyMode, InteractionStyle, ProviderId } from "@ultron/shared";
 import {
+  buildObservabilitySnapshot,
+  CircuitBreakerRegistry,
+  clearLogs,
   detectProviders,
   EvaluatorClient,
+  formatPrometheusMetrics,
+  getLogFilePath,
   getProviderSetupGuides,
+  globalProcessWatchdog,
   GuardrailsEngine,
   LeadOrchestrator,
   listAvailableModels,
   loadUltronConfig,
+  logStructuredEvent,
   McpMemoryClient,
   persistUserEnvVar,
   ProviderRunner,
+  readRecentLogs,
   resolveModelForProvider,
   saveUltronConfig,
   SessionManager,
@@ -141,6 +149,7 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
   const runner = new ProviderRunner();
   const terminalEngine = new WebTerminalEngine();
   const ptyManager = new PtyTerminalManager(projectRoot);
+  globalProcessWatchdog.installShutdownHooks();
 
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", `http://${host}:${port}`);
@@ -772,6 +781,80 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
         return;
       }
 
+      if (pathname === "/api/observability" && req.method === "GET") {
+        syncActiveWorkspace();
+        const cb = new CircuitBreakerRegistry(projectRoot);
+        const snap = buildObservabilitySnapshot(
+          projectRoot,
+          cb.listStates(),
+          globalProcessWatchdog.getActiveCount()
+        );
+        sendJson(res, 200, snap);
+        return;
+      }
+
+      if (pathname === "/metrics" && req.method === "GET") {
+        syncActiveWorkspace();
+        const cb = new CircuitBreakerRegistry(projectRoot);
+        const snap = buildObservabilitySnapshot(
+          projectRoot,
+          cb.listStates(),
+          globalProcessWatchdog.getActiveCount()
+        );
+        res.writeHead(200, { "Content-Type": "text/plain; version=0.0.4; charset=utf-8" });
+        res.end(formatPrometheusMetrics(snap));
+        return;
+      }
+
+      if (pathname === "/api/resilience/reset" && req.method === "POST") {
+        syncActiveWorkspace();
+        const body = await readJsonBody(req);
+        const key = typeof body.key === "string" && body.key.trim() ? body.key.trim() : "all";
+        const cb = new CircuitBreakerRegistry(projectRoot);
+        cb.reset(key);
+        logStructuredEvent(projectRoot, {
+          level: "info",
+          component: "dashboard",
+          event: "circuit_breaker_reset",
+          message: `Circuit Breaker resetado via Dashboard: ${key}`,
+        });
+        sendJson(res, 200, { ok: true, resetKey: key, circuits: cb.listStates() });
+        return;
+      }
+
+      if (pathname === "/api/logs" && req.method === "GET") {
+        syncActiveWorkspace();
+        const lvl = url.searchParams.get("level") ?? "";
+        const level = ["debug", "info", "warn", "error"].includes(lvl)
+          ? (lvl as "debug" | "info" | "warn" | "error")
+          : undefined;
+        const component = url.searchParams.get("component")?.trim() || undefined;
+        const search = url.searchParams.get("search")?.trim() || undefined;
+        const limit = Math.max(1, Math.min(200, Number(url.searchParams.get("limit") || 50)));
+        const logs = readRecentLogs(projectRoot, { limit, level, component, search });
+        sendJson(res, 200, { logs, path: getLogFilePath(projectRoot) });
+        return;
+      }
+
+      if (pathname === "/api/logs" && req.method === "DELETE") {
+        syncActiveWorkspace();
+        const cleared = clearLogs(projectRoot);
+        sendJson(res, 200, { ok: true, ...cleared });
+        return;
+      }
+
+      if (pathname === "/api/logs/download" && req.method === "GET") {
+        syncActiveWorkspace();
+        const logPath = getLogFilePath(projectRoot);
+        const content = fs.existsSync(logPath) ? fs.readFileSync(logPath, "utf8") : "";
+        res.writeHead(200, {
+          "Content-Type": "application/x-ndjson; charset=utf-8",
+          "Content-Disposition": 'attachment; filename="ultron.jsonl"',
+        });
+        res.end(content);
+        return;
+      }
+
       // --- Static Frontend Assets & SPA Routes (/docs, /settings) ---
       const isSpaRoute =
         pathname === "/" ||
@@ -790,8 +873,16 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
       res.writeHead(200, { "Content-Type": MIME_TYPES[ext] ?? "application/octet-stream" });
       fs.createReadStream(fullPath).pipe(res);
     } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      logStructuredEvent(projectRoot, {
+        level: "error",
+        component: "dashboard",
+        event: "http_error",
+        status: "error",
+        message: `${req.method ?? "GET"} ${pathname} -> 500: ${errMsg}`,
+      });
       sendJson(res, 500, {
-        error: err instanceof Error ? err.message : String(err),
+        error: errMsg,
       });
     }
   });
@@ -837,6 +928,14 @@ export function startDashboardServer(options: DashboardServerOptions): http.Serv
         } catch {
           // Non-blocking persistence
         }
+        logStructuredEvent(event.cwd || projectRoot, {
+          level: "warn",
+          component: "dashboard",
+          event: "pty_quota_detected",
+          status: "warn",
+          message: `Quota detectada no terminal ConPTY (${event.provider}): ${event.reason}`,
+          attrs: { recommendedFallback: event.recommendedFallback },
+        });
         if (ws.readyState === ws.OPEN) {
           ws.send(
             JSON.stringify({

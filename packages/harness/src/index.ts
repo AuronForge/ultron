@@ -15,3 +15,5 @@ export * from "./runner.js";
 export * from "./worktree.js";
 export * from "./judge.js";
 export * from "./orchestrator.js";
+export * from "./observability.js";
+export * from "./resilience.js";
